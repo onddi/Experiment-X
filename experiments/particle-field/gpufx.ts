@@ -486,7 +486,7 @@ void main(){
     float hl = lumAt(uv - vec2(e.x, 0.)), hr = lumAt(uv + vec2(e.x, 0.)), hd = lumAt(uv - vec2(0., e.y)), hu = lumAt(uv + vec2(0., e.y));
     vec3 n = normalize(vec3((hl - hr) * (2. + uRelief * 6.), (hd - hu) * (2. + uRelief * 6.), 1.));
     vec3 L = normalize(vec3((uLightP - uv) * vec2(asp(), 1.), .7));
-    float dif = max(dot(n, L), 0.), m = smoothstep(.02, .12, lumOf(c.rgb) - lumOf(uBgC));
+    float dif = max(dot(n, L), 0.), m = smoothstep(.02, .12, abs(lumOf(c.rgb) - lumOf(uBgC)));
     float sp = max(dot(reflect(-L, n), vec3(0., 0., 1.)), 0.);
     vec3 col = c.rgb, s;
     if (uMat == 1) s = col * (.3 + dif);
@@ -500,17 +500,19 @@ void main(){
     // The world behind: the light the particles add over the field's
     // background, separated from it, gets masked, reflected in a floor and
     // casts a shadow; then it's laid over the sky, an image or the background.
-    vec3 lit = max(c.rgb - uBgC * c.a, 0.);
+    // Signed, so dark particles over a pale background stay dark.
+    vec3 lit = c.rgb - uBgC * c.a;
     if (uMask > 0) { float mv = texture(uMaskT, vec2(uv.x, 1. - uv.y)).a; lit *= uMask == 1 ? mv : 1. - mv; }
     if (uFloor > 0. && uv.y < .3) {
       vec2 r = vec2(uv.x + sin(uv.y * 140. + uT * 2.) * .003 * uFloor, .6 - uv.y);
       vec4 rc = px(r);
-      lit += max(rc.rgb - uBgC * rc.a, 0.) * uFloor * .6 * smoothstep(0., .3, uv.y);
+      lit += (rc.rgb - uBgC * rc.a) * uFloor * .6 * smoothstep(0., .3, uv.y);
     }
     float sh = 0.;
     if (uShadow > 0.) {
-      vec2 d = normalize((uv - uLightP) * vec2(asp(), 1.) + 1e-4) / vec2(asp(), 1.) * .012;
-      for (int i = 1; i <= 4; i++) sh += smoothstep(.02, .2, lumAt(uv - d * float(i)) - lumOf(uBgC));
+      vec2 d = normalize((uv - uLightP) * vec2(asp(), 1.) + 1e-4) / vec2(asp(), 1.) * .007;
+      float j = hash(uv * uRes + fract(uT)) - .5;
+      for (int i = 1; i <= 4; i++) sh += smoothstep(.02, .2, abs(lumAt(uv - d * (float(i) + j)) - lumOf(uBgC)));
       sh = clamp(sh * .25 * uShadow, 0., .85);
     }
     vec3 back = uBgC;
@@ -521,7 +523,7 @@ void main(){
     }
     // Shadows fall on the background (a pale one shows them best).
     back *= 1. - sh;
-    vec3 col = back + lit;
+    vec3 col = max(back + lit, 0.);
     if (uHorizon > 0. && uSky > 0) col = mix(col, mix(uSkyA, uSkyB, .3) * .6 + .25, uHorizon * exp(-abs(uv.y - .38) * 9.) * .85);
     c = vec4(col, uSky > 0 ? 1. : max(c.a, sh));
   }
