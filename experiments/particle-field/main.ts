@@ -11787,6 +11787,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'audioBurn', label: 'Burn on the kick', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
   { kind: 'range', key: 'audioLight', label: 'Light follows the melody', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && litOn() },
   { kind: 'range', key: 'audioShine', label: 'Shine with the bass', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  // Your Sound only moves the field once its "moves the field" switches are on.
+  { kind: 'note', text: 'To follow your Sound, switch on Drums move the field, Bass moves the field and Notes colour the picture (Sound › Particle sound).', show: () => gpuFx.ok && (settings.audioBurn > 0 || settings.audioLight > 0 || settings.audioShine > 0) && sndOn && audio.source === 'off' && !(drumsOn() && (settings.sndBass <= 0 || bassOn()) && notesOn()) },
 
   { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
     power: { on: hasShape, off: { shape: 'none' }, start: { shape: 'text' } },
