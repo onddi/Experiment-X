@@ -619,9 +619,13 @@ export interface Settings {
   gfxSurface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut';
   gfxCell: number;
   gfxSurfMix: number;
-  partMaterial: 'off' | 'matte' | 'gloss' | 'metal' | 'glass' | 'soap';
+  partMaterial: 'off' | 'matte' | 'gloss' | 'metal' | 'glass' | 'soap' | 'pearl' | 'velvet' | 'ceramic' | 'ice' | 'mix';
   lightFrom: 'topleft' | 'top' | 'finger' | 'circle' | 'hand' | 'face';
   lightRelief: number;
+  lightTint: 'white' | 'warm' | 'cool' | 'rose' | 'mint' | 'gold';
+  rimAmt: number; // a second, coloured light from behind that outlines the particles
+  rimTint: 'cool' | 'warm' | 'rose' | 'mint' | 'white' | 'gold';
+  aoAmt: number; // packed particles shade each other
   shadowAmt: number;
   floorAmt: number;
   maskMode: 'off' | 'inside' | 'outside';
@@ -1328,6 +1332,10 @@ export const DEFAULTS: Settings = {
   partMaterial: 'off',
   lightFrom: 'topleft',
   lightRelief: 0.5,
+  lightTint: 'white',
+  rimAmt: 0,
+  rimTint: 'cool',
+  aoAmt: 0,
   shadowAmt: 0,
   floorAmt: 0,
   maskMode: 'off',

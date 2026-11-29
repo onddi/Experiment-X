@@ -8301,14 +8301,16 @@ function skyParams(): Pick<GpuFxParams, 'sky' | 'skyA' | 'skyB' | 'bgC' | 'horiz
   return { sky: m === 'image' ? 2 : 1, skyA: A, skyB: B, bgC, horizon: settings.skyHaze };
 }
 // Light and material (Look › Light & material): FX shading over the particles.
-const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap'];
+const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap', 'pearl', 'velvet', 'ceramic', 'ice', 'mix'];
+// Light colours (Light colour and the second light's colour).
+const LIGHT_TINTS: Record<string, [number, number, number]> = { white: [1, 1, 1], warm: [1.08, 0.9, 0.7], cool: [0.72, 0.88, 1.12], rose: [1.1, 0.72, 0.86], mint: [0.7, 1.08, 0.88], gold: [1.12, 0.92, 0.5] };
 let maskSig = '';
 let lightNoteT = 0;
 // The kick's burn holds for a moment (the kick level itself is gone in a frame or two).
 let burnEnv = 0;
 let burnAt = 0;
 let lightNoteX = 0;
-function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lightP' | 'relief' | 'shadow' | 'floor' | 'mask'> {
+function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lightP' | 'relief' | 'lightC' | 'rimC' | 'rim' | 'ao' | 'shadow' | 'floor' | 'mask'> {
   const S = settings;
   let lp: [number, number] = S.lightFrom === 'finger' ? [fx, fy] : S.lightFrom === 'top' ? [0.5, 1.15] : S.lightFrom === 'circle' ? [0.5 + Math.cos(t * 0.4) * 0.6, 0.5 + Math.sin(t * 0.4) * 0.6] : [0.1, 1.05];
   // Your hand (index fingertip) or face (nose) holds the light; until the camera finds it, your finger does.
@@ -8326,7 +8328,7 @@ function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'mate
   lightNoteX += ((S.audioLight > 0 && reacting() ? lightNoteT : 0) - lightNoteX) * Math.min(1, dts * 8);
   lp = [lp[0] + lightNoteX * S.audioLight * 0.8, lp[1]];
   if (S.maskMode !== 'off') maskSync();
-  return { material: Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+  return { material: Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
 }
 // The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
 function maskSync() {
@@ -11815,14 +11817,18 @@ const CONTROLS: Control[] = [
   { kind: 'toggle', key: 'tiltLook', label: 'Tilt the phone to look around', show: () => tiltSupported },
   { kind: 'note', text: 'Far particles are smaller, dimmer and slower; near ones react more to the pointer. Past 100% it exaggerates: tiny faint far layers, big bright near ones. Parallax shifts the layers as the pointer moves (or slowly by itself).', show: () => settings.depth > 0 },
 
-  { kind: 'section', about: 'Light the particles as solid things (matte, gloss, metal, glass, soap film), let them cast shadows, or stand them on a mirror floor.', id: 'light', label: 'Light & material', tab: 'look',
-    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'shadowAmt', 'floorAmt'],
+  { kind: 'section', about: 'Light the particles as solid things (matte, gloss, metal, glass, soap film, pearl, velvet, ceramic, ice), colour the light, add a second one behind, let them cast shadows, or stand them on a mirror floor.', id: 'light', label: 'Light & material', tab: 'look',
+    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'lightTint', 'rimAmt', 'rimTint', 'aoAmt', 'shadowAmt', 'floorAmt'],
     power: { on: () => settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0, off: { partMaterial: 'off', shadowAmt: 0, floorAmt: 0 }, start: { partMaterial: 'gloss' } },
     summary: () => [settings.partMaterial !== 'off' ? settings.partMaterial : '', settings.shadowAmt > 0 ? 'shadows' : '', settings.floorAmt > 0 ? 'mirror floor' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'note', text: 'Light & material needs FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
-  { kind: 'select', key: 'partMaterial', label: 'Material', options: [['off', 'Off'], ['matte', 'Matte'], ['gloss', 'Gloss'], ['metal', 'Metal'], ['glass', 'Glass'], ['soap', 'Soap film']], show: () => gpuFx.ok },
+  { kind: 'select', key: 'partMaterial', label: 'Material', options: [['off', 'Off'], ['matte', 'Matte'], ['gloss', 'Gloss'], ['metal', 'Metal'], ['glass', 'Glass'], ['soap', 'Soap film'], ['pearl', 'Pearl'], ['velvet', 'Velvet'], ['ceramic', 'Ceramic'], ['ice', 'Ice'], ['mix', 'Mixed']], show: () => gpuFx.ok },
   { kind: 'select', key: 'lightFrom', label: 'Light from', options: [['topleft', 'Top left'], ['top', 'Above'], ['finger', 'Your finger'], ['circle', 'Circling'], ['hand', 'Your hand (camera)'], ['face', 'Your face (camera)']], show: () => gpuFx.ok && (settings.partMaterial !== 'off' || settings.shadowAmt > 0) },
   { kind: 'range', key: 'lightRelief', label: 'Relief', min: 0, max: 1, step: 0.05, format: pct, show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'select', key: 'lightTint', label: 'Light colour', options: [['white', 'White'], ['warm', 'Warm'], ['cool', 'Cool'], ['rose', 'Rose'], ['mint', 'Mint'], ['gold', 'Gold']], show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'range', key: 'rimAmt', label: 'Second light', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'select', key: 'rimTint', label: 'Its colour', options: [['cool', 'Cool'], ['warm', 'Warm'], ['rose', 'Rose'], ['mint', 'Mint'], ['white', 'White'], ['gold', 'Gold']], show: () => gpuFx.ok && settings.partMaterial !== 'off' && settings.rimAmt > 0 },
+  { kind: 'range', key: 'aoAmt', label: 'Contact shade', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.partMaterial !== 'off' },
   { kind: 'range', key: 'shadowAmt', label: 'Shadows', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
   { kind: 'range', key: 'floorAmt', label: 'Mirror floor', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
   { kind: 'note', text: 'Shadows fall on the background, so they show best over a light one or a sky.', show: () => gpuFx.ok && settings.shadowAmt > 0 },

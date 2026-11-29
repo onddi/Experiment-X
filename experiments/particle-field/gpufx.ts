@@ -15,7 +15,7 @@ export type GpuFxParams = {
   blur: 'off' | 'zoom' | 'spin' | 'motion'; blurAmt: number; blurAt: [number, number]; blurAngle: number; exposure: number; contrast: number; saturation: number;
   /** The world behind the particles (sky: 0 off, 1 gradient, 2 image), horizon haze, highlight burn. */
   /** Lit particles (material 0 off, 1 matte, 2 gloss, 3 metal, 4 glass, 5 soap film), the light's spot (0–1, y up), relief; shadows, mirror floor, mask (0 off, 1 inside, 2 outside). */
-  material: number; lightP: [number, number]; relief: number; shadow: number; floor: number; mask: number;
+  material: number; lightP: [number, number]; relief: number; lightC: [number, number, number]; rimC: [number, number, number]; rim: number; ao: number; shadow: number; floor: number; mask: number;
   sky: number; skyA: [number, number, number]; skyB: [number, number, number]; bgC: [number, number, number]; horizon: number; burn: number;
   displace: number; haze: number; echo: number; echoDelay: number; echoSpread: number; glitch: number; glitchBlock: number; glitchSeed: number;
 };
@@ -101,7 +101,7 @@ uniform float uPoster, uHue, uInvert, uDisp, uHaze, uEchoSpread, uGlitch, uBlock
 uniform float uKick, uKickL, uKickS, uKickF;
 uniform int uBlurMode; uniform float uBlur, uExp, uCon, uSat; uniform vec2 uBlurC, uBlurDir;
 uniform vec3 uTint, uGA, uGB, uSkyA, uSkyB, uBgC;
-uniform int uSky, uMat, uMask; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT;
+uniform int uSky, uMat, uMask; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT; uniform vec3 uLightC, uRimC; uniform float uRim, uAO;
 uniform vec2 uPtr; uniform vec2 uPtrs[4]; uniform vec3 uWave;
 vec4 px(vec2 uv){ return texture(uSrc, clamp(uv, .0005, .9995)); }
 float lumOf(vec3 c){ return max(c.r, max(c.g, c.b)); }
@@ -489,21 +489,51 @@ void main(){
     float dif = max(dot(n, L), 0.), m = smoothstep(.02, .12, abs(lumOf(c.rgb) - lumOf(uBgC)));
     float sp = max(dot(reflect(-L, n), vec3(0., 0., 1.)), 0.);
     vec3 col = c.rgb, s;
+    float rim = pow(clamp(1. - n.z, 0., 1.), 1.5);
+    int mt = uMat;
+    if (mt == 10) {
+      // Mixed: each particle's own colour picks its material (by hue), so one
+      // cloud holds gloss, metal, pearl, velvet and matte side by side.
+      vec3 q = col / max(lumOf(col), .02);
+      float hu = fract(atan(1.732 * (q.g - q.b), 2. * q.r - q.g - q.b) / 6.2832 + 1.);
+      mt = int[5](2, 3, 6, 7, 1)[int(hu * 5.) % 5];
+    }
     // Each reads differently at a glance: matte is soft chalk (no shine, a
     // little paler), gloss is wet plastic (deep shade, a sharp white hotspot
     // and a bright rim), metal is chrome (dark body, bright coloured bands
     // reflected across it and a hot glint).
-    float rim = pow(clamp(1. - n.z, 0., 1.), 1.5);
-    if (uMat == 1) s = mix(col, vec3(lumOf(col)), .3) * (.55 + .55 * dif);
-    else if (uMat == 2) s = col * (.12 + 1.05 * dif) + smoothstep(.94, .995, sp) * 1.2 + rim * col * .5;
-    else if (uMat == 3) {
+    if (mt == 1) s = mix(col, vec3(lumOf(col)), .3) * (.55 + .55 * dif);
+    else if (mt == 2) s = col * (.12 + 1.05 * dif) + smoothstep(.94, .995, sp) * 1.2 + rim * col * .5;
+    else if (mt == 3) {
       // Chrome: the upper half mirrors a bright sky, the lower a dark ground,
       // split by a crisp horizon line.
       float band = smoothstep(-.05, .05, n.y + .22 + .08 * n.x);
       s = col * (.1 + .3 * dif) + mix(col, vec3(1.), .15) * band * (.8 + .5 * n.y) + smoothstep(.97, .998, sp) * 1.1;
     }
-    else if (uMat == 4) s = px(uv + n.xy * .03).rgb * .85 + col * .25 + pow(sp, 60.) * 1.1;
-    else s = max(hueTurn(col, n.x * 5. + n.y * 4. + uT * .3), 0.) * (.5 + .7 * dif) + pow(sp, 40.) * .8;
+    else if (mt == 4) s = px(uv + n.xy * .03).rgb * .85 + col * .25 + pow(sp, 60.) * 1.1;
+    else if (mt == 5) s = max(hueTurn(col, n.x * 5. + n.y * 4. + uT * .3), 0.) * (.5 + .7 * dif) + pow(sp, 40.) * .8;
+    // Pearl: pale and soft, with a pink-green sheen that turns round the edge.
+    else if (mt == 6) s = mix(col, vec3(1.), .12) * (.3 + .5 * dif) + max(hueTurn(vec3(.9, .6, .75), (n.x + n.y) * 3.5), 0.) * (.05 + .45 * rim) + smoothstep(.92, .99, sp) * .35;
+    // Velvet: a dark centre and edges that glow in the particle's colour.
+    else if (mt == 7) s = col * (.1 + .18 * dif) + col * rim * 1.7 + mix(col, vec3(1.), .4) * pow(rim, 3.) * .5;
+    // Ceramic: a bright glazed body that darkens at the edge, with one tiny hard glint.
+    else if (mt == 8) s = col * (.5 + .6 * dif) * (1. - .45 * rim) + smoothstep(.985, .998, sp) * 1.5 + smoothstep(.9, .98, sp) * .12;
+    // Ice: cold and see-through, bending what's behind, frosty bright edges.
+    else s = px(uv + n.xy * .015).rgb * .3 + mix(col, vec3(.6, .8, 1.), .5) * (.12 + .25 * dif) + rim * vec3(.6, .85, 1.) * .55 + smoothstep(.96, .995, sp) * .7;
+    // The light's colour, then a second light from behind outlining the
+    // edges that face away from the first.
+    s *= uLightC;
+    if (uRim > 0.) {
+      vec2 away = normalize((uv - uLightP) * vec2(asp(), 1.) + 1e-4);
+      float back = max(dot(normalize(n.xy + 1e-4), away), 0.);
+      s += uRimC * pow(rim, .9) * back * uRim * 3.;
+    }
+    // Packed particles shade each other: the more field around a spot, the darker.
+    if (uAO > 0.) {
+      vec2 r = 9. / uRes;
+      float near = abs(lumAt(uv + vec2(r.x, r.y)) - lumOf(uBgC)) + abs(lumAt(uv - vec2(r.x, r.y)) - lumOf(uBgC)) + abs(lumAt(uv + vec2(r.x, -r.y)) - lumOf(uBgC)) + abs(lumAt(uv - vec2(r.x, -r.y)) - lumOf(uBgC));
+      s *= 1. - uAO * .7 * smoothstep(.15, 1.2, near);
+    }
     c.rgb = mix(c.rgb, s * c.a, m);
   }
   if (uSky > 0 || uShadow > 0. || uFloor > 0. || uMask > 0) {
@@ -976,6 +1006,10 @@ export class GpuFx {
     gl.uniform1i(u('main.uMat'), P.material);
     gl.uniform2f(u('main.uLightP'), P.lightP[0], P.lightP[1]);
     gl.uniform1f(u('main.uRelief'), P.relief);
+    gl.uniform3f(u('main.uLightC'), P.lightC[0], P.lightC[1], P.lightC[2]);
+    gl.uniform3f(u('main.uRimC'), P.rimC[0], P.rimC[1], P.rimC[2]);
+    gl.uniform1f(u('main.uRim'), P.rim);
+    gl.uniform1f(u('main.uAO'), P.ao);
     gl.uniform1f(u('main.uShadow'), P.shadow);
     gl.uniform1f(u('main.uFloor'), P.floor);
     gl.uniform1i(u('main.uMask'), this.maskT ? P.mask : 0);
