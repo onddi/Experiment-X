@@ -3101,7 +3101,7 @@ html.top-layer.top-edit .top-back { display: block !important; position: fixed; 
 body.peek > :not(#app), body.peek #app > :not(#stage), body.peek #fab { opacity: 0 !important; pointer-events: none !important; transition: opacity 0.12s; }
 /* The docked panel steps out of the row, so the field fills the screen as on the Stage. */
 body.peek #app > :not(#stage) { position: absolute !important; top: 0; right: 0; height: 100%; }
-.u-seg button[data-v="stage"] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.u-seg button[data-v="stage"], .u-nav .un-stage { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* Desktop: the scene sheet resizes from its corner; the lists fill it. */
 .ss-size { position: absolute; right: 2px; bottom: 2px; width: 18px; height: 18px; cursor: nwse-resize; z-index: 3; touch-action: none; background: linear-gradient(135deg, transparent 50%, var(--line) 50%, var(--line) 58%, transparent 58%, transparent 70%, var(--line) 70%, var(--line) 78%, transparent 78%); border-bottom-right-radius: 14px; }
 .scene-sheet.sized { max-height: none; overflow: hidden; }
