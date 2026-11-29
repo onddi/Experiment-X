@@ -490,6 +490,10 @@ export interface Settings {
   depthFog: number;
   /** Far particles go soft and out of focus. */
   depthSoft: number;
+  /** Where the focus sits for Soft (0 far … 1 near): in front of and behind it goes soft. */
+  depthFocus: number;
+  /** The camera swings round the cloud (with 3D depth): how fast, 0 off. */
+  depthOrbit: number;
   /** Tilting the phone moves the parallax and turns solids. */
   tiltLook: boolean;
   trail: number;
@@ -602,7 +606,9 @@ export interface Settings {
   gfxSpin: number;
   gfxFlow: number;
   gfxLength: number;
-  gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad';
+  gfxWarp: number;
+  gfxWarpBy: 'noise' | 'field';
+  gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom';
   gfxLensSize: number;
   gfxBend: number;
   gfxShock: number;
@@ -610,9 +616,24 @@ export interface Settings {
   gfxLensMix: number;
   gfxFollow: 'finger' | 'wander' | 'centre';
   gfxCount: number;
-  gfxSurface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon';
+  gfxSurface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut';
   gfxCell: number;
   gfxSurfMix: number;
+  partMaterial: 'off' | 'matte' | 'gloss' | 'metal' | 'glass' | 'soap';
+  lightFrom: 'topleft' | 'top' | 'finger' | 'circle' | 'hand' | 'face';
+  lightRelief: number;
+  shadowAmt: number;
+  floorAmt: number;
+  maskMode: 'off' | 'inside' | 'outside';
+  maskShape: 'word' | 'scene' | 'circle' | 'heart' | 'band' | 'body' | 'image';
+  maskText: string;
+  /** Music moves the light: the kick burns the highlights, the melody moves the light, the bass raises the shine. */
+  audioBurn: number;
+  audioLight: number;
+  audioShine: number;
+  skyMode: 'off' | 'dusk' | 'dawn' | 'night' | 'ocean' | 'forest' | 'palette' | 'image';
+  skyHaze: number;
+  gfxBurn: number;
   gfxGrade: 'off' | 'sunset' | 'ocean' | 'acid' | 'mono' | 'scene';
   gfxGradeAmt: number;
   gfxGrain: number;
@@ -1183,6 +1204,8 @@ export const DEFAULTS: Settings = {
   depthParallax: 0.5,
   depthFog: 0,
   depthSoft: 0,
+  depthFocus: 0.8,
+  depthOrbit: 0,
   tiltLook: false,
   trail: 0.75,
   fieldSoft: 0.5,
@@ -1289,6 +1312,8 @@ export const DEFAULTS: Settings = {
   gfxZoom: 0.5,
   gfxSpin: 0.35,
   gfxFlow: 1,
+  gfxWarp: 0,
+  gfxWarpBy: 'noise',
   gfxLength: 0.94,
   gfxLens: 'off',
   gfxLensSize: 0.8,
@@ -1299,6 +1324,20 @@ export const DEFAULTS: Settings = {
   gfxFollow: 'finger',
   gfxCount: 1,
   gfxSurface: 'off',
+  skyMode: 'off',
+  partMaterial: 'off',
+  lightFrom: 'topleft',
+  lightRelief: 0.5,
+  shadowAmt: 0,
+  floorAmt: 0,
+  maskMode: 'off',
+  maskShape: 'word',
+  maskText: 'LIGHT',
+  audioBurn: 0,
+  audioLight: 0,
+  audioShine: 0,
+  skyHaze: 0,
+  gfxBurn: 0,
   gfxCell: 9,
   gfxSurfMix: 1,
   gfxGrade: 'off',
