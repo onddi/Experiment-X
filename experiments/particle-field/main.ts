@@ -17057,13 +17057,13 @@ const FOLDER_TABS: Record<string, FTab[]> = {
     { id: 'layers', label: 'Layers', secs: ['toplayer', 'botlayer'] },
   ],
   shape: [
-    { id: 'form', label: 'Form', secs: ['shape'] },
+    { id: 'form', label: 'Form', secs: ['shape', 'vismask'] },
     { id: 'place', label: 'Place', secs: ['place'] },
     { id: 'birth', label: 'Birth', secs: ['life', 'spawning'] },
   ],
   look: [
     { id: 'style', label: 'Style', secs: ['look'] },
-    { id: 'colour', label: 'Colour', secs: ['colour'] },
+    { id: 'colour', label: 'Colour', secs: ['colour', 'light'] },
     { id: 'depth', label: 'Depth', secs: ['depth'] },
     { id: 'lens', label: 'Lens', secs: ['lens'] },
   ],
