@@ -489,9 +489,19 @@ void main(){
     float dif = max(dot(n, L), 0.), m = smoothstep(.02, .12, abs(lumOf(c.rgb) - lumOf(uBgC)));
     float sp = max(dot(reflect(-L, n), vec3(0., 0., 1.)), 0.);
     vec3 col = c.rgb, s;
-    if (uMat == 1) s = col * (.3 + dif);
-    else if (uMat == 2) s = col * (.25 + .85 * dif) + pow(sp, 30.) * .9;
-    else if (uMat == 3) s = col * (.1 + 1.3 * dif * dif) + col * pow(sp, 12.) * 1.6 + pow(sp, 60.) * .5;
+    // Each reads differently at a glance: matte is soft chalk (no shine, a
+    // little paler), gloss is wet plastic (deep shade, a sharp white hotspot
+    // and a bright rim), metal is chrome (dark body, bright coloured bands
+    // reflected across it and a hot glint).
+    float rim = pow(clamp(1. - n.z, 0., 1.), 1.5);
+    if (uMat == 1) s = mix(col, vec3(lumOf(col)), .3) * (.55 + .55 * dif);
+    else if (uMat == 2) s = col * (.12 + 1.05 * dif) + smoothstep(.94, .995, sp) * 1.2 + rim * col * .5;
+    else if (uMat == 3) {
+      // Chrome: the upper half mirrors a bright sky, the lower a dark ground,
+      // split by a crisp horizon line.
+      float band = smoothstep(-.05, .05, n.y + .22 + .08 * n.x);
+      s = col * (.1 + .3 * dif) + mix(col, vec3(1.), .15) * band * (.8 + .5 * n.y) + smoothstep(.97, .998, sp) * 1.1;
+    }
     else if (uMat == 4) s = px(uv + n.xy * .03).rgb * .85 + col * .25 + pow(sp, 60.) * 1.1;
     else s = max(hueTurn(col, n.x * 5. + n.y * 4. + uT * .3), 0.) * (.5 + .7 * dif) + pow(sp, 40.) * .8;
     c.rgb = mix(c.rgb, s * c.a, m);
