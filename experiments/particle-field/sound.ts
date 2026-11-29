@@ -883,7 +883,8 @@ export class ParticleSound {
     this.p = p;
     // iOS mutes Web Audio with the ring switch unless the page says it plays media.
     const nav = navigator as Navigator & { audioSession?: { type: string } };
-    if (nav.audioSession) nav.audioSession.type = 'playback';
+    // Not while the mic listens: that needs play-and-record (audio.ts), which plays through the switch too.
+    if (nav.audioSession && nav.audioSession.type !== 'play-and-record') nav.audioSession.type = 'playback';
     const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive' }));
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
