@@ -341,6 +341,11 @@ export class AudioInput {
       if (source === 'mic') {
         // A chosen input (an audio interface, a loopback device), else the default.
         const want = this.inputId ? { ...raw, deviceId: { exact: this.inputId } } : raw;
+        // iOS: the particle sound sets the page's audio session to playback,
+        // which refuses the mic ("AudioSession category is not compatible
+        // with audio capture"). Play and record allows both.
+        const nav = navigator as Navigator & { audioSession?: { type: string } };
+        if (nav.audioSession && nav.audioSession.type !== 'play-and-record') nav.audioSession.type = 'play-and-record';
         try {
           this.stream = await navigator.mediaDevices.getUserMedia({ audio: want });
         } catch (e) {
