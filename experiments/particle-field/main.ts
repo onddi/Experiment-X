@@ -2813,6 +2813,9 @@ const bypass = new Set<Tab>((() => {
     return [];
   }
 })());
+// The Sound's reaction switches (they follow the Music tab's power).
+const SND_REACT_KEYS = ['sndMove', 'sndBassDrive', 'sndNoteDrive'] as const;
+const SND_HELD_KEY = 'particle-field:snd-reacts-held';
 // The music moves the field (a source is on and the Music tab isn't off).
 const reacting = () => (audio.source !== 'off' || drumsDrive() || demoDrive()) && !bypass.has('music');
 // While a reaction is being tried with nothing playing, a made-up song plays
@@ -14561,6 +14564,8 @@ let prevEmitter: Emitter = settings.emitter;
 let dragHinted = false;
 function changed(keys: Set<keyof Settings>, morphing = false) {
   if (settings.sndTick < 0) settings.sndTick = tickLevelNow();
+  // Turning a Sound reaction on by hand while Music is off turns Music back on.
+  if (!morphing && keys.size === 1 && bypass.has('music') && SND_REACT_KEYS.some((k) => keys.has(k) && settings[k])) setBypass('music', false);
   save();
   if (keys.has('adaptScreen') || keys.has('adaptCount') || keys.has('adaptSize')) refit();
   if (keys.has('count')) setCount(countNow());
@@ -14795,6 +14800,7 @@ function setBypass(t: Tab, off: boolean) {
     /* not persisted */
   }
   if (t === 'links') syncLinks();
+  if (t === 'music') soundReactsFollowMusic(off);
   // Links can be what keeps the camera on, so check it whichever tab it is.
   if (camWanted() && !cam.on) void startCamera();
   else if (!camWanted() && cam.on) stopCamera();
@@ -14804,6 +14810,32 @@ function setBypass(t: Tab, off: boolean) {
   showToast(off ? `${label} is off: settings kept, nothing from it reaches the field` : `${label} is back on`);
   syncBypassUi();
   refresh();
+}
+// The Sound plays the reactions only through Music, so switching Music off
+// quietly turns the Sound's reaction switches off too (they'd do nothing), and
+// back on brings back the ones that were on.
+function soundReactsFollowMusic(off: boolean) {
+  const keys = new Set<keyof Settings>(SND_REACT_KEYS);
+  if (off) {
+    const held = SND_REACT_KEYS.filter((k) => settings[k]);
+    if (!held.length) return;
+    try {
+      localStorage.setItem(SND_HELD_KEY, JSON.stringify(held));
+    } catch {
+      /* not persisted */
+    }
+    for (const k of held) settings[k] = false;
+  } else {
+    const held = readJson<string[]>(SND_HELD_KEY, []).filter((k): k is (typeof SND_REACT_KEYS)[number] => (SND_REACT_KEYS as readonly string[]).includes(k));
+    try {
+      localStorage.removeItem(SND_HELD_KEY);
+    } catch {
+      /* not persisted */
+    }
+    if (!held.length) return;
+    for (const k of held) settings[k] = true;
+  }
+  changed(keys);
 }
 // Grey out a switched-off tab's cards, and mark it in the page picker.
 function syncBypassUi() {
