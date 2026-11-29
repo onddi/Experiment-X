@@ -620,13 +620,17 @@ export interface Settings {
   gfxCell: number;
   gfxSurfMix: number;
   partMaterial: 'off' | 'matte' | 'gloss' | 'metal' | 'glass' | 'soap';
-  lightFrom: 'topleft' | 'top' | 'finger' | 'circle';
+  lightFrom: 'topleft' | 'top' | 'finger' | 'circle' | 'hand' | 'face';
   lightRelief: number;
   shadowAmt: number;
   floorAmt: number;
   maskMode: 'off' | 'inside' | 'outside';
-  maskShape: 'word' | 'circle' | 'heart' | 'band';
+  maskShape: 'word' | 'scene' | 'circle' | 'heart' | 'band' | 'body' | 'image';
   maskText: string;
+  /** Music moves the light: the kick burns the highlights, the melody moves the light, the bass raises the shine. */
+  audioBurn: number;
+  audioLight: number;
+  audioShine: number;
   skyMode: 'off' | 'dusk' | 'dawn' | 'night' | 'ocean' | 'forest' | 'palette' | 'image';
   skyHaze: number;
   gfxBurn: number;
@@ -1329,6 +1333,9 @@ export const DEFAULTS: Settings = {
   maskMode: 'off',
   maskShape: 'word',
   maskText: 'LIGHT',
+  audioBurn: 0,
+  audioLight: 0,
+  audioShine: 0,
   skyHaze: 0,
   gfxBurn: 0,
   gfxCell: 9,
