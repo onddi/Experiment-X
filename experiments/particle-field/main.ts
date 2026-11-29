@@ -24474,8 +24474,8 @@ setInterval(stageName, 300);
 
 // Peek: outside the Stage, hold the eye to see only the field (no bars, no
 // panels); let go and the settings come back. A quick tap still goes to the Stage.
-{
-  const b = ubar.querySelector<HTMLElement>('.u-seg button[data-v="stage"]')!;
+// Both eyes: the bar's, and the folder navigator's on phones.
+for (const b of [ubar.querySelector<HTMLElement>('.u-seg button[data-v="stage"]')!, unav.querySelector<HTMLElement>('.un-stage')!]) {
   let timer = 0;
   let peeked = false;
   const end = () => {
