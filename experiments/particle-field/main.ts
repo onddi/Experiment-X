@@ -16646,7 +16646,7 @@ document.addEventListener('pointerdown', (e) => {
   const t = (e.target as HTMLElement).closest?.<HTMLElement>('[data-tip]');
   // A knob's own tap opens its slider (with the text); a fill row has no tap, so holding its name shows it.
   const rk = t?.closest<HTMLElement>('.rack-knob');
-  // A slider's hold sets its value, so it has no hold tip (the mouse still hovers for it).
+  // A slider's hold sets its value, so it has no hold tip: tapping its number shows it (the mouse still hovers for it).
   if (!t || t.closest('.overview, .solo-sheet') || rk) return;
   tipHeld = false;
   const [x, y] = [e.clientX, e.clientY];
@@ -18118,10 +18118,22 @@ function typeValue(c: Extract<Control, { kind: 'range' }>, out: HTMLElement, get
   out.after(input);
   input.focus();
   input.select();
+  // The setting's tip shows under the row while you type: on a touch screen,
+  // holding a fill row sets its value, so tapping the number is where the tip lives.
+  const row = out.closest<HTMLElement>('.row') ?? out.closest<HTMLElement>('.rack-knob');
+  const tipText = ABOUT[c.key];
+  let about: HTMLElement | null = null;
+  if (row && tipText) {
+    about = document.createElement('p');
+    about.className = 'kn-about';
+    about.textContent = tipText;
+    row.after(about);
+  }
   let closed = false;
   const close = (commit: boolean) => {
     if (closed) return;
     closed = true;
+    about?.remove();
     if (commit) {
       const n = parseFloat(input.value.replace(',', '.').replace('−', '-'));
       if (Number.isFinite(n)) put(Math.min(c.max, Math.max(c.min, n / f)));
