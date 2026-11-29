@@ -12469,7 +12469,9 @@ let lastPresetFamily: Family | null = null;
 function playPreset(name: string, p: Partial<Settings>) {
   noteRecent(name);
   lastPresetFamily = FAMILY_OF[name] ?? null;
-  apply(p);
+  // A scene made with its own Sound (Lit by the beat) brings it and its
+  // reactions along, like your own scenes do; the rest leave yours alone.
+  apply(p, !SND_KEYS.some((k) => k in p));
   lastSceneName = name;
   // The image pattern needs a picture: ask for one (this runs in the click).
   if (p.shape === 'image' && !shapeImage && !shapeMedia) {
