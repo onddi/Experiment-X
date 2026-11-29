@@ -11698,10 +11698,6 @@ const CONTROLS: Control[] = [
   { kind: 'note', show: () => vibeBrowse, text: 'A vibe sets the drums and the reactions below (switching them on or off). Lock a card to keep it as it is when you change vibe. With the switch above off, a vibe never changes the scene.' },
 
   { kind: 'section', id: 'mgmusic', label: 'Reactions', tab: 'music', about: 'What each part of the music does to the field. Tap a cell to step it, slide sideways for exact strength, hold for flavours.' },
-  // Your Sound plays these reactions when no music is on: its switches live here too, beside what they drive.
-  { kind: 'toggle', key: 'sndMove', label: 'Sound drums play the reactions', show: () => settings.sndVol > 0 && settings.sndDrums > 0 && audio.source === 'off' },
-  { kind: 'toggle', key: 'sndBassDrive', label: 'Sound bass plays the reactions', show: () => settings.sndVol > 0 && settings.sndBass > 0 && audio.source === 'off' },
-  { kind: 'toggle', key: 'sndNoteDrive', label: 'Sound notes play the reactions', show: () => settings.sndVol > 0 && audio.source === 'off' },
   { kind: 'mixgrid', which: 'music' },
   { kind: 'section', id: 'sound', label: 'Particle sound', tab: 'sound',
     about: 'The field plays back: particles pluck invisible strings, a soft pad breathes with the motion, crowds become rhythm and your finger is an instrument. It all follows one slow chord progression, in phrases with rests.',
