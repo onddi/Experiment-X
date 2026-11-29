@@ -437,7 +437,8 @@ export class Camera {
   /** Find the person in a frame of a video or picture: a few times a second, while the camera's off. */
   segmentMedia(src: HTMLCanvasElement, now: number) {
     if (this.on || !(this.runners.body || this.inWorker.body)) return;
-    if (now - this.mediaAt < 120) return;
+    // Up to ~16 cut-outs a second, so a moving figure is followed closely.
+    if (now - this.mediaAt < 60) return;
     if (this.inWorker.body) {
       if (this.busy.body) return;
       this.busy.body = true;

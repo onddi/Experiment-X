@@ -1606,11 +1606,12 @@ function step(dt: number) {
     const formed = cyc > 0 ? Math.max(0, Math.min(1, Math.cos(phase * Math.PI * 2) * 1.6 + 0.4)) : 1;
     // A tracked face moves all the time: hold on tighter so it keeps up.
     // Follow tightness: up to 15× the usual pull, so lips and eyes keep up.
-    const live = settings.shape === 'camera' ? (trackMode() ? 3 + settings.camSnap * 12 : 2) : 1;
+    // A playing video or GIF moves too: its figure is followed as tightly.
+    const live = settings.shape === 'camera' ? (trackMode() ? 3 + settings.camSnap * 12 : 2) : mediaLive() ? 6 : 1;
     homeK = settings.homeStrength * macro.home * 0.004 * formed * (1 - blastK) * live;
   }
   // A tracked face needs more damping too, or the stronger pull wobbles.
-  const faceLive = settings.shape === 'camera' && trackMode();
+  const faceLive = (settings.shape === 'camera' && trackMode()) || mediaLive();
   const homeDamp = homeK > 0 ? Math.min(faceLive ? 0.5 : 0.2, homeK * (faceLive ? 7 : 12)) : 0;
   const cxW = w / 2;
   placeFrame();
@@ -2448,6 +2449,8 @@ let shapeImage: HTMLImageElement | null = null;
 let shapeKey = '';
 // A playing picture for the image shape: a video or a GIF's frames.
 let shapeMedia: { video: HTMLVideoElement | null; frames: HTMLCanvasElement[] | null; ms: number[]; src: string } | null = null;
+// A video or GIF is the shape and it's playing: the figure in it moves.
+const mediaLive = () => settings.shape === 'image' && !!shapeMedia && !(shapeMedia.video?.paused ?? false);
 let mediaFrameNo = 0;
 let mediaAt = 0;
 const mediaCanvas = document.createElement('canvas');
@@ -4360,6 +4363,34 @@ let sampleCanvas: HTMLCanvasElement | null = null;
 const personFor = { key: '', gen: 0, shown: -1 };
 let personAt = 0;
 let imgWt: { wt: Float32Array; ix: number; iy: number; iw: number; ih: number; step: number } | null = null;
+// A newly picked picture or video gets enough particles to fill its figure
+// at this screen size (a big screen spreads a few thousand thin); Undo keeps
+// the count as it was.
+let fillFor = '';
+function fillPicture(M: NonNullable<typeof imgWt>) {
+  const key = shapeMedia?.src ?? shapeImage?.src ?? '';
+  if (!key || fillFor === key) return;
+  // Person waits for its first cut-out, or the whole frame would count.
+  if (settings.imageMode === 'person' && personFor.shown < 0) return;
+  fillFor = key;
+  let on = 0;
+  for (let k = 0; k < M.wt.length; k++) if (M.wt[k] > 0) on++;
+  const area = on * M.step * M.step;
+  const gap = Math.max(2, settings.size) * 2;
+  const want = Math.min(80000, Math.round(area / (gap * gap) / 10) * 10);
+  const was = settings.count;
+  if (want < was * 1.3) return;
+  setTimeout(() => {
+    settings.count = want;
+    changed(new Set(['count']));
+    refresh();
+    showToast(`${want.toLocaleString()} particles, so the picture fills`, ['Undo', () => {
+      settings.count = was;
+      changed(new Set(['count']));
+      refresh();
+    }]);
+  }, 0);
+}
 function sampleImage(): [number, number][] {
   imgWt = null;
   const camOn = settings.shape === 'camera';
@@ -5289,6 +5320,7 @@ function buildShape() {
   });
   if (S.shape === 'image' || S.shape === 'camera') {
     const sp = sampleImage();
+    if (S.shape === 'image' && imgWt) fillPicture(imgWt);
     if (liveShape && imgWt) {
       if (keepOnPicture()) return;
       for (const q of ptsFromWt(imgWt, n)) pts.push(q);
