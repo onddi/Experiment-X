@@ -396,6 +396,11 @@ const WORLD: [string, Partial<Settings>][] = [
   ['Woodblock', { ...CLEAN, count: 1800, size: 2.4, render: 'ribbons', flow: 0.7, flowType: 'waves', flowScale: 0.002, flowSpeed: 0.15, speed: 0.6, trail: 0.7, friction: 0.05, jitter: 0.01, palette: 'ocean', colorBy: 'vertical', glow: false, pointerMode: 'repel', radius: 150, force: 0.6,
     gfxSurface: 'linocut', gfxCell: 8 }],
   ['Focus pull', { ...CLEAN, count: 1400, size: 2.4, sizeVar: 0.5, render: 'bokeh', flow: 0.2, flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0, friction: 0.04, jitter: 0.02, palette: 'gold', colorBy: 'depth', glow: true, depth: 1, depthParallax: 0.6, depthSoft: 0.8, depthFocus: 0.5, depthOrbit: 0.3, pointerMode: 'repel', radius: 160, force: 0.4 }],
+  // Plays its own Sound (house drums, bass, steps) and the light follows it.
+  ['Lit by the beat', { ...CLEAN, count: 900, size: 3.6, sizeVar: 0.5, render: 'circles', flow: 0.4, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.12, speed: 0.6, trail: 0, friction: 0.05, jitter: 0.01, palette: 'neon', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 160, force: 0.6,
+    partMaterial: 'gloss', lightFrom: 'top', lightRelief: 0.5, shadowAmt: 0.5, skyMode: 'night',
+    audioBurn: 1, audioShine: 1, audioLight: 1,
+    sndVol: 0.6, sndGenre: 'house', sndDrums: 0.8, sndMove: true, sndBass: 0.7, sndBassDrive: true, sndSeq: 0.6, sndNoteDrive: true }],
   ['Orbiting cloud', { ...CLEAN, count: 3500, size: 1.3, render: 'dots', shape: 'solid', shapeSolid: 'sphere', shapeSize: 0.7, entrance: 'centre', entranceTime: 2.5, flow: 0, trail: 0.4, friction: 0.05, jitter: 0, depth: 1, depthParallax: 0.5, depthFog: 0.4, depthOrbit: 0.6, palette: 'twilight', colorBy: 'depth', glow: true, pointerMode: 'repel', radius: 120, force: 0.7,
     floorAmt: 0.4, skyMode: 'night' }],
 ];
@@ -424,7 +429,7 @@ for (const [fam, names] of [
   ['symbols', 'ASCII, Compass, Digital rain, Runes, Weather map, Terminal, Sheet music, Hex dump, Equations'],
   ['shapes', 'Heartbeat, Spirograph, DNA, Globe, Equalizer, Spectrum floor, Peak ring, Sound line, Midnight clock, Oscilloscope, Hive, Shapeshift, Doodle, Triangle, Hexagram, Rose curve, Atom, Saturn, Snowflake, Möbius, Flower of life, Crystal, Torus knot, Jellyfish, Tornado, Klein bottle, Sound ring, Metronome'],
   ['growth', 'Seed, Sprout, Bud, Roots, Branches, Canopy, Blossom, Extravaganza'],
-  ['world', 'Chrome beads, Glass marbles, Soap film, Clay figures, Beach at dusk, Undersea, Forest light, Light through words, Cut-out heart, Riso poster, Ink sketchbook, Woodblock, Focus pull, Orbiting cloud'],
+  ['world', 'Chrome beads, Glass marbles, Soap film, Clay figures, Beach at dusk, Undersea, Forest light, Light through words, Cut-out heart, Riso poster, Ink sketchbook, Woodblock, Focus pull, Orbiting cloud, Lit by the beat'],
   ['lenses', 'Shattered glass, Time slices, Tunnel, Hall of mirrors, Fan dance, LED wall'],
   ['fx', 'Starburst bloom, Hyperspace, Liquid dream, Retro arcade, Green screen, Heat signature, Rose window, Mirror dimension, Candle melt, Pixel rain, Magnifiers, Peephole rave, Silent film, Pop art, Bass drop, VHS tape, Oil painting, Datamosh, Neon outline, Miniature city'],
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],

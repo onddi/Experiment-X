@@ -8269,6 +8269,9 @@ function skyParams(): Pick<GpuFxParams, 'sky' | 'skyA' | 'skyB' | 'bgC' | 'horiz
 const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap'];
 let maskSig = '';
 let lightNoteT = 0;
+// The kick's burn holds for a moment (the kick level itself is gone in a frame or two).
+let burnEnv = 0;
+let burnAt = 0;
 let lightNoteX = 0;
 function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lightP' | 'relief' | 'shadow' | 'floor' | 'mask'> {
   const S = settings;
@@ -8281,10 +8284,14 @@ function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'mate
   if (src && src.x.length > k) lp = [toSx(src.x[k]) / w, 1 - toSy(src.y[k]) / h];
   else if (S.lightFrom === 'hand' || S.lightFrom === 'face') lp = [fx, fy];
   // The melody carries the light: low notes from the left, high ones from the right.
-  lightNoteX += ((S.audioLight > 0 && reacting() ? lightNoteT : 0) - lightNoteX) * 0.06;
+  const now = performance.now();
+  const dts = Math.min(0.1, (now - burnAt) / 1000);
+  burnAt = now;
+  burnEnv = Math.max(gfxDrive.kick, burnEnv * Math.exp(-dts * 5));
+  lightNoteX += ((S.audioLight > 0 && reacting() ? lightNoteT : 0) - lightNoteX) * Math.min(1, dts * 8);
   lp = [lp[0] + lightNoteX * S.audioLight * 0.8, lp[1]];
   if (S.maskMode !== 'off') maskSync();
-  return { material: Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 1.5), shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+  return { material: Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
 }
 // The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
 function maskSync() {
@@ -8577,7 +8584,7 @@ function gpuFrame(now: number) {
     poster: S.gfxPoster, hue: gfxHue, invert: gfxInvertEnv,
     blur: S.gfxBlur, blurAmt: S.gfxBlurAmt, blurAt: S.gfxBlurAt === 'finger' ? [px, py] : [0.5, 0.5], blurAngle: S.gfxBlurAngle,
     exposure: S.gfxExposure, contrast: S.gfxContrast, saturation: S.gfxSat,
-    ...skyParams(), ...lightParams(px, py, t), burn: Math.min(1, S.gfxBurn + S.audioBurn * gfxDrive.kick),
+    ...skyParams(), ...lightParams(px, py, t), burn: Math.min(1, S.gfxBurn + S.audioBurn * burnEnv),
     displace: S.gfxDisplace, haze: S.gfxHaze, echo: S.gfxEcho, echoDelay: S.gfxEchoDelay, echoSpread: S.gfxEchoSpread,
     glitch: S.gfxGlitch * gfxGlitchEnv, glitchBlock: S.gfxGlitchBlock, glitchSeed: gfxGlitchSeed,
   };
@@ -11774,7 +11781,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Far particles are smaller, dimmer and slower; near ones react more to the pointer. Past 100% it exaggerates: tiny faint far layers, big bright near ones. Parallax shifts the layers as the pointer moves (or slowly by itself).', show: () => settings.depth > 0 },
 
   { kind: 'section', about: 'Light the particles as solid things (matte, gloss, metal, glass, soap film), let them cast shadows, or stand them on a mirror floor.', id: 'light', label: 'Light & material', tab: 'look',
-    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'shadowAmt', 'floorAmt', 'audioBurn', 'audioLight', 'audioShine'],
+    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'shadowAmt', 'floorAmt'],
     power: { on: () => settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0, off: { partMaterial: 'off', shadowAmt: 0, floorAmt: 0 }, start: { partMaterial: 'gloss' } },
     summary: () => [settings.partMaterial !== 'off' ? settings.partMaterial : '', settings.shadowAmt > 0 ? 'shadows' : '', settings.floorAmt > 0 ? 'mirror floor' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'note', text: 'Light & material needs FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
@@ -11784,11 +11791,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'shadowAmt', label: 'Shadows', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
   { kind: 'range', key: 'floorAmt', label: 'Mirror floor', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
   { kind: 'note', text: 'Shadows fall on the background, so they show best over a light one or a sky.', show: () => gpuFx.ok && settings.shadowAmt > 0 },
-  { kind: 'range', key: 'audioBurn', label: 'Burn on the kick', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
-  { kind: 'range', key: 'audioLight', label: 'Light follows the melody', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && litOn() },
-  { kind: 'range', key: 'audioShine', label: 'Shine with the bass', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.partMaterial !== 'off' },
-  // Your Sound only moves the field once its "moves the field" switches are on.
-  { kind: 'note', text: 'To follow your Sound, switch on Play the reactions (drums, bass, notes) in Sound › Reactions.', show: () => gpuFx.ok && (settings.audioBurn > 0 || settings.audioLight > 0 || settings.audioShine > 0) && sndOn && audio.source === 'off' && !(drumsOn() && (settings.sndBass <= 0 || bassOn()) && notesOn()) },
+  // Music moving the light lives in the Reactions list; this says where, and what's on.
+  { kind: 'note', text: 'Music can move the light too: Burn on the kick, Shine with the bass and Light follows the melody, in the Reactions list (Music or Sound › Reactions).', show: () => gpuFx.ok },
 
   { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
     power: { on: hasShape, off: { shape: 'none' }, start: { shape: 'text' } },
@@ -15704,7 +15708,7 @@ const MUSIC_GRID: MgGrid = {
           mgKick('pulse', 'Pulse', 'audioPulse', 2),
           mgKick('wave', 'Wave', 'audioWaveForce', 3, { fine: ['audioBeat', 'audioWaveAt', 'audioWaveEvery', 'audioWaveSpeed', 'audioWaveReach', 'audioWaveWidth', 'audioWaveFeel', 'audioWaveRings', 'audioWaveAccent'] }),
         ],
-        [mgRange('Flash', 'audioBgFlash', 1), hueAmt('beat', 'Shift'), mgRange('Burn', 'audioBurn', 1, { home: 'Light & material', note: 'The brightest parts burn out to white on each kick, like overexposed film. Also in Look › Light & material.' }), mgMode('FX light', 'gfxLightBy', 'kick', 'off', 'gfxLightAmt', 1, { home: 'FX and music', note: 'With an FX look on, its bloom, grade and exposure pulse on the kick. Also in FX › FX and music, where All FX scales it.' })],
+        [mgRange('Flash', 'audioBgFlash', 1), hueAmt('beat', 'Shift'), mgRange('Burn', 'audioBurn', 1, { note: 'The picture burns out toward white on each kick, like overexposed film. Needs FX (WebGL 2).' }), mgMode('FX light', 'gfxLightBy', 'kick', 'off', 'gfxLightAmt', 1, { home: 'FX and music', note: 'With an FX look on, its bloom, grade and exposure pulse on the kick. Also in FX › FX and music, where All FX scales it.' })],
         [mgRange('Punch', 'audioCam', 1.5), mgRange('Echo', 'audioEcho', 1), mgMode('FX lenses', 'gfxLensBy', 'kick', 'off', 'gfxLensAmt', 1, { home: 'FX and music', note: 'With a lens on, it kicks on the beat. Also in FX › FX and music.' })],
         null,
         [mgRange('Pulse', 'audioWordPulse', 1), mgRange('Hop', 'audioLetterHop', 1)],
@@ -15745,7 +15749,7 @@ const MUSIC_GRID: MgGrid = {
       hi: 0.55,
       cells: [
         [mgRange('Throb', 'audioBassThrob', 2)],
-        [mgRange('Glow', 'audioBassGlow', 1), mgRange('Shine', 'audioShine', 1, { home: 'Light & material', note: 'With a material on, the particles look more raised and shiny as the bass swells. Also in Look › Light & material.' })],
+        [mgRange('Glow', 'audioBassGlow', 1), mgRange('Shine', 'audioShine', 1, { note: 'With a material on (Look › Light & material), the particles look more raised and shiny as the bass swells.' })],
         [mgRange('Breathe', 'audioBassZoom', 1)],
         [mgPick('Swell', 'audioSub', [['size', 'Size'], ['flow', 'Flow'], ['speed', 'Speed']], 'none', 'audioSubAmt', 2), mgRange('Sway', 'audioSway', 1)],
         null,
@@ -15760,7 +15764,7 @@ const MUSIC_GRID: MgGrid = {
       cells: [
         [mgRange('Ripple', 'audioNoteRipple', 1, { note: 'Each new note sends a ring: low notes on the left, high ones on the right. Melody is read from the clearest tone in the mids, so busy mixes give rougher notes.' })],
         [mgRange('Note hue', 'audioNoteHue', 1, { note: 'Each pitch has its own colour, so a riff repeats its colours.' })],
-        [mgRange('Follow', 'audioNoteFollow', 1, { note: 'The view drifts toward each note: low notes left, high ones right, like the ripples.' }), mgRange('Light', 'audioLight', 1, { home: 'Light & material', note: 'With a material or shadows on, the light moves to each note: low notes from the left, high ones from the right. Also in Look › Light & material.' })],
+        [mgRange('Follow', 'audioNoteFollow', 1, { note: 'The view drifts toward each note: low notes left, high ones right, like the ripples.' }), mgRange('Light', 'audioLight', 1, { note: 'With a material or shadows on (Look › Light & material), the light swings to each note: low notes from the left, high ones from the right.' })],
         [mgRange('Glide', 'audioNoteGlide', 1, { note: 'A rising melody lifts the field, a falling one lets it sink.' }), mgRange('Trails', 'audioNoteTrails', 1, { note: 'Held notes leave long trails, short notes short ones. Most exact with the particle instruments (Sound › Reactions › Notes colour the picture).' })],
         [mgRange('Hop', 'audioNoteHop', 1, { note: 'The letter that hops follows the note: higher notes, letters further right.' })],
         null,

@@ -568,7 +568,7 @@ void main(){
   if (uBurn > 0.) {
     // Highlights burn out to white where the picture is brightest, like film.
     float hi = max(c.r, max(c.g, c.b));
-    c.rgb = mix(c.rgb, vec3(c.a), clamp((hi - .55) * 2.2, 0., 1.) * uBurn);
+    c.rgb = mix(c.rgb, vec3(c.a), clamp((hi - .55 + uBurn * .35) * 2.2, 0., 1.) * uBurn);
     c.rgb += c.rgb * uBurn * .35;
   }
   if (uInvert > 0.) c = mix(c, vec4(vec3(1.) - c.rgb, 1.), uInvert);
