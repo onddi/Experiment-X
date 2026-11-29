@@ -9,10 +9,14 @@ export type GpuFxParams = {
   feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
   lens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom';
   lensSize: number; bend: number; shock: number; slices: number; lensMix: number; count: number;
-  surface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon'; cell: number; surfMix: number;
+  surface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut'; cell: number; surfMix: number;
   grade: 'off' | 'sunset' | 'ocean' | 'acid' | 'mono' | 'scene'; gradeAmt: number; gradeA: [number, number, number]; gradeB: [number, number, number];
   grain: number; vignette: number; poster: number; hue: number; invert: number;
   blur: 'off' | 'zoom' | 'spin' | 'motion'; blurAmt: number; blurAt: [number, number]; blurAngle: number; exposure: number; contrast: number; saturation: number;
+  /** The world behind the particles (sky: 0 off, 1 gradient, 2 image), horizon haze, highlight burn. */
+  /** Lit particles (material 0 off, 1 matte, 2 gloss, 3 metal, 4 glass, 5 soap film), the light's spot (0–1, y up), relief; shadows, mirror floor, mask (0 off, 1 inside, 2 outside). */
+  material: number; lightP: [number, number]; relief: number; shadow: number; floor: number; mask: number;
+  sky: number; skyA: [number, number, number]; skyB: [number, number, number]; bgC: [number, number, number]; horizon: number; burn: number;
   displace: number; haze: number; echo: number; echoDelay: number; echoSpread: number; glitch: number; glitchBlock: number; glitchSeed: number;
 };
 /** ptrs: up to four glass lens centres (0–1, y up); ptr: the finger (or a drifting point).
@@ -20,7 +24,7 @@ export type GpuFxParams = {
 export type GpuFxFrame = { t: number; kick: number; kickF: number; kickL: number; kickS: number; ptr: [number, number]; ptrs: number[]; wave: [number, number, number] };
 
 const LENS_ID = { off: 0, glass: 1, shock: 2, kaleido: 3, liquid: 4, fisheye: 5, sort: 6, twirl: 7, pinch: 8, bulge: 9, tilt: 10, mirrorx: 11, mirrory: 12, quad: 13, repeat: 14, wave: 15, fan: 16, shatter: 17, zoom: 18 } as const;
-const SURF_ID = { off: 0, led: 1, halftone: 2, ascii: 3, crt: 4, thermal: 5, mosaic: 6, stitch: 7, lego: 8, vhs: 9, oil: 10, neon: 11 } as const;
+const SURF_ID = { off: 0, led: 1, halftone: 2, ascii: 3, crt: 4, thermal: 5, mosaic: 6, stitch: 7, lego: 8, vhs: 9, oil: 10, neon: 11, riso: 12, paper: 13, linocut: 14 } as const;
 const FEED_ID = { off: 0, tunnel: 1, smear: 2, mirror: 3, melt: 4, spiral: 5, spread: 6 } as const;
 const BLUR_ID = { off: 0, zoom: 1, spin: 2, motion: 3 } as const;
 const GRADE_ID = { off: 0, sunset: 1, ocean: 2, acid: 3, mono: 4, scene: 5 } as const;
@@ -96,7 +100,8 @@ uniform float uBloom, uSpread, uSplit, uRays, uFlare, uSize, uBend, uShock, uSli
 uniform float uPoster, uHue, uInvert, uDisp, uHaze, uEchoSpread, uGlitch, uBlock, uSeed;
 uniform float uKick, uKickL, uKickS, uKickF;
 uniform int uBlurMode; uniform float uBlur, uExp, uCon, uSat; uniform vec2 uBlurC, uBlurDir;
-uniform vec3 uTint, uGA, uGB;
+uniform vec3 uTint, uGA, uGB, uSkyA, uSkyB, uBgC;
+uniform int uSky, uMat, uMask; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT;
 uniform vec2 uPtr; uniform vec2 uPtrs[4]; uniform vec3 uWave;
 vec4 px(vec2 uv){ return texture(uSrc, clamp(uv, .0005, .9995)); }
 float lumOf(vec3 c){ return max(c.r, max(c.g, c.b)); }
@@ -414,6 +419,36 @@ vec4 surface(vec2 uv){
     vec3 col = c.rgb / max(max(c.r, max(c.g, c.b)), .05);
     return vec4(col * edge + c.rgb * .06, max(edge, c.a * .06));
   }
+  if (uSurf == 12) {
+    // Risograph: two inks (pink and blue) on cream paper, slightly out of
+    // register, each a grainy stipple: warm light takes pink, cool light blue.
+    vec2 off = vec2(uCell * .25, -uCell * .15) / uRes;
+    vec4 a = picture(uv + off), b = picture(uv - off);
+    float g = hash(floor(p / max(1., uCell / 6.)));
+    float dA = smoothstep(g - .25, g + .25, (a.r * .8 + a.g * .2) * 1.4), dB = smoothstep(g - .25, g + .25, (b.b * .7 + b.g * .3) * 1.4);
+    vec3 col = vec3(.96, .93, .87) * mix(vec3(1.), vec3(1., .3, .55), dA * .9) * mix(vec3(1.), vec3(.1, .45, .78), dB * .9);
+    return vec4(col, 1.);
+  }
+  if (uSurf == 13) {
+    // Ink on paper: the colours soak into fibrous paper, darker where they pool at the edges.
+    // The ink bleeds a little way into the paper, so even fine particles leave a mark.
+    vec4 c0 = picture(uv), cb = picture(uv + vec2(uCell * .4) / uRes), c = max(c0, cb);
+    float l = lumOf(c.rgb);
+    float fib = hash(floor(p / 2.)) * .5 + hash(floor(p * vec2(.12, 1.) )) * .5;
+    float soak = clamp(l * 2.5 + (fib - .5) * .25, 0., 1.);
+    float rim = clamp(abs(lumOf(c0.rgb) - lumOf(cb.rgb)) * 2., 0., .4);
+    vec3 ink = mix(vec3(.08, .07, .1), c.rgb / max(max(c.r, max(c.g, c.b)), .05), .75);
+    vec3 paper = vec3(.95, .92, .86) * (.94 + fib * .06);
+    return vec4(paper * mix(vec3(1.), ink * .55, soak * .85 + rim), 1.);
+  }
+  if (uSurf == 14) {
+    // Linocut: bright parts carved out of black ink in flowing lines, thicker where brighter.
+    float l = lumOf(picture(uv).rgb);
+    float lines = fract((p.y + sin(p.x * .02 + p.y * .01) * uCell * .6) / max(3., uCell * .7));
+    float cut = step(1. - clamp(l * 1.6, 0., 1.), abs(lines - .5) * 2.);
+    float rough = step(.85, hash(floor(p / 2.))) * .3;
+    return vec4(vec3(.94, .9, .82) * clamp(cut - rough * cut, 0., 1.) + vec3(.06, .05, .05) * (1. - cut), 1.);
+  }
   return picture(uv);
 }
 vec3 gradeOf(float l){
@@ -442,6 +477,53 @@ void main(){
     c.r = max(c.r * .6, px(uv + vec2(off, 0.)).r); c.b = max(c.b * .6, px(uv - vec2(off, 0.)).b);
     float tear = step(1. - .015 * gl, hash(vec2(floor(uv.y * uRes.y / 2.), uSeed)));
     c = max(c, vec4(vec3(tear * .8), tear * .8));
+  }
+  if (uMat > 0) {
+    // Lit particles: the picture's brightness read as height, so each particle
+    // gets a rounded surface lit from the light's spot: matte, gloss, metal,
+    // glass (bends what's behind it) or soap film (colours turn with the angle).
+    vec2 e = (1.5 + uRelief * 3.) / uRes;
+    float hl = lumAt(uv - vec2(e.x, 0.)), hr = lumAt(uv + vec2(e.x, 0.)), hd = lumAt(uv - vec2(0., e.y)), hu = lumAt(uv + vec2(0., e.y));
+    vec3 n = normalize(vec3((hl - hr) * (2. + uRelief * 6.), (hd - hu) * (2. + uRelief * 6.), 1.));
+    vec3 L = normalize(vec3((uLightP - uv) * vec2(asp(), 1.), .7));
+    float dif = max(dot(n, L), 0.), m = smoothstep(.02, .12, lumOf(c.rgb) - lumOf(uBgC));
+    float sp = max(dot(reflect(-L, n), vec3(0., 0., 1.)), 0.);
+    vec3 col = c.rgb, s;
+    if (uMat == 1) s = col * (.3 + dif);
+    else if (uMat == 2) s = col * (.25 + .85 * dif) + pow(sp, 30.) * .9;
+    else if (uMat == 3) s = col * (.1 + 1.3 * dif * dif) + col * pow(sp, 12.) * 1.6 + pow(sp, 60.) * .5;
+    else if (uMat == 4) s = px(uv + n.xy * .03).rgb * .85 + col * .25 + pow(sp, 60.) * 1.1;
+    else s = max(hueTurn(col, n.x * 5. + n.y * 4. + uT * .3), 0.) * (.5 + .7 * dif) + pow(sp, 40.) * .8;
+    c.rgb = mix(c.rgb, s * c.a, m);
+  }
+  if (uSky > 0 || uShadow > 0. || uFloor > 0. || uMask > 0) {
+    // The world behind: the light the particles add over the field's
+    // background, separated from it, gets masked, reflected in a floor and
+    // casts a shadow; then it's laid over the sky, an image or the background.
+    vec3 lit = max(c.rgb - uBgC * c.a, 0.);
+    if (uMask > 0) { float mv = texture(uMaskT, vec2(uv.x, 1. - uv.y)).a; lit *= uMask == 1 ? mv : 1. - mv; }
+    if (uFloor > 0. && uv.y < .3) {
+      vec2 r = vec2(uv.x + sin(uv.y * 140. + uT * 2.) * .003 * uFloor, .6 - uv.y);
+      vec4 rc = px(r);
+      lit += max(rc.rgb - uBgC * rc.a, 0.) * uFloor * .6 * smoothstep(0., .3, uv.y);
+    }
+    float sh = 0.;
+    if (uShadow > 0.) {
+      vec2 d = normalize((uv - uLightP) * vec2(asp(), 1.) + 1e-4) / vec2(asp(), 1.) * .012;
+      for (int i = 1; i <= 4; i++) sh += smoothstep(.02, .2, lumAt(uv - d * float(i)) - lumOf(uBgC));
+      sh = clamp(sh * .25 * uShadow, 0., .85);
+    }
+    vec3 back = uBgC;
+    if (uSky == 1) back = mix(uSkyB, uSkyA, smoothstep(0., 1., uv.y));
+    if (uSky == 2) {
+      vec2 q = uv - .5; float a = asp() / uBackAsp; if (a > 1.) q.y /= a; else q.x *= a;
+      back = texture(uBack, q + .5).rgb * .75;
+    }
+    // Shadows fall on the background (a pale one shows them best).
+    back *= 1. - sh;
+    vec3 col = back + lit;
+    if (uHorizon > 0. && uSky > 0) col = mix(col, mix(uSkyA, uSkyB, .3) * .6 + .25, uHorizon * exp(-abs(uv.y - .38) * 9.) * .85);
+    c = vec4(col, uSky > 0 ? 1. : max(c.a, sh));
   }
   if (uLens == 6) {
     // Pixel sort: bright pixels drip down in streaks of uneven length.
@@ -480,6 +562,12 @@ void main(){
   if (uPoster > 1.) {
     vec3 rgb = c.rgb / max(c.a, 1e-3);
     c.rgb = floor(rgb * uPoster + .5) / uPoster * c.a;
+  }
+  if (uBurn > 0.) {
+    // Highlights burn out to white where the picture is brightest, like film.
+    float hi = max(c.r, max(c.g, c.b));
+    c.rgb = mix(c.rgb, vec3(c.a), clamp((hi - .55) * 2.2, 0., 1.) * uBurn);
+    c.rgb += c.rgb * uBurn * .35;
   }
   if (uInvert > 0.) c = mix(c, vec4(vec3(1.) - c.rgb, 1.), uInvert);
   if (uGrain > 0.) {
@@ -557,6 +645,46 @@ export class GpuFx {
     return p;
   }
 
+  private maskT: WebGLTexture | null = null;
+  /** The mask's picture (white where particles show, for Inside), or none. */
+  setMask(img: (TexImageSource & { width: number; height: number }) | null) {
+    const gl = this.gl;
+    if (!gl) return;
+    if (!img) {
+      if (this.maskT) gl.deleteTexture(this.maskT);
+      this.maskT = null;
+      return;
+    }
+    this.maskT ??= this.tex();
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.maskT);
+    const flipWas = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipWas);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+  private back: WebGLTexture | null = null;
+  private backAsp = 1;
+  /** The backdrop image behind the particles (Sky: Image), or none. */
+  setBackdrop(img: (TexImageSource & { width: number; height: number }) | null) {
+    const gl = this.gl;
+    if (!gl) return;
+    if (!img) {
+      if (this.back) gl.deleteTexture(this.back);
+      this.back = null;
+      return;
+    }
+    this.back ??= this.tex();
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.back);
+    const flipWas = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipWas);
+    gl.activeTexture(gl.TEXTURE0);
+    this.backAsp = img.width / Math.max(1, img.height);
+  }
   private tex() {
     const gl = this.gl!;
     const t = gl.createTexture()!;
@@ -827,6 +955,25 @@ export class GpuFx {
     gl.uniform1f(u('main.uGradeAmt'), P.gradeAmt);
     gl.uniform1f(u('main.uGrain'), P.grain);
     gl.uniform1f(u('main.uVig'), P.vignette);
+    gl.uniform1i(u('main.uSky'), P.sky === 2 && !this.back ? 0 : P.sky);
+    gl.uniform3f(u('main.uSkyA'), P.skyA[0], P.skyA[1], P.skyA[2]);
+    gl.uniform3f(u('main.uSkyB'), P.skyB[0], P.skyB[1], P.skyB[2]);
+    gl.uniform3f(u('main.uBgC'), P.bgC[0], P.bgC[1], P.bgC[2]);
+    gl.uniform1f(u('main.uHorizon'), P.horizon);
+    gl.uniform1f(u('main.uBurn'), P.burn);
+    gl.uniform1i(u('main.uMat'), P.material);
+    gl.uniform2f(u('main.uLightP'), P.lightP[0], P.lightP[1]);
+    gl.uniform1f(u('main.uRelief'), P.relief);
+    gl.uniform1f(u('main.uShadow'), P.shadow);
+    gl.uniform1f(u('main.uFloor'), P.floor);
+    gl.uniform1i(u('main.uMask'), this.maskT ? P.mask : 0);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.maskT ?? this.glyph);
+    gl.uniform1i(u('main.uMaskT'), 4);
+    gl.uniform1f(u('main.uBackAsp'), this.backAsp);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.back ?? this.glyph);
+    gl.uniform1i(u('main.uBack'), 3);
     gl.uniform2fv(u('main.uPtrs[0]'), new Float32Array([...F.ptrs, 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8)));
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.glyph);

@@ -369,11 +369,43 @@ const FX: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...FX);
 
+// --- Light & world: material lighting, shadows, floors, skies, masks, print finishes, focus and orbit ---
+const WORLD: [string, Partial<Settings>][] = [
+  ['Chrome beads', { ...CLEAN, count: 900, size: 3.4, sizeVar: 0.5, render: 'marbles', flow: 0.4, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.12, speed: 0.6, trail: 0, friction: 0.05, jitter: 0.01, palette: 'mono', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 160, force: 0.7,
+    partMaterial: 'metal', lightFrom: 'finger', lightRelief: 0.7, floorAmt: 0.6, skyMode: 'night' }],
+  ['Glass marbles', { ...CLEAN, count: 600, size: 4, sizeVar: 0.6, render: 'marbles', gravity: 0.6, edges: 'bounce', flow: 0.1, speed: 0.6, trail: 0, friction: 0.04, jitter: 0.01, palette: 'candy', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 180, force: 1,
+    partMaterial: 'glass', lightFrom: 'topleft', lightRelief: 0.6, shadowAmt: 0.7, palBg: 'light' }],
+  ['Soap film', { ...CLEAN, count: 220, size: 7, sizeVar: 0.6, render: 'bubbles', gravity: -0.15, flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, speed: 0.4, trail: 0, friction: 0.04, jitter: 0.02, palette: 'pastel', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 160, force: 0.5, click: 'ripple',
+    partMaterial: 'soap', lightFrom: 'circle', lightRelief: 0.5, skyMode: 'dawn', skyHaze: 0.4 }],
+  ['Clay figures', { ...CLEAN, count: 1400, size: 2.6, render: 'circles', shape: 'text', shapeText: 'CLAY', entrance: 'formed', homeStrength: 1.2, flow: 0, trail: 0, friction: 0.06, jitter: 0, palette: 'terracotta', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 120, force: 0.8,
+    partMaterial: 'matte', lightFrom: 'finger', lightRelief: 0.8, shadowAmt: 0.6, palBg: 'light' }],
+  ['Beach at dusk', { ...CLEAN, count: 1800, size: 1.6, sizeVar: 0.5, render: 'glow', flow: 0.5, flowType: 'waves', flowScale: 0.002, flowSpeed: 0.15, speed: 0.6, trail: 0.6, friction: 0.04, jitter: 0.02, palette: 'sunset', colorBy: 'vertical', glow: true, pointerMode: 'vortex', radius: 180, force: 0.5,
+    skyMode: 'dusk', skyHaze: 0.6, floorAmt: 0.5, gfxBurn: 0.4 }],
+  ['Undersea', { ...CLEAN, count: 1500, size: 1.8, sizeVar: 0.6, render: 'bubbles', gravity: -0.2, flow: 0.4, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.5, trail: 0.3, friction: 0.04, jitter: 0.03, palette: 'deepsea', colorBy: 'depth', glow: true, depth: 1, depthFog: 0.5, pointerMode: 'repel', radius: 150, force: 0.6,
+    skyMode: 'ocean', skyHaze: 0.5, partMaterial: 'glass', lightFrom: 'top' }],
+  ['Forest light', { ...CLEAN, count: 1200, size: 1.6, render: 'fireflies', flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, speed: 0.4, trail: 0.5, friction: 0.05, jitter: 0.03, palette: 'forest', colorBy: 'palette', glow: true, pointerMode: 'attract', radius: 180, force: 0.4,
+    skyMode: 'forest', skyHaze: 0.5, gfxBurn: 0.5 }],
+  ['Light through words', { ...CLEAN, count: 3200, size: 1.6, render: 'streaks', flow: 1, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.3, speed: 1.2, trail: 0.6, friction: 0.03, jitter: 0.02, palette: 'aurora', colorBy: 'direction', glow: true, pointerMode: 'vortex', radius: 200, force: 0.6,
+    maskMode: 'inside', maskShape: 'word', maskText: 'LIGHT' }],
+  ['Cut-out heart', { ...CLEAN, count: 2600, size: 1.8, render: 'glow', flow: 0.7, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, speed: 0.8, trail: 0.5, friction: 0.04, jitter: 0.02, palette: 'blush', colorBy: 'radial', glow: true, pointerMode: 'repel', radius: 150, force: 0.6,
+    maskMode: 'outside', maskShape: 'heart' }],
+  ['Riso poster', { ...CLEAN, count: 1600, size: 2.6, sizeVar: 0.5, render: 'circles', flow: 0.6, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.12, speed: 0.6, trail: 0.4, friction: 0.05, jitter: 0.02, palette: 'risograph', colorBy: 'palette', glow: false, pointerMode: 'vortex', radius: 180, force: 0.5,
+    gfxSurface: 'riso', gfxCell: 8 }],
+  ['Ink sketchbook', { ...CLEAN, count: 2200, size: 1.6, render: 'streaks', flow: 0.8, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.12, speed: 0.7, trail: 0.85, friction: 0.05, jitter: 0.01, palette: 'mono', colorBy: 'speed', glow: false, pointerMode: 'vortex', radius: 180, force: 0.5,
+    gfxSurface: 'paper', gfxCell: 8 }],
+  ['Woodblock', { ...CLEAN, count: 1800, size: 2.4, render: 'ribbons', flow: 0.7, flowType: 'waves', flowScale: 0.002, flowSpeed: 0.15, speed: 0.6, trail: 0.7, friction: 0.05, jitter: 0.01, palette: 'ocean', colorBy: 'vertical', glow: false, pointerMode: 'repel', radius: 150, force: 0.6,
+    gfxSurface: 'linocut', gfxCell: 8 }],
+  ['Focus pull', { ...CLEAN, count: 1400, size: 2.4, sizeVar: 0.5, render: 'bokeh', flow: 0.2, flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0, friction: 0.04, jitter: 0.02, palette: 'gold', colorBy: 'depth', glow: true, depth: 1, depthParallax: 0.6, depthSoft: 0.8, depthFocus: 0.5, depthOrbit: 0.3, pointerMode: 'repel', radius: 160, force: 0.4 }],
+  ['Orbiting cloud', { ...CLEAN, count: 3500, size: 1.3, render: 'dots', shape: 'solid', shapeSolid: 'sphere', shapeSize: 0.7, entrance: 'centre', entranceTime: 2.5, flow: 0, trail: 0.4, friction: 0.05, jitter: 0, depth: 1, depthParallax: 0.5, depthFog: 0.4, depthOrbit: 0.6, palette: 'twilight', colorBy: 'depth', glow: true, pointerMode: 'repel', radius: 120, force: 0.7,
+    floorAmt: 0.4, skyMode: 'night' }],
+];
+PRESETS.push(...WORLD);
+
 // Preset families: each built around one engine feature (see the proposal doc).
-export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols';
+export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world';
 export const FAMILIES: [Family, string][] = [
   ['all', 'All'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
-  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['growth', 'Growth'], ['stories', 'Stories'],
+  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['growth', 'Growth'], ['stories', 'Stories'],
 ];
 export const FAMILY_OF: Record<string, Family> = {};
 for (const [fam, names] of [
@@ -392,6 +424,7 @@ for (const [fam, names] of [
   ['symbols', 'ASCII, Compass, Digital rain, Runes, Weather map, Terminal, Sheet music, Hex dump, Equations'],
   ['shapes', 'Heartbeat, Spirograph, DNA, Globe, Equalizer, Spectrum floor, Peak ring, Sound line, Midnight clock, Oscilloscope, Hive, Shapeshift, Doodle, Triangle, Hexagram, Rose curve, Atom, Saturn, Snowflake, Möbius, Flower of life, Crystal, Torus knot, Jellyfish, Tornado, Klein bottle, Sound ring, Metronome'],
   ['growth', 'Seed, Sprout, Bud, Roots, Branches, Canopy, Blossom, Extravaganza'],
+  ['world', 'Chrome beads, Glass marbles, Soap film, Clay figures, Beach at dusk, Undersea, Forest light, Light through words, Cut-out heart, Riso poster, Ink sketchbook, Woodblock, Focus pull, Orbiting cloud'],
   ['lenses', 'Shattered glass, Time slices, Tunnel, Hall of mirrors, Fan dance, LED wall'],
   ['fx', 'Starburst bloom, Hyperspace, Liquid dream, Retro arcade, Green screen, Heat signature, Rose window, Mirror dimension, Candle melt, Pixel rain, Magnifiers, Peephole rave, Silent film, Pop art, Bass drop, VHS tape, Oil painting, Datamosh, Neon outline, Miniature city'],
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],
@@ -760,3 +793,6 @@ Object.assign(ADDED, {
   'Pinball': '2026-11-12T13:19', 'Comet trails': '2026-11-12T13:19', 'Marble bowl': '2026-11-12T13:19', 'Butterflies': '2026-11-12T13:19',
   'Rocket launch': '2026-11-12T13:19', 'Your video': '2026-11-12T13:19', 'Running fox': '2026-11-12T20:13', 'Night walker': '2026-11-12T20:24',
 });
+
+// Dates for the Light & world scenes.
+Object.assign(ADDED, Object.fromEntries(WORLD.map(([n]) => [n, '2026-11-29T12:00'])));

@@ -353,7 +353,7 @@ function fadeOf(i: number) {
       const f = Math.max(0, Math.min(1, (far - 0.2) / 0.55));
       a *= 1 - fog * 0.95 * f * f * (3 - 2 * f);
     }
-    if (settings.depthSoft > 0) a /= 1 + settings.depthSoft * Math.max(0, far - 0.35) * 5;
+    if (settings.depthSoft > 0) a /= 1 + settings.depthSoft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 5;
   }
   return lightOn ? a * shadeLit[i] : a;
 }
@@ -7888,7 +7888,7 @@ function updateSizes() {
     }
     if (dp > 0) {
       z *= depthK(0.3 + pz[i] * 1.4, dp);
-      if (soft > 0) z *= 1 + soft * Math.max(0, 0.65 - pz[i]) * 3;
+      if (soft > 0) z *= 1 + soft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 3;
     }
     if (bands > 0) z *= bandSize[i % 3];
     // Children shrink away over their short life; grandchildren (smoke) swell.
@@ -8106,6 +8106,7 @@ let camY = 0;
 let parAmt = 0;
 // Music camera: spin angle (applied to positions while drawing), zoom and
 // shake (a CSS transform on the canvas, so they cost nothing).
+let orbitT = 0;
 let camA = 0;
 let spinX = new Float32Array(0);
 let spinY = new Float32Array(0);
@@ -8185,7 +8186,7 @@ const gpuFx = new GpuFx();
 const gpuFxGL = glr ? new GpuFx(glr.gl) : null;
 const glFxOn = () => glOnly && !!gpuFxGL?.ok && gfxOn();
 lensCanvas.after(gpuFx.canvas);
-const gfxOn = () => gpuFx.ok && (settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
+const gfxOn = () => gpuFx.ok && (settings.skyMode !== 'off' || settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0 || settings.maskMode !== 'off' || settings.gfxBurn > 0 || settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
 // What the field shows right now: the GPU looks, the lens pass or the plain canvas.
 const shownCanvas = () => (!gpuFx.canvas.hidden ? gpuFx.canvas : glOnly && glr ? glr.canvas : lensCanvas.hidden ? canvas : lensCanvas);
 let gfxWave: [number, number, number] = [0.5, 0.5, -10];
@@ -8240,6 +8241,122 @@ let baseCycle: number | null = null;
 let gfxLastT = 0;
 const GFX_TINTS: Record<Settings['gfxTint'], [number, number, number]> = { white: [1, 1, 1], warm: [1.15, 0.78, 0.45], cool: [0.55, 0.85, 1.25], pink: [1.25, 0.5, 0.95], green: [0.5, 1.2, 0.6], gold: [1.2, 0.95, 0.4], amber: [1.25, 0.65, 0.25], red: [1.3, 0.4, 0.35], rose: [1.2, 0.7, 0.8], violet: [0.85, 0.5, 1.3], blue: [0.45, 0.6, 1.35], ice: [0.75, 1.0, 1.2], teal: [0.4, 1.1, 1.05], mint: [0.65, 1.2, 0.85], lime: [0.85, 1.25, 0.35] };
 // The scene's own palette as two grade colours: its background (lifted a touch) and its brightest colour.
+// Sky: the world behind the particles (drawn by the FX pass). [top, bottom].
+const SKIES: Record<string, [[number, number, number], [number, number, number]]> = {
+  dusk: [[0.08, 0.05, 0.22], [0.72, 0.3, 0.2]], dawn: [[0.22, 0.3, 0.55], [0.85, 0.62, 0.5]], night: [[0, 0.01, 0.05], [0.05, 0.1, 0.25]],
+  ocean: [[0, 0.22, 0.32], [0, 0.04, 0.1]], forest: [[0.1, 0.2, 0.13], [0.02, 0.05, 0.03]],
+};
+function skyParams(): Pick<GpuFxParams, 'sky' | 'skyA' | 'skyB' | 'bgC' | 'horizon'> {
+  const m = settings.skyMode;
+  const [r, g, b] = bgNow();
+  const bgC: [number, number, number] = seeThrough ? [0, 0, 0] : [r / 255, g / 255, b / 255];
+  if (m === 'off') return { sky: 0, skyA: [0, 0, 0], skyB: [0, 0, 0], bgC, horizon: 0 };
+  let [A, B] = SKIES[m] ?? SKIES.night;
+  if (m === 'palette') {
+    const [lo, hi] = gfxSceneGrade();
+    A = lo;
+    B = hi.map((v) => v * 0.45) as [number, number, number];
+  }
+  return { sky: m === 'image' ? 2 : 1, skyA: A, skyB: B, bgC, horizon: settings.skyHaze };
+}
+// Light and material (Look › Light & material): FX shading over the particles.
+const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap'];
+let maskSig = '';
+function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lightP' | 'relief' | 'shadow' | 'floor' | 'mask'> {
+  const S = settings;
+  const lp: [number, number] = S.lightFrom === 'finger' ? [fx, fy] : S.lightFrom === 'top' ? [0.5, 1.15] : S.lightFrom === 'circle' ? [0.5 + Math.cos(t * 0.4) * 0.6, 0.5 + Math.sin(t * 0.4) * 0.6] : [0.1, 1.05];
+  if (S.maskMode !== 'off') maskSync();
+  return { material: Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: S.lightRelief, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+}
+// The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
+function maskSync() {
+  const S = settings;
+  const sig = `${S.maskShape}|${S.maskText}|${Math.round(w)}|${Math.round(h)}`;
+  if (sig === maskSig) return;
+  maskSig = sig;
+  const k = Math.min(1, 1024 / Math.max(w, h, 1));
+  const c = document.createElement('canvas');
+  c.width = Math.max(2, Math.round(w * k));
+  c.height = Math.max(2, Math.round(h * k));
+  const g = c.getContext('2d')!;
+  const W = c.width;
+  const H = c.height;
+  g.fillStyle = '#fff';
+  g.filter = `blur(${Math.max(1, W / 300)}px)`;
+  if (S.maskShape === 'circle') {
+    g.beginPath();
+    g.arc(W / 2, H / 2, Math.min(W, H) * 0.36, 0, Math.PI * 2);
+    g.fill();
+  } else if (S.maskShape === 'band') g.fillRect(0, H * 0.36, W, H * 0.28);
+  else if (S.maskShape === 'heart') {
+    const r = Math.min(W, H) * 0.42;
+    g.beginPath();
+    for (let i = 0; i <= 64; i++) {
+      const a = (i / 64) * Math.PI * 2;
+      const x = 16 * Math.sin(a) ** 3;
+      const y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+      g.lineTo(W / 2 + (x / 17) * r, H / 2 - (y / 17) * r - r * 0.05);
+    }
+    g.fill();
+  } else {
+    const text = (S.maskText || 'LIGHT').slice(0, 24);
+    let fs = H * 0.5;
+    g.font = `900 ${fs}px system-ui, sans-serif`;
+    fs *= Math.min(1, (W * 0.9) / Math.max(1, g.measureText(text).width));
+    g.font = `900 ${fs}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, W / 2, H / 2);
+  }
+  gpuFx.setMask(c);
+  gpuFxGL?.setMask(c);
+}
+// The backdrop image (Sky: Image): kept on this device, not in shared scenes.
+const BACKDROP_KEY = 'particle-field:backdrop';
+function setBackdrop(img: HTMLImageElement | null) {
+  gpuFx.setBackdrop(img);
+  gpuFxGL?.setBackdrop(img);
+}
+try {
+  const url = localStorage.getItem(BACKDROP_KEY);
+  if (url) {
+    const im = new Image();
+    im.onload = () => setBackdrop(im);
+    im.src = url;
+  }
+} catch {}
+function pickBackdrop() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.onchange = () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    const im = new Image();
+    im.onload = () => {
+      // Kept small (1600 px across) so it fits in the browser's storage.
+      const k = Math.min(1, 1600 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k);
+      c.height = Math.round(im.height * k);
+      c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height);
+      const url = c.toDataURL('image/jpeg', 0.85);
+      try {
+        localStorage.setItem(BACKDROP_KEY, url);
+      } catch {}
+      const small = new Image();
+      small.onload = () => {
+        setBackdrop(small);
+        settings.skyMode = 'image';
+        changed(new Set(['skyMode']));
+      };
+      small.src = url;
+      URL.revokeObjectURL(im.src);
+    };
+    im.src = URL.createObjectURL(f);
+  };
+  inp.click();
+}
 function gfxSceneGrade(): [[number, number, number], [number, number, number]] {
   const P = pal();
   const bg = P.bg.map((v) => Math.min(1, v / 255 + 0.02)) as [number, number, number];
@@ -8360,6 +8477,7 @@ function gpuFrame(now: number) {
     poster: S.gfxPoster, hue: gfxHue, invert: gfxInvertEnv,
     blur: S.gfxBlur, blurAmt: S.gfxBlurAmt, blurAt: S.gfxBlurAt === 'finger' ? [px, py] : [0.5, 0.5], blurAngle: S.gfxBlurAngle,
     exposure: S.gfxExposure, contrast: S.gfxContrast, saturation: S.gfxSat,
+    ...skyParams(), ...lightParams(px, py, t), burn: S.gfxBurn,
     displace: S.gfxDisplace, haze: S.gfxHaze, echo: S.gfxEcho, echoDelay: S.gfxEchoDelay, echoSpread: S.gfxEchoSpread,
     glitch: S.gfxGlitch * gfxGlitchEnv, glitchBlock: S.gfxGlitchBlock, glitchSeed: gfxGlitchSeed,
   };
@@ -9263,7 +9381,11 @@ function draw() {
   // Parallax: shift each depth layer a little with the camera, drawn by
   // offsetting positions just for this draw and putting them back after.
   const par = settings.depth > 0 && settings.depthParallax > 0;
-  const spin = camA !== 0;
+  // Orbit: the camera swings round the cloud, near particles sweeping across
+  // the far ones (with 3D depth); drawn from moved copies, put back after.
+  const orbit = settings.depth > 0 && settings.depthOrbit > 0;
+  if (orbit) orbitT += (1 / 60) * settings.depthOrbit;
+  const spin = camA !== 0 || orbit;
   if (spin) {
     // Camera spin: rotate positions about the centre just for drawing.
     if (spinX.length < n) {
@@ -9286,7 +9408,18 @@ function draw() {
       py[i] -= camY * k;
     }
   } else parAmt = 0;
-  if (spin) {
+  if (orbit) {
+    const a = Math.sin(orbitT * 0.5) * 0.75;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    const cx = w / 2;
+    const D = w * 0.7 * Math.min(1.5, settings.depth);
+    for (let i = 0; i < n; i++) {
+      const dx = px[i] - cx;
+      px[i] = cx + dx * c + (pz[i] - 0.5) * D * sn;
+    }
+  }
+  if (camA !== 0) {
     const c = Math.cos(camA);
     const sn = Math.sin(camA);
     const cx = w / 2;
@@ -11327,7 +11460,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'glyphScale', label: 'Glyph size', min: 0.5, max: 4, step: 0.1, format: (v) => `${v.toFixed(1)}×`, show: isGlyphs },
   { kind: 'select', key: 'glyphRotate', label: 'Rotation', options: [['none', 'Upright'], ['heading', 'Follow direction'], ['spin', 'Spin']], show: isGlyphs },
 
-  { kind: 'section', id: 'colour', label: 'Colour', tab: 'look', lock: ['palette', 'colorBy', 'customColors', 'customBg', 'palSat', 'palLight', 'palBg'],
+  { kind: 'section', id: 'colour', label: 'Colour', tab: 'look', lock: ['palette', 'colorBy', 'customColors', 'customBg', 'palSat', 'palLight', 'palBg', 'skyMode', 'skyHaze'],
     summary: () => `${pal().label}, ${label(COLOR_BY, settings.colorBy)}` },
   { kind: 'select', key: 'palette', label: 'Palette', options: [...palKeysAZ().map((k) => [k, PALETTES[k].label] as [string, string]), ['custom', 'Custom…']] },
   { kind: 'mypals' },
@@ -11337,6 +11470,9 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'palSat', label: 'Saturation', min: 0, max: 2, step: 0.05, format: (v) => (v === 1 ? 'as is' : `${Math.round(v * 100)}%`) },
   { kind: 'range', key: 'palLight', label: 'Brightness', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
   { kind: 'choice', key: 'palBg', label: 'Background', options: PAL_BGS },
+  { kind: 'select', key: 'skyMode', label: 'Sky', options: [['off', 'Off'], ['dusk', 'Dusk'], ['dawn', 'Dawn'], ['night', 'Night'], ['ocean', 'Ocean'], ['forest', 'Forest'], ['palette', 'The palette'], ['image', 'An image']], show: () => gpuFx.ok },
+  { kind: 'buttons', buttons: [['Choose image…', () => pickBackdrop()]], show: () => gpuFx.ok && settings.skyMode === 'image' },
+  { kind: 'range', key: 'skyHaze', label: 'Horizon haze', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.skyMode !== 'off' },
   { kind: 'range', key: 'hueShift', label: 'Hue shift', min: -180, max: 180, step: 1, format: (v) => (v ? `${v > 0 ? '+' : ''}${Math.round(v)}°` : 'off') },
   { kind: 'select', key: 'colorBy', label: 'Colour by', options: COLOR_BY },
 
@@ -11446,7 +11582,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxGlitchBlock', label: 'Block size', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxGlitch > 0 },
   { kind: 'note', text: 'Without music, On the snare and On the kick glitch now and then instead.', show: () => settings.gfxGlitch > 0 && (settings.gfxGlitchOn === 'snare' || settings.gfxGlitchOn === 'kick') && audio.source === 'off' },
   { kind: 'section', id: 'gfxsurface', label: 'Surface', tab: 'fx',
-    about: 'Show the picture as something else: round LEDs, printed halftone dots, ASCII letters, an old CRT, a heat camera, mosaic tiles, cross-stitch, toy bricks, a worn VHS tape, oil paint, or glowing neon outlines.',
+    about: 'Show the picture as something else: round LEDs, printed halftone dots, ASCII letters, an old CRT, a heat camera, mosaic tiles, cross-stitch, toy bricks, a worn VHS tape, oil paint, glowing neon outlines, a two-ink risograph print, ink soaked into paper, or a linocut.',
     lock: ['gfxSurface', 'gfxCell', 'gfxSurfMix'],
     power: { on: () => settings.gfxSurface !== 'off', off: { gfxSurface: 'off' }, start: { gfxSurface: 'led' } },
     summary: () => GFX_SURFACES.find(([k]) => k === settings.gfxSurface)?.[1] ?? 'off' },
@@ -11455,8 +11591,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSurfMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxSurface !== 'off' },
   { kind: 'section', id: 'gfxgrade', label: 'Grade', tab: 'fx',
     about: 'The last touch: tint the whole picture in two colours (or black and white, or the scene’s own palette), cut it into flat poster bands, turn the colours round the wheel, flash it inverted on the drop, add film grain and darken the corners.',
-    lock: ['gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxExposure', 'gfxContrast', 'gfxSat'],
-    power: { on: () => settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop, off: { gfxGrade: 'off', gfxGrain: 0, gfxVignette: 0, gfxPoster: 0, gfxHueCycle: 0, gfxInvertDrop: false, gfxExposure: 0, gfxContrast: 0, gfxSat: 0 }, start: { gfxGrade: 'sunset' } },
+    lock: ['gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxBurn', 'gfxExposure', 'gfxContrast', 'gfxSat'],
+    power: { on: () => settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxBurn > 0, off: { gfxBurn: 0, gfxGrade: 'off', gfxGrain: 0, gfxVignette: 0, gfxPoster: 0, gfxHueCycle: 0, gfxInvertDrop: false, gfxExposure: 0, gfxContrast: 0, gfxSat: 0 }, start: { gfxGrade: 'sunset' } },
     summary: () => [settings.gfxExposure || settings.gfxContrast || settings.gfxSat ? 'adjusted' : '', settings.gfxGrade !== 'off' ? settings.gfxGrade : '', settings.gfxPoster > 1 ? 'poster' : '', settings.gfxHueCycle > 0 ? 'hue cycle' : '', settings.gfxInvertDrop ? 'invert on drop' : '', settings.gfxGrain > 0 ? 'grain' : '', settings.gfxVignette > 0 ? 'vignette' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'range', key: 'gfxExposure', label: 'Exposure', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
   { kind: 'range', key: 'gfxContrast', label: 'Contrast', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
@@ -11465,6 +11601,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxGradeAmt', label: 'Amount', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxGrade !== 'off' },
   { kind: 'range', key: 'gfxPoster', label: 'Poster bands', min: 0, max: 8, step: 1, format: (v) => (v < 2 ? 'off' : `${v} steps`) },
   { kind: 'range', key: 'gfxHueCycle', label: 'Hue cycle', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'range', key: 'gfxBurn', label: 'Highlights burn', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'toggle', key: 'gfxInvertDrop', label: 'Flash inverted on the drop' },
   { kind: 'range', key: 'gfxGrain', label: 'Film grain', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'gfxVignette', label: 'Vignette', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
@@ -11483,15 +11620,29 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSurfAmt', label: 'Surface amount', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxKick > 0 && settings.gfxSurfBy !== 'off' },
   { kind: 'note', text: 'Needs music (Music › Listening), or the Sound playing the reactions (Sound › Reactions). With the Sound, Voice follows the pad.', show: () => audio.source === 'off' && !drumsDrive() },
 
-  { kind: 'section', about: 'Near and far layers with parallax and fog.', id: 'depth', label: 'Depth & light', tab: 'look', lock: ['depth', 'depthParallax'],
+  { kind: 'section', about: 'Near and far layers with parallax and fog.', id: 'depth', label: 'Depth & light', tab: 'look', lock: ['depth', 'depthParallax', 'depthFog', 'depthSoft', 'depthFocus', 'depthOrbit'],
     power: { on: () => settings.depth > 0, off: { depth: 0 }, start: { depth: 0.7, depthParallax: 0.5 } },
     summary: () => (settings.depth > 0 ? `${pct(settings.depth)}${settings.depthParallax > 0 ? ', parallax' : ''}` : 'off') },
   { kind: 'range', key: 'depth', label: '3D depth', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'flat' : pct(v)) },
   { kind: 'range', key: 'depthParallax', label: 'Parallax', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
   { kind: 'range', key: 'depthFog', label: 'Fog', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
-  { kind: 'range', key: 'depthSoft', label: 'Soft far away', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
+  { kind: 'range', key: 'depthSoft', label: 'Out of focus', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
+  { kind: 'range', key: 'depthFocus', label: 'Focus', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.1 ? 'far' : v > 0.9 ? 'near' : v > 0.4 && v < 0.6 ? 'middle' : pct(v)), show: () => settings.depth > 0 && settings.depthSoft > 0 },
+  { kind: 'range', key: 'depthOrbit', label: 'Orbit', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
   { kind: 'toggle', key: 'tiltLook', label: 'Tilt the phone to look around', show: () => tiltSupported },
   { kind: 'note', text: 'Far particles are smaller, dimmer and slower; near ones react more to the pointer. Past 100% it exaggerates: tiny faint far layers, big bright near ones. Parallax shifts the layers as the pointer moves (or slowly by itself).', show: () => settings.depth > 0 },
+
+  { kind: 'section', about: 'Light the particles as solid things (matte, gloss, metal, glass, soap film), let them cast shadows, or stand them on a mirror floor.', id: 'light', label: 'Light & material', tab: 'look',
+    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'shadowAmt', 'floorAmt'],
+    power: { on: () => settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0, off: { partMaterial: 'off', shadowAmt: 0, floorAmt: 0 }, start: { partMaterial: 'gloss' } },
+    summary: () => [settings.partMaterial !== 'off' ? settings.partMaterial : '', settings.shadowAmt > 0 ? 'shadows' : '', settings.floorAmt > 0 ? 'mirror floor' : ''].filter(Boolean).join(' · ') || 'off' },
+  { kind: 'note', text: 'Light & material needs FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
+  { kind: 'select', key: 'partMaterial', label: 'Material', options: [['off', 'Off'], ['matte', 'Matte'], ['gloss', 'Gloss'], ['metal', 'Metal'], ['glass', 'Glass'], ['soap', 'Soap film']], show: () => gpuFx.ok },
+  { kind: 'select', key: 'lightFrom', label: 'Light from', options: [['topleft', 'Top left'], ['top', 'Above'], ['finger', 'Your finger'], ['circle', 'Circling']], show: () => gpuFx.ok && (settings.partMaterial !== 'off' || settings.shadowAmt > 0) },
+  { kind: 'range', key: 'lightRelief', label: 'Relief', min: 0, max: 1, step: 0.05, format: pct, show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'range', key: 'shadowAmt', label: 'Shadows', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
+  { kind: 'range', key: 'floorAmt', label: 'Mirror floor', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
+  { kind: 'note', text: 'Shadows fall on the background, so they show best over a light one or a sky.', show: () => gpuFx.ok && settings.shadowAmt > 0 },
 
   { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
     power: { on: hasShape, off: { shape: 'none' }, start: { shape: 'text' } },
@@ -11544,6 +11695,15 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'imageJump', label: 'Travel ↔ Jump', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'travel' : v === 1 ? 'jump' : `jump past ${Math.round((0.02 + 0.5 * (1 - v) ** 2) * 100)}%`), show: () => settings.shape === 'image' && !!shapeMedia },
   { kind: 'select', key: 'imageMode', label: 'Use', options: [['auto', 'Auto'], ['subject', 'Subject (logo on a plain background)'], ['person', 'Person'], ['bright', 'Bright parts'], ['dark', 'Dark parts'], ['edges', 'Outlines']], show: () => settings.shape === 'image' },
   { kind: 'note', text: 'Photos work best with Bright parts, Dark parts or Outlines: particles gather more densely where the image is brighter, darker or has edges. The image is used for this session only.', show: () => settings.shape === 'image' },
+
+  { kind: 'section', about: 'Show particles only inside a word or shape, or cut that shape out of them.', id: 'vismask', label: 'Mask', tab: 'shape',
+    lock: ['maskMode', 'maskShape', 'maskText'],
+    power: { on: () => settings.maskMode !== 'off', off: { maskMode: 'off' }, start: { maskMode: 'inside' } },
+    summary: () => (settings.maskMode === 'off' ? 'off' : `${settings.maskMode} ${settings.maskShape === 'word' ? `“${settings.maskText}”` : settings.maskShape}`) },
+  { kind: 'note', text: 'Masks need FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
+  { kind: 'select', key: 'maskMode', label: 'Show', options: [['off', 'Everywhere'], ['inside', 'Only inside'], ['outside', 'Only outside']], show: () => gpuFx.ok },
+  { kind: 'select', key: 'maskShape', label: 'Shape', options: [['word', 'A word'], ['circle', 'Circle'], ['heart', 'Heart'], ['band', 'Band']], show: () => gpuFx.ok && settings.maskMode !== 'off' },
+  { kind: 'text', key: 'maskText', label: 'Word', placeholder: 'Type a word', show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'word' },
 
   { kind: 'section', about: 'Where the shape sits, how tightly the particles hold it, and how it forms.', id: 'place', label: 'Place', tab: 'shape', lock: ['shapeSize', 'homeStrength', 'shapeX', 'shapeY', 'shapeAngle', 'entrance', 'entranceTime', 'shapeCycle'],
     summary: () => (hasShape() ? `${pct(settings.shapeSize)}${settings.shapeX || settings.shapeY || settings.shapeAngle ? ', moved' : ''}` : 'no shape') },
