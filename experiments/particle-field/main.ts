@@ -8,12 +8,12 @@ import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, g
 import { modelFromFile, gltfModel, decodeFrames, sliceSheet, detectGrid, keyBackground, butterflySheet } from './media.ts';
 import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY_OF, ADDED, type VibeFamily, type VibeLead, type VibeDef, type Family } from './scenes.ts';
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
-import { Recorder, canRecord, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
+import { Recorder, canRecord, paintField, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
 import { Projector } from './projector.ts';
 import { GLSprites, type Blend } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
 import { TIPS as ABOUT, LENSES } from './tips.ts';
-import { GpuFx } from './gpufx.ts';
+import { GpuFx, type GpuFxParams, type GpuFxFrame } from './gpufx.ts';
 import { FONT_OPTS, addFontCss, fontCss, fontReady, fontStyle } from './fonts.ts';
 import type { ParticleSound, SoundParams, Layer, BeatMove, PicMove } from './sound.ts';
 import { STYLES, FAMILIES as STYLE_FAMILIES, styleById, styleGroups, type Style } from './styles.ts';
@@ -353,7 +353,7 @@ function fadeOf(i: number) {
       const f = Math.max(0, Math.min(1, (far - 0.2) / 0.55));
       a *= 1 - fog * 0.95 * f * f * (3 - 2 * f);
     }
-    if (settings.depthSoft > 0) a /= 1 + settings.depthSoft * Math.max(0, far - 0.35) * 5;
+    if (settings.depthSoft > 0) a /= 1 + settings.depthSoft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 5;
   }
   return lightOn ? a * shadeLit[i] : a;
 }
@@ -386,7 +386,7 @@ function resize() {
   // Auto: phones at their native density (a stretched canvas measured slower
   // on iPhones than drawing every pixel), desktop at most 2× as before.
   const cap = densityPref || (PHONE ? 3 : 2);
-  dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, cap) * renderScale);
+  dpr = printDpr || Math.max(0.5, Math.min(window.devicePixelRatio || 1, cap) * renderScale);
   const ow = w, oh = h;
   w = canvas.clientWidth;
   h = canvas.clientHeight;
@@ -2992,13 +2992,19 @@ const macro = { speed: 1, flow: 1, flowMin: 0, jitter: 1, jitterAdd: 0, friction
 let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
-const faceTracked = () => (isCam() && faceMode()) || faceExtras() || linkNeed.face;
-const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands;
+const faceTracked = () => (isCam() && faceMode()) || faceExtras() || linkNeed.face || lightFace();
+const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
 const bodyObs = () => settings.obstacles === 'body';
-const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
+// The FX light and mask can follow you too: the light from your hand or face, the mask your body's outline.
+const litOn = () => settings.partMaterial !== 'off' || settings.shadowAmt > 0;
+const lightHand = () => settings.lightFrom === 'hand' && litOn();
+const lightFace = () => settings.lightFrom === 'face' && litOn();
+const maskBody = () => settings.maskMode !== 'off' && settings.maskShape === 'body';
+const bodyCut = () => bodyObs() || maskBody();
+const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyCut() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose || lightHand() || lightFace());
 // Which keys can turn the camera or a tracker on or off.
-const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'maskFx', 'gaze', 'voice', 'links'];
+const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
 
 function grabCamera() {
   if (!cam.ready) return;
@@ -3048,7 +3054,7 @@ function stopCamera() {
 function syncTrackers() {
   if (!cam.on) return;
   if (faceTracked()) loadTracker('face', 'Face tracking on: look at the camera');
-  if ((isCam() && settings.camMode === 'body') || bodyObs()) loadTracker('body', 'Body cut-out on');
+  if ((isCam() && settings.camMode === 'body') || bodyCut()) loadTracker('body', 'Body cut-out on');
   if (handsTracked()) loadTracker('hands', 'Hand tracking on: show your hands');
   if (poseTracked()) loadTracker('pose', 'Body tracking on: step back so the camera sees you');
 }
@@ -4321,14 +4327,14 @@ function cameraTick(now: number) {
   }
   camColours(now);
   const rateMs = 1000 / settings.camRate;
-  if (bodyObs() && now - bodyAt > rateMs) {
+  if (bodyCut() && now - bodyAt > rateMs) {
     bodyAt = now;
     cam.segmentBody(now);
     bodyFrame++;
   }
   if (isCam() && !trackMode() && now - camLast > rateMs) {
     camLast = now;
-    if (settings.camMode === 'body' && !bodyObs()) cam.segmentBody(now);
+    if (settings.camMode === 'body' && !bodyCut()) cam.segmentBody(now);
     camFrameNo++;
     liveShape = true;
     buildShape();
@@ -6728,7 +6734,8 @@ function glOnlyWanted() {
 function glWhy() {
   if (!glr) return 'no WebGL';
   if (RENDERER !== 'only') return 'chosen';
-  if (gfxOn()) return 'FX';
+  // FX run on the WebGL picture itself (gpuFxGL); without it they need the 2D canvas.
+  if (gfxOn() && !gpuFxGL?.ok) return 'FX';
   // Glass drops look through the picture, so it has to be on the 2D canvas.
   if (settings.render === 'glass') return 'Glass drops';
   return '';
@@ -6783,7 +6790,8 @@ function glBlend(): Blend {
 function picture(): HTMLCanvasElement {
   if (!gpuFx.canvas.hidden) return gpuFx.canvas;
   if (glOnly && glr) {
-    glShow();
+    if (glFxOn()) gpuFxGL!.present();
+    else glShow();
     return glr.canvas;
   }
   if (!lensCanvas.hidden) return lensCanvas;
@@ -7921,7 +7929,7 @@ function updateSizes() {
     }
     if (dp > 0) {
       z *= depthK(0.3 + pz[i] * 1.4, dp);
-      if (soft > 0) z *= 1 + soft * Math.max(0, 0.65 - pz[i]) * 3;
+      if (soft > 0) z *= 1 + soft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 3;
     }
     if (bands > 0) z *= bandSize[i % 3];
     // Children shrink away over their short life; grandchildren (smoke) swell.
@@ -8139,6 +8147,7 @@ let camY = 0;
 let parAmt = 0;
 // Music camera: spin angle (applied to positions while drawing), zoom and
 // shake (a CSS transform on the canvas, so they cost nothing).
+let orbitT = 0;
 let camA = 0;
 let spinX = new Float32Array(0);
 let spinY = new Float32Array(0);
@@ -8212,8 +8221,13 @@ canvas.after(lensCanvas);
 const lensCtx = lensCanvas.getContext('2d')!;
 // FX folder: GPU looks over the finished frame, on their own canvas.
 const gpuFx = new GpuFx();
+// The same FX in the WebGL renderer's own context: in only mode they shade
+// its picture texture directly, so a frame with FX never goes through the
+// 2D canvas (the GPU → CPU → GPU copy that made FX frames stall).
+const gpuFxGL = glr ? new GpuFx(glr.gl) : null;
+const glFxOn = () => glOnly && !!gpuFxGL?.ok && gfxOn();
 lensCanvas.after(gpuFx.canvas);
-const gfxOn = () => gpuFx.ok && (settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
+const gfxOn = () => gpuFx.ok && (settings.skyMode !== 'off' || (settings.audioBurn > 0 && reacting()) || settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0 || settings.maskMode !== 'off' || settings.gfxBurn > 0 || settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
 // What the field shows right now: the GPU looks, the lens pass or the plain canvas.
 const shownCanvas = () => (!gpuFx.canvas.hidden ? gpuFx.canvas : glOnly && glr ? glr.canvas : lensCanvas.hidden ? canvas : lensCanvas);
 let gfxWave: [number, number, number] = [0.5, 0.5, -10];
@@ -8268,6 +8282,223 @@ let baseCycle: number | null = null;
 let gfxLastT = 0;
 const GFX_TINTS: Record<Settings['gfxTint'], [number, number, number]> = { white: [1, 1, 1], warm: [1.15, 0.78, 0.45], cool: [0.55, 0.85, 1.25], pink: [1.25, 0.5, 0.95], green: [0.5, 1.2, 0.6], gold: [1.2, 0.95, 0.4], amber: [1.25, 0.65, 0.25], red: [1.3, 0.4, 0.35], rose: [1.2, 0.7, 0.8], violet: [0.85, 0.5, 1.3], blue: [0.45, 0.6, 1.35], ice: [0.75, 1.0, 1.2], teal: [0.4, 1.1, 1.05], mint: [0.65, 1.2, 0.85], lime: [0.85, 1.25, 0.35] };
 // The scene's own palette as two grade colours: its background (lifted a touch) and its brightest colour.
+// Sky: the world behind the particles (drawn by the FX pass). [top, bottom].
+const SKIES: Record<string, [[number, number, number], [number, number, number]]> = {
+  dusk: [[0.08, 0.05, 0.22], [0.72, 0.3, 0.2]], dawn: [[0.22, 0.3, 0.55], [0.85, 0.62, 0.5]], night: [[0, 0.01, 0.05], [0.05, 0.1, 0.25]],
+  ocean: [[0, 0.22, 0.32], [0, 0.04, 0.1]], forest: [[0.1, 0.2, 0.13], [0.02, 0.05, 0.03]],
+};
+function skyParams(): Pick<GpuFxParams, 'sky' | 'skyA' | 'skyB' | 'bgC' | 'horizon'> {
+  const m = settings.skyMode;
+  const [r, g, b] = bgNow();
+  const bgC: [number, number, number] = seeThrough ? [0, 0, 0] : [r / 255, g / 255, b / 255];
+  if (m === 'off') return { sky: 0, skyA: [0, 0, 0], skyB: [0, 0, 0], bgC, horizon: 0 };
+  let [A, B] = SKIES[m] ?? SKIES.night;
+  if (m === 'palette') {
+    const [lo, hi] = gfxSceneGrade();
+    A = lo;
+    B = hi.map((v) => v * 0.45) as [number, number, number];
+  }
+  return { sky: m === 'image' ? 2 : 1, skyA: A, skyB: B, bgC, horizon: settings.skyHaze };
+}
+// Light and material (Look › Light & material): FX shading over the particles.
+const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap'];
+let maskSig = '';
+let lightNoteT = 0;
+// The kick's burn holds for a moment (the kick level itself is gone in a frame or two).
+let burnEnv = 0;
+let burnAt = 0;
+let lightNoteX = 0;
+function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lightP' | 'relief' | 'shadow' | 'floor' | 'mask'> {
+  const S = settings;
+  let lp: [number, number] = S.lightFrom === 'finger' ? [fx, fy] : S.lightFrom === 'top' ? [0.5, 1.15] : S.lightFrom === 'circle' ? [0.5 + Math.cos(t * 0.4) * 0.6, 0.5 + Math.sin(t * 0.4) * 0.6] : [0.1, 1.05];
+  // Your hand (index fingertip) or face (nose) holds the light; until the camera finds it, your finger does.
+  const hd = S.lightFrom === 'hand' ? cam.hands[0] : null;
+  const fc = S.lightFrom === 'face' ? cam.faces[0] : null;
+  const k = hd ? 8 : 1;
+  const src = hd ?? fc;
+  if (src && src.x.length > k) lp = [toSx(src.x[k]) / w, 1 - toSy(src.y[k]) / h];
+  else if (S.lightFrom === 'hand' || S.lightFrom === 'face') lp = [fx, fy];
+  // The melody carries the light: low notes from the left, high ones from the right.
+  const now = performance.now();
+  const dts = Math.min(0.1, (now - burnAt) / 1000);
+  burnAt = now;
+  burnEnv = Math.max(gfxDrive.kick, burnEnv * Math.exp(-dts * 5));
+  lightNoteX += ((S.audioLight > 0 && reacting() ? lightNoteT : 0) - lightNoteX) * Math.min(1, dts * 8);
+  lp = [lp[0] + lightNoteX * S.audioLight * 0.8, lp[1]];
+  if (S.maskMode !== 'off') maskSync();
+  return { material: Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+}
+// The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
+function maskSync() {
+  const S = settings;
+  const sig = `${S.maskShape}|${S.maskShape === 'scene' ? S.shapeText : S.maskText}|${Math.round(w)}|${Math.round(h)}|${S.maskShape === 'body' ? bodyFrame : 0}|${S.maskShape === 'image' ? maskImgGen : 0}`;
+  if (sig === maskSig) return;
+  maskSig = sig;
+  const k = Math.min(1, 1024 / Math.max(w, h, 1));
+  const c = document.createElement('canvas');
+  c.width = Math.max(2, Math.round(w * k));
+  c.height = Math.max(2, Math.round(h * k));
+  const g = c.getContext('2d')!;
+  const W = c.width;
+  const H = c.height;
+  g.fillStyle = '#fff';
+  g.filter = `blur(${Math.max(1, W / 300)}px)`;
+  if (S.maskShape === 'circle') {
+    g.beginPath();
+    g.arc(W / 2, H / 2, Math.min(W, H) * 0.36, 0, Math.PI * 2);
+    g.fill();
+  } else if (S.maskShape === 'band') g.fillRect(0, H * 0.36, W, H * 0.28);
+  else if (S.maskShape === 'body') {
+    // Your outline from the camera, where the camera shows you on screen.
+    const m = cam.body;
+    if (m && cam.ready) {
+      g.save();
+      g.scale(k, k);
+      g.translate(toSx(0), toSy(0));
+      g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+      g.drawImage(bodyMask('#fff'), 0, 0);
+      g.restore();
+    }
+  } else if (S.maskShape === 'image') {
+    // Your picture, fitted in the middle: its see-through parts, or for a
+    // solid picture its dark parts (a dark logo on white), are the mask.
+    if (maskImg) {
+      const f = Math.min((W * 0.8) / maskImg.width, (H * 0.8) / maskImg.height);
+      g.drawImage(maskImg, (W - maskImg.width * f) / 2, (H - maskImg.height * f) / 2, maskImg.width * f, maskImg.height * f);
+    }
+  }
+  else if (S.maskShape === 'heart') {
+    const r = Math.min(W, H) * 0.42;
+    g.beginPath();
+    for (let i = 0; i <= 64; i++) {
+      const a = (i / 64) * Math.PI * 2;
+      const x = 16 * Math.sin(a) ** 3;
+      const y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+      g.lineTo(W / 2 + (x / 17) * r, H / 2 - (y / 17) * r - r * 0.05);
+    }
+    g.fill();
+  } else {
+    const text = ((S.maskShape === 'scene' ? S.shapeText : S.maskText) || 'LIGHT').slice(0, 24);
+    let fs = H * 0.5;
+    g.font = `900 ${fs}px system-ui, sans-serif`;
+    fs *= Math.min(1, (W * 0.9) / Math.max(1, g.measureText(text).width));
+    g.font = `900 ${fs}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, W / 2, H / 2);
+  }
+  gpuFx.setMask(c);
+  gpuFxGL?.setMask(c);
+}
+// The mask picture (Mask › Your picture): kept on this device like the backdrop.
+const MASK_IMG_KEY = 'particle-field:mask-image';
+let maskImg: HTMLCanvasElement | null = null;
+let maskImgGen = 0;
+// White where it shows: the picture's own see-through parts, or its dark parts if it has none.
+function setMaskImage(im: HTMLImageElement) {
+  const k = Math.min(1, 1024 / Math.max(im.width, im.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(im.width * k));
+  c.height = Math.max(1, Math.round(im.height * k));
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(im, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height);
+  const px = d.data;
+  let clear = 0;
+  for (let i = 3; i < px.length; i += 4) if (px[i] < 200) clear++;
+  const useAlpha = clear > px.length / 4 / 50;
+  for (let i = 0; i < px.length; i += 4) {
+    const a = useAlpha ? px[i + 3] : 255 - (px[i] * 0.3 + px[i + 1] * 0.55 + px[i + 2] * 0.15);
+    px[i] = px[i + 1] = px[i + 2] = 255;
+    px[i + 3] = a;
+  }
+  g.putImageData(d, 0, 0);
+  maskImg = c;
+  maskImgGen++;
+}
+try {
+  const url = localStorage.getItem(MASK_IMG_KEY);
+  if (url) {
+    const im = new Image();
+    im.onload = () => setMaskImage(im);
+    im.src = url;
+  }
+} catch {}
+function pickMaskImage() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.onchange = () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 1024 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k);
+      c.height = Math.round(im.height * k);
+      c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height);
+      // PNG keeps a logo's see-through parts.
+      const url = c.toDataURL('image/png');
+      try {
+        localStorage.setItem(MASK_IMG_KEY, url);
+      } catch {}
+      setMaskImage(im);
+      URL.revokeObjectURL(im.src);
+      settings.maskShape = 'image';
+      if (settings.maskMode === 'off') settings.maskMode = 'inside';
+      changed(new Set(['maskShape', 'maskMode']));
+    };
+    im.src = URL.createObjectURL(f);
+  };
+  inp.click();
+}
+// The backdrop image (Sky: Image): kept on this device, not in shared scenes.
+const BACKDROP_KEY = 'particle-field:backdrop';
+function setBackdrop(img: HTMLImageElement | null) {
+  gpuFx.setBackdrop(img);
+  gpuFxGL?.setBackdrop(img);
+}
+try {
+  const url = localStorage.getItem(BACKDROP_KEY);
+  if (url) {
+    const im = new Image();
+    im.onload = () => setBackdrop(im);
+    im.src = url;
+  }
+} catch {}
+function pickBackdrop() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.onchange = () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    const im = new Image();
+    im.onload = () => {
+      // Kept small (1600 px across) so it fits in the browser's storage.
+      const k = Math.min(1, 1600 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k);
+      c.height = Math.round(im.height * k);
+      c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height);
+      const url = c.toDataURL('image/jpeg', 0.85);
+      try {
+        localStorage.setItem(BACKDROP_KEY, url);
+      } catch {}
+      const small = new Image();
+      small.onload = () => {
+        setBackdrop(small);
+        settings.skyMode = 'image';
+        changed(new Set(['skyMode']));
+      };
+      small.src = url;
+      URL.revokeObjectURL(im.src);
+    };
+    im.src = URL.createObjectURL(f);
+  };
+  inp.click();
+}
 function gfxSceneGrade(): [[number, number, number], [number, number, number]] {
   const P = pal();
   const bg = P.bg.map((v) => Math.min(1, v / 255 + 0.02)) as [number, number, number];
@@ -8304,26 +8535,38 @@ function fxMoved(src: HTMLCanvasElement, tf: string) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   return fxMove;
 }
+let gpuFxGLWas = false;
 function gpuFrame(now: number) {
   const on = gfxOn();
+  // Only mode: the FX shade the WebGL picture in place (no canvas of their own).
+  const inGL = on && glFxOn();
+  const sep = on && !inGL;
   const under = lensCanvas.hidden ? canvas : lensCanvas;
-  if (gpuFx.canvas.hidden === on) {
-    gpuFx.canvas.hidden = !on;
-    if (!on) {
+  if (gpuFx.canvas.hidden === sep) {
+    gpuFx.canvas.hidden = !sep;
+    if (!sep) {
       canvas.style.opacity = lensCanvas.hidden ? '' : '0';
       lensCanvas.style.opacity = '';
       gpuFx.reset();
     }
   }
+  if (inGL !== gpuFxGLWas) {
+    gpuFxGLWas = inGL;
+    gpuFxGL?.reset();
+    if (!inGL && !glOnly) gpuFxGL?.drop();
+  }
   if (!on) return fxDrivers(reacting());
-  if (under.style.opacity !== '0') under.style.opacity = '0';
-  if (under === lensCanvas && canvas.style.opacity !== '0') canvas.style.opacity = '0';
-  const g = gpuFx.canvas;
-  if (g.style.filter !== canvas.style.filter) g.style.filter = canvas.style.filter;
-  // Moved, turned or zoomed (Position, the music camera): the effects stay on the whole
-  // screen and the picture moves under them, so no edge of the effect shows.
-  if (g.style.transform) g.style.transform = '';
-  const src = canvas.style.transform ? fxMoved(under, canvas.style.transform) : under;
+  let src: HTMLCanvasElement = under;
+  if (sep) {
+    if (under.style.opacity !== '0') under.style.opacity = '0';
+    if (under === lensCanvas && canvas.style.opacity !== '0') canvas.style.opacity = '0';
+    const g = gpuFx.canvas;
+    if (g.style.filter !== canvas.style.filter) g.style.filter = canvas.style.filter;
+    // Moved, turned or zoomed (Position, the music camera): the effects stay on the whole
+    // screen and the picture moves under them, so no edge of the effect shows.
+    if (g.style.transform) g.style.transform = '';
+    src = canvas.style.transform ? fxMoved(under, canvas.style.transform) : under;
+  }
   const S = settings;
   const t = now / 1000;
   const L = audio.levels;
@@ -8366,19 +8609,49 @@ function gpuFrame(now: number) {
     } else if (i === 0 && S.gfxFollow === 'finger') ptrs.push(px, py);
     else ptrs.push(0.5 + Math.sin(t * (0.5 + i * 0.07) + ph) * 0.3, 0.5 + Math.sin(t * (0.37 + i * 0.05) + ph * 1.3) * 0.25);
   }
-  gpuFx.render(src, {
+  const fxP: GpuFxParams = {
     bloom: S.gfxBloom * macro.bloom * (S.gfxBloomKick ? (music ? Math.min(1, gfxDrive[S.gfxLightBy === 'off' ? 'kick' : S.gfxLightBy] * 1.4 * S.gfxLightAmt) : 0.5 + 0.5 * Math.sin(t * 4)) : 1),
     spread: S.gfxSpread, split: S.gfxSplit, rays: S.gfxRays, flare: S.gfxFlare, tint: GFX_TINTS[S.gfxTint] ?? GFX_TINTS.white,
-    feedback: S.gfxFeedback, zoom: S.gfxZoom, spin: S.gfxSpin, flow: S.gfxFlow, length: S.gfxLength,
+    feedback: S.gfxFeedback, zoom: S.gfxZoom, spin: S.gfxSpin, flow: S.gfxFlow, length: S.gfxLength, warp: S.gfxWarp, warpBy: S.gfxWarpBy,
     lens: S.gfxLens, lensSize: S.gfxLensSize, bend: S.gfxBend, shock: S.gfxShock, slices: S.gfxSlices, lensMix: S.gfxLensMix, count: S.gfxCount,
     surface: S.gfxSurface, cell: S.gfxCell * (under.width / Math.max(1, w)), surfMix: S.gfxSurfMix,
     grade: S.gfxGrade, gradeAmt: S.gfxGradeAmt, gradeA: gA, gradeB: gB, grain: S.gfxGrain, vignette: S.gfxVignette,
     poster: S.gfxPoster, hue: gfxHue, invert: gfxInvertEnv,
     blur: S.gfxBlur, blurAmt: S.gfxBlurAmt, blurAt: S.gfxBlurAt === 'finger' ? [px, py] : [0.5, 0.5], blurAngle: S.gfxBlurAngle,
     exposure: S.gfxExposure, contrast: S.gfxContrast, saturation: S.gfxSat,
+    ...skyParams(), ...lightParams(px, py, t), burn: Math.min(1, S.gfxBurn + S.audioBurn * burnEnv),
     displace: S.gfxDisplace, haze: S.gfxHaze, echo: S.gfxEcho, echoDelay: S.gfxEchoDelay, echoSpread: S.gfxEchoSpread,
     glitch: S.gfxGlitch * gfxGlitchEnv, glitchBlock: S.gfxGlitchBlock, glitchSeed: gfxGlitchSeed,
-  }, { t, kick: by(S.gfxLightBy, S.gfxLightAmt), kickF: by(S.gfxFeedBy, S.gfxFeedAmt), kickL: by(S.gfxLensBy, S.gfxLensAmt), kickS: by(S.gfxSurfBy, S.gfxSurfAmt), ptr: [px, py], ptrs, wave: gfxWave });
+  };
+  const fxF: GpuFxFrame = { t, kick: by(S.gfxLightBy, S.gfxLightAmt), kickF: by(S.gfxFeedBy, S.gfxFeedAmt), kickL: by(S.gfxLensBy, S.gfxLensAmt), kickS: by(S.gfxSurfBy, S.gfxSurfAmt), ptr: [px, py], ptrs, wave: gfxWave };
+  if (!inGL) return gpuFx.render(src, fxP, fxF);
+  const pic = glFxSource();
+  gpuFxGL!.renderTex(pic.tex, pic.w, pic.h, fxP, fxF);
+}
+// What the FX read in only mode: the picture as shown (lenses applied), and
+// when the view is moved, turned or zoomed, moved first onto the background
+// so the effects stay on the whole screen (as fxMoved does in 2D).
+function glFxSource(): Target {
+  const pic = glPic();
+  const base = glShown && glShown.w === pic.w && glShown.h === pic.h ? glShown : pic;
+  const tf = canvas.style.transform;
+  if (!tf || !glfx) return base;
+  let m: DOMMatrix;
+  const kx = pic.w / Math.max(1, w);
+  const ky = pic.h / Math.max(1, h);
+  try {
+    m = new DOMMatrix().scale(kx, ky).translate(w / 2, h / 2).multiply(new DOMMatrix(tf)).translate(-w / 2, -h / 2).scale(1 / kx, 1 / ky);
+  } catch {
+    return base;
+  }
+  const t = glfx.target('fxmove', pic.w, pic.h);
+  if (seeThrough) glfx.clear(t);
+  else {
+    const [r, g, b] = bgNow();
+    glfx.fill(t, r, g, b, 1, 'copy');
+  }
+  glfx.draw(base, t, [m.a, m.b, m.c, m.d, m.e, m.f], { blend: 'copy' });
+  return t;
 }
 canvas.addEventListener('pointerdown', (e) => {
   if (!gfxOn() || settings.gfxLens !== 'shock') return;
@@ -9250,7 +9523,11 @@ function draw() {
   // Parallax: shift each depth layer a little with the camera, drawn by
   // offsetting positions just for this draw and putting them back after.
   const par = settings.depth > 0 && settings.depthParallax > 0;
-  const spin = camA !== 0;
+  // Orbit: the camera swings round the cloud, near particles sweeping across
+  // the far ones (with 3D depth); drawn from moved copies, put back after.
+  const orbit = settings.depth > 0 && settings.depthOrbit > 0;
+  if (orbit) orbitT += (1 / 60) * settings.depthOrbit;
+  const spin = camA !== 0 || orbit;
   if (spin) {
     // Camera spin: rotate positions about the centre just for drawing.
     if (spinX.length < n) {
@@ -9273,7 +9550,18 @@ function draw() {
       py[i] -= camY * k;
     }
   } else parAmt = 0;
-  if (spin) {
+  if (orbit) {
+    const a = Math.sin(orbitT * 0.5) * 0.75;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    const cx = w / 2;
+    const D = w * 0.7 * Math.min(1.5, settings.depth);
+    for (let i = 0; i < n; i++) {
+      const dx = px[i] - cx;
+      px[i] = cx + dx * c + (pz[i] - 0.5) * D * sn;
+    }
+  }
+  if (camA !== 0) {
     const c = Math.cos(camA);
     const sn = Math.sin(camA);
     const cx = w / 2;
@@ -10006,10 +10294,14 @@ function frame(now: number) {
         }
         if (settings.mirrorWorld) glFeedback('mirrorWorld', { half_: Math.floor(canvas.width / 2), hue: hueMatrix(150) });
         glShown = lensFrameGL(now, glPic());
-        glShow();
+        // With FX the picture is shown through them (gpuFrame), and the
+        // move/turn is applied under them there, not to the canvas.
+        const fxGL = glFxOn();
+        if (!fxGL) glShow();
         const st = glr.canvas.style;
         if (st.filter !== canvas.style.filter) st.filter = canvas.style.filter;
-        if (st.transform !== canvas.style.transform) st.transform = canvas.style.transform;
+        const tf = fxGL ? '' : canvas.style.transform;
+        if (st.transform !== tf) st.transform = tf;
       } else {
         if (kaleidoNow >= 2) kaleidoscope(seg);
         if (settings.mirrorWorld) mirrorHalf();
@@ -10034,6 +10326,47 @@ function frame(now: number) {
 // lines and, if that isn't enough, a lower canvas resolution. Fast ones
 // climb back up.
 let renderScale = 1;
+// Save as print: the field drawn again at poster resolution for a moment.
+let printDpr = 0;
+async function savePrint() {
+  if (printDpr) return;
+  // About 4000 px on the long side (3000 on a phone, to stay within its memory).
+  const long = PHONE ? 3000 : 4000;
+  printDpr = Math.max(1, long / Math.max(w, h, 1));
+  showToast('Making a print…');
+  // Paused: draw it anyway for those frames (the sound stays paused).
+  const wasPaused = paused;
+  paused = false;
+  resize();
+  // A few frames at full size, so trails and FX build up again.
+  const frames = (n: number) => new Promise<void>((done) => {
+    const step = () => (--n <= 0 ? done() : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  });
+  await frames(settings.trail > 0.5 ? 24 : 8);
+  const W = Math.round(w * printDpr);
+  const H = Math.round(h * printDpr);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  paintField(c.getContext('2d')!, W, H, {
+    source: shownCanvas, size: () => [w, h], filter: () => canvas.style.filter, transform: () => canvas.style.transform,
+    bg: () => `rgb(${bgNow().join(' ')})`, overlay: () => (fxCanvas.hidden ? null : fxCanvas),
+  });
+  printDpr = 0;
+  resize();
+  await frames(3);
+  paused = wasPaused;
+  c.toBlob((b) => {
+    if (!b) return showToast('Couldn’t make the print on this device');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = `${(lastSceneName || 'particle field').toLowerCase()} print ${W}x${H}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    showToast(`Saved a ${W} × ${H} print`);
+  }, 'image/png');
+}
 // Counted in time, not frames: a slow phone at 8 fps steps down in about a
 // second, not the 8 seconds sixty slow frames would take.
 let slowMs = 0;
@@ -10053,7 +10386,7 @@ function qualityRetry() {
 }
 
 function adaptQuality(dt: number, ms: number) {
-  if (!autoQuality) return;
+  if (!autoQuality || printDpr) return;
   if (settings.render === 'links') {
     if (dt > 1.3) linkBudget = Math.max(400, linkBudget * 0.92);
     else if (dt < 1.1) linkBudget = Math.min(6000, linkBudget * 1.02);
@@ -11310,7 +11643,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'glyphScale', label: 'Glyph size', min: 0.5, max: 4, step: 0.1, format: (v) => `${v.toFixed(1)}×`, show: isGlyphs },
   { kind: 'select', key: 'glyphRotate', label: 'Rotation', options: [['none', 'Upright'], ['heading', 'Follow direction'], ['spin', 'Spin']], show: isGlyphs },
 
-  { kind: 'section', id: 'colour', label: 'Colour', tab: 'look', lock: ['palette', 'colorBy', 'customColors', 'customBg', 'palSat', 'palLight', 'palBg'],
+  { kind: 'section', id: 'colour', label: 'Colour', tab: 'look', lock: ['palette', 'colorBy', 'customColors', 'customBg', 'palSat', 'palLight', 'palBg', 'skyMode', 'skyHaze'],
     summary: () => `${pal().label}, ${label(COLOR_BY, settings.colorBy)}` },
   { kind: 'select', key: 'palette', label: 'Palette', options: [...palKeysAZ().map((k) => [k, PALETTES[k].label] as [string, string]), ['custom', 'Custom…']] },
   { kind: 'mypals' },
@@ -11320,6 +11653,9 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'palSat', label: 'Saturation', min: 0, max: 2, step: 0.05, format: (v) => (v === 1 ? 'as is' : `${Math.round(v * 100)}%`) },
   { kind: 'range', key: 'palLight', label: 'Brightness', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
   { kind: 'choice', key: 'palBg', label: 'Background', options: PAL_BGS },
+  { kind: 'select', key: 'skyMode', label: 'Sky', options: [['off', 'Off'], ['dusk', 'Dusk'], ['dawn', 'Dawn'], ['night', 'Night'], ['ocean', 'Ocean'], ['forest', 'Forest'], ['palette', 'The palette'], ['image', 'An image']], show: () => gpuFx.ok },
+  { kind: 'buttons', buttons: [['Choose image…', () => pickBackdrop()]], show: () => gpuFx.ok && settings.skyMode === 'image' },
+  { kind: 'range', key: 'skyHaze', label: 'Horizon haze', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.skyMode !== 'off' },
   { kind: 'range', key: 'hueShift', label: 'Hue shift', min: -180, max: 180, step: 1, format: (v) => (v ? `${v > 0 ? '+' : ''}${Math.round(v)}°` : 'off') },
   { kind: 'select', key: 'colorBy', label: 'Colour by', options: COLOR_BY },
 
@@ -11329,21 +11665,21 @@ const CONTROLS: Control[] = [
       off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
     summary: () => [settings.audioKaleido > 0 ? `kaleidoscope ×${settings.audioKaleido}` : settings.audioKaleidoDrop ? 'kaleidoscope on drops' : '', settings.lensMirror !== 'off' ? 'mirror' : '', settings.lensTiles >= 2 ? `tiles ${settings.lensTiles}×${settings.lensTiles}` : '', settings.lensZoom > 0 ? 'infinite zoom' : '', settings.lensSplit > 0 ? 'colour split' : '', settings.lensGlitch > 0 ? 'glitch' : '', settings.lensDots > 0 ? 'LED dots' : '', ...LENS_MORE.filter(([k]) => settings[k] > 0).map(([, n]) => n.toLowerCase())].filter(Boolean).join(' · ') || 'off' },
   { kind: 'mixgrid', which: 'lens' },
-  { kind: 'note', text: 'Kaleidoscope, mirror, colour split, glitch, LED dots and twirl are in FX (Kaleido and Mirror in Lenses, Colour split in Light, Glitch, LED wall in Surface, Whirlpool in Lenses). The older versions show here only when a scene uses them.', show: () => gpuFx.ok },
+  { kind: 'note', text: 'These live in FX now: Lenses (Kaleido, Mirror, Repeat, Infinite zoom, Whirlpool, Wave, Fan, Shatter, Shockwave for ripples), Light (Colour split, Bloom for glow), Glitch, Surface (LED wall, CRT) and Echo frames. Lens is kept for browsers without FX; its older effects show here only when a scene uses them.', show: () => gpuFx.ok },
   { kind: 'range', key: 'audioKaleido', label: 'Kaleidoscope', min: 0, max: 8, step: 2, format: (v) => (v === 0 ? 'off' : `${v} sides`), show: () => !gpuFx.ok || settings.audioKaleido > 0 },
   { kind: 'toggle', key: 'audioKaleidoDrop', label: 'Kaleidoscope for 2 bars at each drop (music)', show: () => settings.audioKaleido === 0 },
   { kind: 'select', key: 'lensMirror', label: 'Mirror', options: [['off', 'Off'], ['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']], show: () => !gpuFx.ok || settings.lensMirror !== 'off' },
-  { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`) },
-  { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`), show: () => !gpuFx.ok || settings.lensTiles >= 2 },
+  { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensZoom > 0 },
   { kind: 'range', key: 'lensSplit', label: 'Colour split', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensSplit > 0 },
   { kind: 'range', key: 'lensGlitch', label: 'Glitch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensGlitch > 0 },
   { kind: 'range', key: 'lensDots', label: 'LED dots', min: 0, max: 24, step: 1, format: (v) => (v === 0 ? 'off' : `${v}px`), show: () => !gpuFx.ok || settings.lensDots > 0 },
-  { kind: 'sub', label: 'Twists and warps' },
-  ...LENS_MORE.slice(0, 4).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: key === 'lensTwirl' ? () => !gpuFx.ok || settings.lensTwirl > 0 : undefined })),
+  { kind: 'sub', label: 'Twists and warps', show: () => !gpuFx.ok || LENS_MORE.slice(0, 4).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(0, 4).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
   { kind: 'sub', label: 'Breaking it up' },
-  ...LENS_MORE.slice(4, 6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) })),
-  { kind: 'sub', label: 'Light' },
-  ...LENS_MORE.slice(6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) })),
+  ...LENS_MORE.slice(4, 6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: key === 'lensShatter' ? () => !gpuFx.ok || settings.lensShatter > 0 : undefined })),
+  { kind: 'sub', label: 'Light', show: () => !gpuFx.ok || LENS_MORE.slice(6).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
   { kind: 'sub', label: 'Music' },
   { kind: 'range', key: 'lensMusic', label: 'Music drives', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'note', text: 'They stack, in this order. With music (Music drives): the zoom surges on kicks, the kaleidoscope turns with the bass and reverses at a drop (two extra sides for two bars), tiles step 2 → 3 → 4 every few bars, the mirror swaps at each drop, dots swell and colours split on the kick, the glitch fires on beats. The twirl spins and winds tighter on kicks, waves swell with the bass, a ripple goes out on each kick, shards burst at a drop, echoes flash and the glow breathes. Without music they drift by themselves. Every one can go on a knob (Field knobs & gestures).' },
@@ -11368,13 +11704,15 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'gfxTint', label: 'Glow colour', options: [['white', 'As it is'], ['warm', 'Warm'], ['cool', 'Cool'], ['gold', 'Gold'], ['amber', 'Amber'], ['red', 'Red'], ['rose', 'Rose'], ['pink', 'Pink'], ['violet', 'Violet'], ['blue', 'Deep blue'], ['ice', 'Ice'], ['teal', 'Teal'], ['mint', 'Mint'], ['green', 'Green'], ['lime', 'Lime']], show: () => settings.gfxBloom > 0 || settings.gfxFlare > 0 },
   { kind: 'section', id: 'gfxfeed', label: 'Feedback', tab: 'fx',
     about: 'The last frame is drawn back into the next one. Tunnel zooms and turns it into an endless spiral; Mirror does the same, reflected left to right; Spiral colours drifts the colour on every pass; Smear pushes trails along a slow current; Melt lets them drip down; Spread lets every glow ripple outward.',
-    lock: ['gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength'],
+    lock: ['gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxWarp', 'gfxWarpBy'],
     power: { on: () => settings.gfxFeedback !== 'off', off: { gfxFeedback: 'off' }, start: { gfxFeedback: 'tunnel' } },
     summary: () => (settings.gfxFeedback === 'off' ? 'off' : settings.gfxFeedback) },
   { kind: 'select', key: 'gfxFeedback', label: 'Feedback', options: [['off', 'Off'], ['tunnel', 'Tunnel'], ['mirror', 'Mirror'], ['spiral', 'Spiral colours'], ['smear', 'Smear'], ['melt', 'Melt'], ['spread', 'Spread']] },
   { kind: 'range', key: 'gfxZoom', label: 'Zoom', min: 0, max: 1, step: 0.05, format: pct, show: () => ['tunnel', 'mirror', 'spiral'].includes(settings.gfxFeedback) },
   { kind: 'range', key: 'gfxSpin', label: 'Spin', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'none' : `${v > 0 ? '↻' : '↺'} ${pct(Math.abs(v))}`), show: () => ['tunnel', 'mirror', 'spiral'].includes(settings.gfxFeedback) },
   { kind: 'range', key: 'gfxFlow', label: 'Flow', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['smear', 'melt', 'spread'].includes(settings.gfxFeedback) },
+  { kind: 'range', key: 'gfxWarp', label: 'Warp', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.gfxFeedback !== 'off' },
+  { kind: 'select', key: 'gfxWarpBy', label: 'Warped by', options: [['noise', 'Drifting noise'], ['field', 'The particles']], show: () => settings.gfxFeedback !== 'off' && settings.gfxWarp > 0 },
   { kind: 'range', key: 'gfxLength', label: 'Trail length', min: 0.5, max: 0.99, step: 0.01, format: (v) => pct((v - 0.5) / 0.49), show: () => settings.gfxFeedback !== 'off' },
   { kind: 'section', id: 'gfxecho', label: 'Echo frames', tab: 'fx',
     about: 'Copies of the picture from a moment ago, each a little further back in time, tinted round the colour wheel and spread outward.',
@@ -11385,7 +11723,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxEchoDelay', label: 'Time between', min: 2, max: 20, step: 1, format: (v) => `${v} frames`, show: () => settings.gfxEcho > 0 },
   { kind: 'range', key: 'gfxEchoSpread', label: 'Spread', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxEcho > 0 },
   { kind: 'section', id: 'gfxlens', label: 'Lenses', tab: 'fx',
-    about: 'Bend the finished picture: glass lenses, a shockwave ring on each kick, kaleidoscope slices, a liquid wobble, a fisheye bulge, pixel sort (bright pixels drip down), a whirlpool, pinch or bulge under your finger, tilt-shift (a sharp band, the rest soft, like a miniature), or clean mirrors.',
+    about: 'Bend the finished picture: glass lenses, a shockwave ring on each kick, kaleidoscope slices, a liquid wobble, a fisheye bulge, pixel sort (bright pixels drip down), a whirlpool, pinch or bulge under your finger, tilt-shift (a sharp band, the rest soft, like a miniature), or clean mirrors, repeated copies, an infinite zoom, a wave, a fan of turning wedges, or shattered shards.',
     lock: ['gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxLensMix', 'gfxFollow', 'gfxCount'],
     power: { on: () => settings.gfxLens !== 'off', off: { gfxLens: 'off' }, start: { gfxLens: 'glass' } },
     summary: () => GFX_LENSES.find(([k]) => k === settings.gfxLens)?.[1].toLowerCase() ?? 'off' },
@@ -11395,10 +11733,11 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'gfxFollow', label: 'Follows', options: [['finger', 'Your finger'], ['wander', 'Wanders'], ['centre', 'Centre']], show: () => settings.gfxLens === 'glass' },
   { kind: 'range', key: 'gfxCount', label: 'Lenses', min: 1, max: 4, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'glass' },
   { kind: 'note', text: 'With Your finger, the first lens follows your finger or mouse and drifts on its own when you’re not touching; the others always drift. With Centre they circle the middle.', show: () => settings.gfxLens === 'glass' },
-  { kind: 'range', key: 'gfxShock', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['shock', 'liquid', 'fisheye', 'sort', 'twirl', 'pinch', 'bulge', 'tilt'].includes(settings.gfxLens) },
+  { kind: 'range', key: 'gfxShock', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['shock', 'liquid', 'fisheye', 'sort', 'twirl', 'pinch', 'bulge', 'tilt', 'wave', 'fan', 'shatter', 'zoom'].includes(settings.gfxLens) },
   { kind: 'note', text: 'A ring fires on each kick with music on, every two seconds without, and wherever you tap.', show: () => settings.gfxLens === 'shock' },
   { kind: 'note', text: 'Follows your finger or mouse, and drifts on its own when you’re not touching. Tilt-shift keeps the band at your finger’s height sharp.', show: () => ['twirl', 'pinch', 'bulge', 'tilt'].includes(settings.gfxLens) },
   { kind: 'range', key: 'gfxSlices', label: 'Slices', min: 3, max: 12, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'kaleido' },
+  { kind: 'range', key: 'gfxSlices', label: 'Copies', min: 4, max: 12, step: 2, format: (v) => `${v / 2} × ${v / 2}`, show: () => settings.gfxLens === 'repeat' },
   { kind: 'range', key: 'gfxLensMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxLens === 'kaleido' },
   { kind: 'section', id: 'gfxdisplace', label: 'Displace', tab: 'fx',
     about: 'Bright particles bend the picture around them like glass or water (Refract), and the air shimmers like heat haze.',
@@ -11426,7 +11765,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxGlitchBlock', label: 'Block size', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxGlitch > 0 },
   { kind: 'note', text: 'Without music, On the snare and On the kick glitch now and then instead.', show: () => settings.gfxGlitch > 0 && (settings.gfxGlitchOn === 'snare' || settings.gfxGlitchOn === 'kick') && audio.source === 'off' },
   { kind: 'section', id: 'gfxsurface', label: 'Surface', tab: 'fx',
-    about: 'Show the picture as something else: round LEDs, printed halftone dots, ASCII letters, an old CRT, a heat camera, mosaic tiles, cross-stitch, toy bricks, a worn VHS tape, oil paint, or glowing neon outlines.',
+    about: 'Show the picture as something else: round LEDs, printed halftone dots, ASCII letters, an old CRT, a heat camera, mosaic tiles, cross-stitch, toy bricks, a worn VHS tape, oil paint, glowing neon outlines, a two-ink risograph print, ink soaked into paper, or a linocut.',
     lock: ['gfxSurface', 'gfxCell', 'gfxSurfMix'],
     power: { on: () => settings.gfxSurface !== 'off', off: { gfxSurface: 'off' }, start: { gfxSurface: 'led' } },
     summary: () => GFX_SURFACES.find(([k]) => k === settings.gfxSurface)?.[1] ?? 'off' },
@@ -11435,8 +11774,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSurfMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxSurface !== 'off' },
   { kind: 'section', id: 'gfxgrade', label: 'Grade', tab: 'fx',
     about: 'The last touch: tint the whole picture in two colours (or black and white, or the scene’s own palette), cut it into flat poster bands, turn the colours round the wheel, flash it inverted on the drop, add film grain and darken the corners.',
-    lock: ['gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxExposure', 'gfxContrast', 'gfxSat'],
-    power: { on: () => settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop, off: { gfxGrade: 'off', gfxGrain: 0, gfxVignette: 0, gfxPoster: 0, gfxHueCycle: 0, gfxInvertDrop: false, gfxExposure: 0, gfxContrast: 0, gfxSat: 0 }, start: { gfxGrade: 'sunset' } },
+    lock: ['gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxBurn', 'gfxExposure', 'gfxContrast', 'gfxSat'],
+    power: { on: () => settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxBurn > 0, off: { gfxBurn: 0, gfxGrade: 'off', gfxGrain: 0, gfxVignette: 0, gfxPoster: 0, gfxHueCycle: 0, gfxInvertDrop: false, gfxExposure: 0, gfxContrast: 0, gfxSat: 0 }, start: { gfxGrade: 'sunset' } },
     summary: () => [settings.gfxExposure || settings.gfxContrast || settings.gfxSat ? 'adjusted' : '', settings.gfxGrade !== 'off' ? settings.gfxGrade : '', settings.gfxPoster > 1 ? 'poster' : '', settings.gfxHueCycle > 0 ? 'hue cycle' : '', settings.gfxInvertDrop ? 'invert on drop' : '', settings.gfxGrain > 0 ? 'grain' : '', settings.gfxVignette > 0 ? 'vignette' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'range', key: 'gfxExposure', label: 'Exposure', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
   { kind: 'range', key: 'gfxContrast', label: 'Contrast', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
@@ -11445,6 +11784,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxGradeAmt', label: 'Amount', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxGrade !== 'off' },
   { kind: 'range', key: 'gfxPoster', label: 'Poster bands', min: 0, max: 8, step: 1, format: (v) => (v < 2 ? 'off' : `${v} steps`) },
   { kind: 'range', key: 'gfxHueCycle', label: 'Hue cycle', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'range', key: 'gfxBurn', label: 'Highlights burn', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'toggle', key: 'gfxInvertDrop', label: 'Flash inverted on the drop' },
   { kind: 'range', key: 'gfxGrain', label: 'Film grain', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'gfxVignette', label: 'Vignette', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
@@ -11463,15 +11803,31 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSurfAmt', label: 'Surface amount', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxKick > 0 && settings.gfxSurfBy !== 'off' },
   { kind: 'note', text: 'Needs music (Music › Listening), or the Sound playing the reactions (Sound › Reactions). With the Sound, Voice follows the pad.', show: () => audio.source === 'off' && !drumsDrive() },
 
-  { kind: 'section', about: 'Near and far layers with parallax and fog.', id: 'depth', label: 'Depth & light', tab: 'look', lock: ['depth', 'depthParallax'],
+  { kind: 'section', about: 'Near and far layers with parallax and fog.', id: 'depth', label: 'Depth & light', tab: 'look', lock: ['depth', 'depthParallax', 'depthFog', 'depthSoft', 'depthFocus', 'depthOrbit'],
     power: { on: () => settings.depth > 0, off: { depth: 0 }, start: { depth: 0.7, depthParallax: 0.5 } },
     summary: () => (settings.depth > 0 ? `${pct(settings.depth)}${settings.depthParallax > 0 ? ', parallax' : ''}` : 'off') },
   { kind: 'range', key: 'depth', label: '3D depth', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'flat' : pct(v)) },
   { kind: 'range', key: 'depthParallax', label: 'Parallax', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
   { kind: 'range', key: 'depthFog', label: 'Fog', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
-  { kind: 'range', key: 'depthSoft', label: 'Soft far away', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
+  { kind: 'range', key: 'depthSoft', label: 'Out of focus', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
+  { kind: 'range', key: 'depthFocus', label: 'Focus', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.1 ? 'far' : v > 0.9 ? 'near' : v > 0.4 && v < 0.6 ? 'middle' : pct(v)), show: () => settings.depth > 0 && settings.depthSoft > 0 },
+  { kind: 'range', key: 'depthOrbit', label: 'Orbit', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
   { kind: 'toggle', key: 'tiltLook', label: 'Tilt the phone to look around', show: () => tiltSupported },
   { kind: 'note', text: 'Far particles are smaller, dimmer and slower; near ones react more to the pointer. Past 100% it exaggerates: tiny faint far layers, big bright near ones. Parallax shifts the layers as the pointer moves (or slowly by itself).', show: () => settings.depth > 0 },
+
+  { kind: 'section', about: 'Light the particles as solid things (matte, gloss, metal, glass, soap film), let them cast shadows, or stand them on a mirror floor.', id: 'light', label: 'Light & material', tab: 'look',
+    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'shadowAmt', 'floorAmt'],
+    power: { on: () => settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0, off: { partMaterial: 'off', shadowAmt: 0, floorAmt: 0 }, start: { partMaterial: 'gloss' } },
+    summary: () => [settings.partMaterial !== 'off' ? settings.partMaterial : '', settings.shadowAmt > 0 ? 'shadows' : '', settings.floorAmt > 0 ? 'mirror floor' : ''].filter(Boolean).join(' · ') || 'off' },
+  { kind: 'note', text: 'Light & material needs FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
+  { kind: 'select', key: 'partMaterial', label: 'Material', options: [['off', 'Off'], ['matte', 'Matte'], ['gloss', 'Gloss'], ['metal', 'Metal'], ['glass', 'Glass'], ['soap', 'Soap film']], show: () => gpuFx.ok },
+  { kind: 'select', key: 'lightFrom', label: 'Light from', options: [['topleft', 'Top left'], ['top', 'Above'], ['finger', 'Your finger'], ['circle', 'Circling'], ['hand', 'Your hand (camera)'], ['face', 'Your face (camera)']], show: () => gpuFx.ok && (settings.partMaterial !== 'off' || settings.shadowAmt > 0) },
+  { kind: 'range', key: 'lightRelief', label: 'Relief', min: 0, max: 1, step: 0.05, format: pct, show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'range', key: 'shadowAmt', label: 'Shadows', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
+  { kind: 'range', key: 'floorAmt', label: 'Mirror floor', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
+  { kind: 'note', text: 'Shadows fall on the background, so they show best over a light one or a sky.', show: () => gpuFx.ok && settings.shadowAmt > 0 },
+  // Music moving the light lives in the Reactions list; this says where, and what's on.
+  { kind: 'note', text: 'Music can move the light too: Burn on the kick, Shine with the bass and Light follows the melody, in the Reactions list (Music or Sound › Reactions).', show: () => gpuFx.ok },
 
   { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
     power: { on: hasShape, off: { shape: 'none' }, start: { shape: 'text' } },
@@ -11524,6 +11880,16 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'imageJump', label: 'Travel ↔ Jump', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'travel' : v === 1 ? 'jump' : `jump past ${Math.round((0.02 + 0.5 * (1 - v) ** 2) * 100)}%`), show: () => settings.shape === 'image' && !!shapeMedia },
   { kind: 'select', key: 'imageMode', label: 'Use', options: [['auto', 'Auto'], ['subject', 'Subject (logo on a plain background)'], ['person', 'Person'], ['bright', 'Bright parts'], ['dark', 'Dark parts'], ['edges', 'Outlines']], show: () => settings.shape === 'image' },
   { kind: 'note', text: 'Photos work best with Bright parts, Dark parts or Outlines: particles gather more densely where the image is brighter, darker or has edges. The image is used for this session only.', show: () => settings.shape === 'image' },
+
+  { kind: 'section', about: 'Show particles only inside a word or shape, or cut that shape out of them.', id: 'vismask', label: 'Mask', tab: 'shape',
+    lock: ['maskMode', 'maskShape', 'maskText'],
+    power: { on: () => settings.maskMode !== 'off', off: { maskMode: 'off' }, start: { maskMode: 'inside' } },
+    summary: () => (settings.maskMode === 'off' ? 'off' : `${settings.maskMode} ${settings.maskShape === 'word' ? `“${settings.maskText}”` : settings.maskShape === 'scene' ? 'the word' : settings.maskShape === 'body' ? 'you' : settings.maskShape === 'image' ? 'your picture' : settings.maskShape}`) },
+  { kind: 'note', text: 'Masks need FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
+  { kind: 'select', key: 'maskMode', label: 'Show', options: [['off', 'Everywhere'], ['inside', 'Only inside'], ['outside', 'Only outside']], show: () => gpuFx.ok },
+  { kind: 'select', key: 'maskShape', label: 'Shape', options: [['word', 'A word'], ['scene', 'The scene’s word'], ['circle', 'Circle'], ['heart', 'Heart'], ['band', 'Band'], ['body', 'You (camera)'], ['image', 'Your picture']], show: () => gpuFx.ok && settings.maskMode !== 'off' },
+  { kind: 'text', key: 'maskText', label: 'Word', placeholder: 'Type a word', show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'word' },
+  { kind: 'buttons', buttons: [['Choose picture…', () => pickMaskImage()]], show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'image' },
 
   { kind: 'section', about: 'Where the shape sits, how tightly the particles hold it, and how it forms.', id: 'place', label: 'Place', tab: 'shape', lock: ['shapeSize', 'homeStrength', 'shapeX', 'shapeY', 'shapeAngle', 'entrance', 'entranceTime', 'shapeCycle'],
     summary: () => (hasShape() ? `${pct(settings.shapeSize)}${settings.shapeX || settings.shapeY || settings.shapeAngle ? ', moved' : ''}` : 'no shape') },
@@ -12138,7 +12504,9 @@ let lastPresetFamily: Family | null = null;
 function playPreset(name: string, p: Partial<Settings>) {
   noteRecent(name);
   lastPresetFamily = FAMILY_OF[name] ?? null;
-  apply(p);
+  // A scene made with its own Sound (Lit by the beat) brings it and its
+  // reactions along, like your own scenes do; the rest leave yours alone.
+  apply(p, !SND_KEYS.some((k) => k in p));
   lastSceneName = name;
   // The image pattern needs a picture: ask for one (this runs in the click).
   if (p.shape === 'image' && !shapeImage && !shapeMedia) {
@@ -12195,7 +12563,7 @@ const MUSIC_KEYS = [
   'audioPalEvery', 'audioMonoBuild', 'audioBgFlash', 'audioInvert', 'audioStutter', 'audioGravFlip', 'audioTrailEnergy', 'audioSway',
   'audioWordsOn', 'audioWords', 'audioWordsEvery', 'audioWordPulse', 'audioLetterHop',
   'audioSnareFlash', 'audioSnareHop', 'audioHatTwinkle', 'audioHatShake', 'audioBassThrob', 'audioBassZoom', 'audioBassGlow', 'audioBuildScatter', 'audioEnergyShake', 'audioEnergyWords',
-  'audioNoteRipple', 'audioNoteHue', 'audioNoteHop', 'audioNoteGlide', 'audioNoteFollow', 'audioNoteTrails', 'audioHatJitter', 'audioVoxGlow', 'audioVoxZoom', 'audioVoxSwell',
+  'audioNoteRipple', 'audioNoteHue', 'audioNoteHop', 'audioNoteGlide', 'audioNoteFollow', 'audioNoteTrails', 'audioBurn', 'audioLight', 'audioShine', 'audioHatJitter', 'audioVoxGlow', 'audioVoxZoom', 'audioVoxSwell',
   'audioSylPush', 'audioSylFlash', 'audioSylHop', 'audioPauseDim', 'audioPauseFreeze', 'audioFlowSpeed', 'audioFlowHue', 'audioAccentBurst', 'audioCrash', 'audioAccentPunch', 'audioPitchLift', 'audioPitchTilt', 'audioRhymeRipple', 'audioRhymeHue',
 ] as const;
 const playSettings = (): Partial<Settings> => ({
@@ -12653,6 +13021,7 @@ function musicVisuals(now: number) {
   }
   // Follow: the view drifts toward each note's side, low notes left and high
   // ones right (where the melody ripples start), and settles back slowly.
+  if (on && S.audioLight > 0 && L.note) lightNoteT = ((L.notePc ?? 0) / 11 - 0.5) * 2;
   if (on && S.audioNoteFollow > 0) {
     if (L.note) noteFollowT = ((L.notePc ?? 0) / 11 - 0.5) * 2;
     noteFollowT *= Math.exp(-dt * 0.6);
@@ -14683,6 +15052,7 @@ function toggleDockMore(open = !dockMoreEl?.classList.contains('open')) {
     const items: [string, string, () => void][] = [
       ['Pause (Space)', ICONS.pause, togglePause],
       ['Record a clip (V)', ICONS.record, recFromMenu],
+      ['Save as print', svg('<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="m7 17 4-5 3 3 3-4"/><circle cx="9" cy="8" r="1.4"/>'), () => void savePrint()],
       ['Gather to the centre (A)', ICONS.gather, toggleGather],
       ['Explode from the centre (E)', ICONS.explode, () => explode()],
       ['Scatter (S)', ICONS.scatter, scatter],
@@ -15404,7 +15774,7 @@ const MUSIC_GRID: MgGrid = {
           mgKick('pulse', 'Pulse', 'audioPulse', 2),
           mgKick('wave', 'Wave', 'audioWaveForce', 3, { fine: ['audioBeat', 'audioWaveAt', 'audioWaveEvery', 'audioWaveSpeed', 'audioWaveReach', 'audioWaveWidth', 'audioWaveFeel', 'audioWaveRings', 'audioWaveAccent'] }),
         ],
-        [mgRange('Flash', 'audioBgFlash', 1), hueAmt('beat', 'Shift'), mgMode('FX light', 'gfxLightBy', 'kick', 'off', 'gfxLightAmt', 1, { home: 'FX and music', note: 'With an FX look on, its bloom, grade and exposure pulse on the kick. Also in FX › FX and music, where All FX scales it.' })],
+        [mgRange('Flash', 'audioBgFlash', 1), hueAmt('beat', 'Shift'), mgRange('Burn', 'audioBurn', 1, { note: 'The picture burns out toward white on each kick, like overexposed film. Needs FX (WebGL 2).' }), mgMode('FX light', 'gfxLightBy', 'kick', 'off', 'gfxLightAmt', 1, { home: 'FX and music', note: 'With an FX look on, its bloom, grade and exposure pulse on the kick. Also in FX › FX and music, where All FX scales it.' })],
         [mgRange('Punch', 'audioCam', 1.5), mgRange('Echo', 'audioEcho', 1), mgMode('FX lenses', 'gfxLensBy', 'kick', 'off', 'gfxLensAmt', 1, { home: 'FX and music', note: 'With a lens on, it kicks on the beat. Also in FX › FX and music.' })],
         null,
         [mgRange('Pulse', 'audioWordPulse', 1), mgRange('Hop', 'audioLetterHop', 1)],
@@ -15445,7 +15815,7 @@ const MUSIC_GRID: MgGrid = {
       hi: 0.55,
       cells: [
         [mgRange('Throb', 'audioBassThrob', 2)],
-        [mgRange('Glow', 'audioBassGlow', 1)],
+        [mgRange('Glow', 'audioBassGlow', 1), mgRange('Shine', 'audioShine', 1, { note: 'With a material on (Look › Light & material), the particles look more raised and shiny as the bass swells.' })],
         [mgRange('Breathe', 'audioBassZoom', 1)],
         [mgPick('Swell', 'audioSub', [['size', 'Size'], ['flow', 'Flow'], ['speed', 'Speed']], 'none', 'audioSubAmt', 2), mgRange('Sway', 'audioSway', 1)],
         null,
@@ -15460,7 +15830,7 @@ const MUSIC_GRID: MgGrid = {
       cells: [
         [mgRange('Ripple', 'audioNoteRipple', 1, { note: 'Each new note sends a ring: low notes on the left, high ones on the right. Melody is read from the clearest tone in the mids, so busy mixes give rougher notes.' })],
         [mgRange('Note hue', 'audioNoteHue', 1, { note: 'Each pitch has its own colour, so a riff repeats its colours.' })],
-        [mgRange('Follow', 'audioNoteFollow', 1, { note: 'The view drifts toward each note: low notes left, high ones right, like the ripples.' })],
+        [mgRange('Follow', 'audioNoteFollow', 1, { note: 'The view drifts toward each note: low notes left, high ones right, like the ripples.' }), mgRange('Light', 'audioLight', 1, { note: 'With a material or shadows on (Look › Light & material), the light swings to each note: low notes from the left, high ones from the right.' })],
         [mgRange('Glide', 'audioNoteGlide', 1, { note: 'A rising melody lifts the field, a falling one lets it sink.' }), mgRange('Trails', 'audioNoteTrails', 1, { note: 'Held notes leave long trails, short notes short ones. Most exact with the particle instruments (Sound › Reactions › Notes colour the picture).' })],
         [mgRange('Hop', 'audioNoteHop', 1, { note: 'The letter that hops follows the note: higher notes, letters further right.' })],
         null,
@@ -16751,13 +17121,13 @@ const FOLDER_TABS: Record<string, FTab[]> = {
     { id: 'layers', label: 'Layers', secs: ['toplayer', 'botlayer'] },
   ],
   shape: [
-    { id: 'form', label: 'Form', secs: ['shape'] },
+    { id: 'form', label: 'Form', secs: ['shape', 'vismask'] },
     { id: 'place', label: 'Place', secs: ['place'] },
     { id: 'birth', label: 'Birth', secs: ['life', 'spawning'] },
   ],
   look: [
     { id: 'style', label: 'Style', secs: ['look'] },
-    { id: 'colour', label: 'Colour', secs: ['colour'] },
+    { id: 'colour', label: 'Colour', secs: ['colour', 'light'] },
     { id: 'depth', label: 'Depth', secs: ['depth'] },
     { id: 'lens', label: 'Lens', secs: ['lens'] },
   ],
