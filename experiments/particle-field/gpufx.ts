@@ -6,7 +6,7 @@
 
 export type GpuFxParams = {
   bloom: number; spread: number; split: number; rays: number; flare: number; tint: [number, number, number];
-  feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
+  feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
   lens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom';
   lensSize: number; bend: number; shock: number; slices: number; lensMix: number; count: number;
   surface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut'; cell: number; surfMix: number;
@@ -25,7 +25,7 @@ export type GpuFxFrame = { t: number; kick: number; kickF: number; kickL: number
 
 const LENS_ID = { off: 0, glass: 1, shock: 2, kaleido: 3, liquid: 4, fisheye: 5, sort: 6, twirl: 7, pinch: 8, bulge: 9, tilt: 10, mirrorx: 11, mirrory: 12, quad: 13, repeat: 14, wave: 15, fan: 16, shatter: 17, zoom: 18 } as const;
 const SURF_ID = { off: 0, led: 1, halftone: 2, ascii: 3, crt: 4, thermal: 5, mosaic: 6, stitch: 7, lego: 8, vhs: 9, oil: 10, neon: 11, riso: 12, paper: 13, linocut: 14 } as const;
-const FEED_ID = { off: 0, tunnel: 1, smear: 2, mirror: 3, melt: 4, spiral: 5, spread: 6 } as const;
+const FEED_ID = { off: 0, tunnel: 1, smear: 2, mirror: 3, melt: 4, spiral: 5, spread: 6, expose: 7 } as const;
 const BLUR_ID = { off: 0, zoom: 1, spin: 2, motion: 3 } as const;
 const GRADE_ID = { off: 0, sunset: 1, ocean: 2, acid: 3, mono: 4, scene: 5 } as const;
 // ASCII glyphs, darkest to brightest.
@@ -52,7 +52,7 @@ void main(){ o = texture(uSrc, vUv); }`;
 
 // Pass 1 (only with feedback on): the picture mixed with the last frame.
 const FS_FEED = COMMON + `
-uniform sampler2D uSrc, uPrev; uniform int uMode, uWarpBy; uniform float uZoom, uSpin, uFlow, uLen, uKick, uWarp;
+uniform sampler2D uSrc, uPrev; uniform int uMode, uWarpBy; uniform float uZoom, uSpin, uFlow, uLen, uKick, uWarp; uniform vec3 uBgC;
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1.)), f.x), f.y); }
 float lumN(vec2 uv){ return dot(texture(uSrc, uv).rgb, vec3(.3, .55, .15)); }
@@ -75,7 +75,8 @@ void main(){
     uv += d * uWarp * (uWarpBy == 1 ? .015 : .03) * (1. + uKick);
   }
   float z = 1. + (uZoom + uKick * .5) * .05;
-  if (uMode == 1) prev = texture(uPrev, turn(uv, uSpin * .05, z));
+  if (uMode == 7) prev = texture(uPrev, uv);
+  else if (uMode == 1) prev = texture(uPrev, turn(uv, uSpin * .05, z));
   else if (uMode == 3) prev = texture(uPrev, turn(vec2(1. - uv.x, uv.y), uSpin * .05, z));
   else if (uMode == 5) { prev = texture(uPrev, turn(uv, uSpin * .05, z)); prev.rgb = max(hueTurn(prev.rgb, .05 + uKick * .1), 0.); }
   else if (uMode == 6) {
@@ -88,7 +89,14 @@ void main(){
     vec2 v = vec2(sin(uv.y * 7. + uT * .4), cos(uv.x * 6. - uT * .3)) * .0035 * (uFlow + uKick);
     prev = texture(uPrev, uv - v);
   }
-  o = max(now, prev * uLen);
+  // Long exposure: light adds up (a screen blend), so moving lights paint
+  // lines and still ones glow brighter, like a camera's open shutter.
+  // Only the light above the background adds up, so the background stays put.
+  if (uMode == 7) {
+    vec3 bg = uBgC * now.a;
+    vec3 n = max(now.rgb - bg, 0.), p = max(prev.rgb - uBgC * prev.a, 0.) * uLen;
+    o = vec4(bg + n + p * (1. - n), max(now.a, prev.a * uLen));
+  } else o = max(now, prev * uLen);
 }`;
 
 // Pass 2: displace and lenses bend where we read, light and surface change
@@ -260,7 +268,8 @@ vec4 shade(vec2 uv, int lens){
   }
   if (uRays > 0.) {
     // Light rays: bright spots smeared toward the light, fading as they go.
-    vec2 st = (q - uPtr) * .022; vec2 s = q; vec3 acc = vec3(0.); float wt = 1.;
+    // From the light when one is set (Light & material), else from your finger.
+    vec2 st = (q - (uMat > 0 || uShadow > 0. ? uLightP : uPtr)) * .022; vec2 s = q; vec3 acc = vec3(0.); float wt = 1.;
     for (int i = 0; i < 24; i++) { s -= st; acc += max(px(s).rgb - .3, 0.) * wt; wt *= .93; }
     vec3 add = acc * uRays * .12 * (1. + uKick * 1.5);
     c.rgb += add; c.a = max(c.a, min(1., lumOf(add)));
@@ -621,6 +630,19 @@ void main(){
     float v = clamp(smoothstep(.25, .85, length(d) * 1.2) * uVig, 0., 1.);
     c = c * (1. - v) + vec4(0., 0., 0., v);
   }
+  // Highlights roll off like film instead of clipping: past the knee the
+  // colour keeps its hue and eases toward white, so bright pile-ups of bloom,
+  // rays and burn stay smooth rather than turning flat yellow or white.
+  float pk = max(c.r, max(c.g, c.b));
+  if (pk > .9) {
+    float t2 = .9 + .1 * tanh((pk - .9) * 10.);
+    vec3 h = c.rgb * (t2 / pk);
+    c.rgb = mix(h, vec3(t2), clamp((pk - 1.) * .35, 0., .6));
+    c.a = max(c.a, t2);
+  }
+  // A whisper of noise, below one shade step, so soft gradients (skies, glow,
+  // fog) don't show bands.
+  c.rgb = max(c.rgb + (hash(uv * uRes + fract(uT * 3.7) * 57.) - .5) * (1.5 / 255.) * c.a, 0.);
   o = c;
 }`;
 
@@ -921,6 +943,7 @@ export class GpuFx {
       gl.uniform1i(u('feed.uPrev'), 1);
       gl.uniform2f(u('feed.uRes'), w, h);
       gl.uniform1f(u('feed.uT'), F.t);
+      gl.uniform3f(u('feed.uBgC'), P.bgC[0], P.bgC[1], P.bgC[2]);
       gl.uniform1i(u('feed.uMode'), FEED_ID[P.feedback]);
       gl.uniform1f(u('feed.uZoom'), P.zoom);
       gl.uniform1f(u('feed.uSpin'), P.spin);

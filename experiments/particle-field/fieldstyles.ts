@@ -91,6 +91,33 @@ function sample(a: Float32Array, gw: number, gh: number, x: number, y: number) {
 
 export class FieldRender {
   c = 3;
+  /** Light & material's light (CSS px, and its colour), or null for the usual lamp at the top left. */
+  lamp: [number, number, number, number, number] | null = null;
+  // This pixel's light and shine directions: lx, ly, lz, hx, hy, hz.
+  private L = new Float64Array(6);
+  // The usual lamp: top left, a little in front.
+  private L0: ArrayLike<number> = (() => {
+    const lx = -0.45, ly = -0.6, lz = 0.66;
+    const hl = Math.hypot(lx, ly, lz + 1);
+    return [lx, ly, lz, lx / hl, ly / hl, (lz + 1) / hl];
+  })();
+  private lampAt(X: number, Y: number) {
+    const L = this.L;
+    let lx = -0.45, ly = -0.6, lz = 0.66;
+    const lp = this.lamp;
+    if (lp) {
+      const span = Math.max(this.gw, this.gh) * this.c * 0.45;
+      lx = (lp[0] - X) / span;
+      ly = (lp[1] - Y) / span;
+      lz = 0.7;
+      const l = Math.hypot(lx, ly, lz);
+      lx /= l; ly /= l; lz /= l;
+    }
+    let hx = lx, hy = ly, hz = lz + 1;
+    const hl = Math.hypot(hx, hy, hz);
+    L[0] = lx; L[1] = ly; L[2] = lz; L[3] = hx / hl; L[4] = hy / hl; L[5] = hz / hl;
+    return L;
+  }
   gw = 0;
   gh = 0;
   private dens = new Float32Array(0);
@@ -1114,11 +1141,10 @@ export class FieldRender {
     const d = this.img!.data;
     const th = 0.5;
     const cap = 1.6;
-    // Light from the top left, a little in front; the shine halfway to the eye.
-    const lx = -0.45, ly = -0.6, lz = 0.66;
-    let hx = lx, hy = ly, hz = lz + 1;
-    const hl = Math.hypot(hx, hy, hz);
-    hx /= hl; hy /= hl; hz /= hl;
+    // Lit from the top left, a little in front (or from Light & material's
+    // light, in its colour); the shine halfway to the eye.
+    const lp = this.lamp;
+    const tr = lp ? lp[2] : 1, tg = lp ? lp[3] : 1, tb = lp ? lp[4] : 1;
     const H = (i: number) => Math.min(cap, dens[i] * norm);
     for (let y = 0; y < gh; y++) {
       for (let x = 0; x < gw; x++) {
@@ -1141,13 +1167,15 @@ export class FieldRender {
         let nx = -gx * 3.2, ny = -gy * 3.2, nz = 1;
         const nl = Math.hypot(nx, ny, nz);
         nx /= nl; ny /= nl; nz /= nl;
-        const diff = 0.42 + 0.68 * Math.max(0, nx * lx + ny * ly + nz * lz);
+        const Lv = lp ? this.lampAt(x * this.c, y * this.c) : this.L0;
+        const lx = Lv[0], ly = Lv[1], lz = Lv[2], hx = Lv[3], hy = Lv[4], hz = Lv[5];
+        const diff = (lp ? 0.22 : 0.42) + (lp ? 0.95 : 0.68) * Math.max(0, nx * lx + ny * ly + nz * lz);
         const sp = Math.max(0, nx * hx + ny * hy + nz * hz);
         const spec = sp ** 40 * (light ? 0.6 : 0.95);
         const inv = 1 / Math.max(1e-6, dens[i]);
-        d[o] = Math.min(255, cr[i] * inv * diff + 255 * spec);
-        d[o + 1] = Math.min(255, cg[i] * inv * diff + 255 * spec);
-        d[o + 2] = Math.min(255, cb[i] * inv * diff + 255 * spec);
+        d[o] = Math.min(255, (cr[i] * inv * diff + 255 * spec) * tr);
+        d[o + 1] = Math.min(255, (cg[i] * inv * diff + 255 * spec) * tg);
+        d[o + 2] = Math.min(255, (cb[i] * inv * diff + 255 * spec) * tb);
         d[o + 3] = a * 255;
       }
     }
@@ -1192,6 +1220,21 @@ export class FieldRender {
         let heat = 0.08 + 0.1 * inner;
         heat = Math.max(heat, crack * (0.55 + 0.45 * inner), edge * 0.72);
         ramp(stops, heat, out);
+        const lp = this.lamp;
+        if (lp) {
+          // Light & material: the cooled crust is a rock surface, so it takes
+          // the light (a dull sheen) where the glow doesn't drown it.
+          let nx = -gx * 2.5, ny = -gy * 2.5, nz = 1;
+          const nl = Math.hypot(nx, ny, nz);
+          nx /= nl; ny /= nl; nz /= nl;
+          const Lv = this.lampAt(x * this.c, y * this.c);
+          const lx = Lv[0], ly = Lv[1], lz = Lv[2], hx = Lv[3], hy = Lv[4], hz = Lv[5];
+          const cool = 1 - clamp01(heat * 1.6);
+          const lit = (Math.max(0, nx * lx + ny * ly + nz * lz) * 40 + Math.max(0, nx * hx + ny * hy + nz * hz) ** 24 * 150) * cool;
+          out[0] = Math.min(255, out[0] + lit * lp[2]);
+          out[1] = Math.min(255, out[1] + lit * lp[3]);
+          out[2] = Math.min(255, out[2] + lit * lp[4]);
+        }
         d[o] = out[0];
         d[o + 1] = out[1];
         d[o + 2] = out[2];
@@ -1760,10 +1803,8 @@ export class FieldRender {
         tmp[i] = D + sp * amp * clamp01((D - 0.55) * 1.2);
       }
     }
-    const lx = -0.45, ly = -0.6, lz = 0.66;
-    let hx = lx, hy = ly, hz = lz + 1;
-    const hl = Math.hypot(hx, hy, hz);
-    hx /= hl; hy /= hl; hz /= hl;
+    const lp = this.lamp;
+    const tr = lp ? lp[2] : 1, tg = lp ? lp[3] : 1, tb = lp ? lp[4] : 1;
     const base = light ? 22 : 8;
     for (let y = 0; y < gh; y++) {
       for (let x = 0; x < gw; x++) {
@@ -1786,14 +1827,16 @@ export class FieldRender {
         let nx = -gx * 4, ny = -gy * 4, nz = 1;
         const nl = Math.hypot(nx, ny, nz);
         nx /= nl; ny /= nl; nz /= nl;
+        const Lv = lp ? this.lampAt(x * c, y * c) : this.L0;
+        const lx = Lv[0], ly = Lv[1], lz = Lv[2], hx = Lv[3], hy = Lv[4], hz = Lv[5];
         const diff = Math.max(0, nx * lx + ny * ly + nz * lz);
         const spec = Math.max(0, nx * hx + ny * hy + nz * hz) ** 60 * 1.1 + Math.max(0, nx * hx + ny * hy + nz * hz) ** 8 * 0.12;
         // The palette shows on the steep sides, like a reflection.
         const rimK = (1 - nz) ** 1.5 * 0.9;
         const inv = 1 / Math.max(1e-6, dens[i]);
-        d[o] = Math.min(255, base + diff * 14 + cr[i] * inv * rimK + 255 * spec);
-        d[o + 1] = Math.min(255, base + diff * 14 + cg[i] * inv * rimK + 255 * spec);
-        d[o + 2] = Math.min(255, base + 2 + diff * 16 + cb[i] * inv * rimK + 255 * spec);
+        d[o] = Math.min(255, base + diff * 14 * tr + cr[i] * inv * rimK + 255 * spec * tr);
+        d[o + 1] = Math.min(255, base + diff * 14 * tg + cg[i] * inv * rimK + 255 * spec * tg);
+        d[o + 2] = Math.min(255, base + 2 + diff * 16 * tb + cb[i] * inv * rimK + 255 * spec * tb);
         d[o + 3] = a * 255;
       }
     }

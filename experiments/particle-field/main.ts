@@ -6402,8 +6402,29 @@ const SPRITES: Record<SpriteStyle, { scale: number; alpha: number }> = {
   stars: { scale: 3.2, alpha: 1 },
   marbles: { scale: 4, alpha: 1 },
 };
+// A bokeh aperture's outline, centred at m, about r across each way.
+function bokehPath(g: CanvasRenderingContext2D, shape: Settings['bokehShape'], m: number, r: number) {
+  g.beginPath();
+  if (shape === 'hex') {
+    for (let i = 0; i < 6; i++) g.lineTo(m + Math.cos((i * Math.PI) / 3 + 0.3) * r, m + Math.sin((i * Math.PI) / 3 + 0.3) * r);
+  } else if (shape === 'star') {
+    for (let i = 0; i < 10; i++) {
+      const a = (i * Math.PI) / 5 - Math.PI / 2;
+      const q = i % 2 ? r * 0.5 : r;
+      g.lineTo(m + Math.cos(a) * q, m + Math.sin(a) * q);
+    }
+  } else {
+    // Heart.
+    g.moveTo(m, m + r * 0.85);
+    g.bezierCurveTo(m - r * 1.25, m + r * 0.05, m - r * 0.7, m - r * 0.95, m, m - r * 0.4);
+    g.bezierCurveTo(m + r * 0.7, m - r * 0.95, m + r * 1.25, m + r * 0.05, m, m + r * 0.85);
+  }
+  g.closePath();
+}
 // Styles that twinkle or flicker per particle (sized one by one).
 const FLICKER = new Set(['stars', 'flare']);
+// Styles that can smear along their motion (Motion blur).
+const MOTION_BLUR = new Set<string>(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'ink', 'mixed']);
 const SPRITE_PX = 48;
 const spriteCache = new Map<string, HTMLCanvasElement>();
 
@@ -6424,7 +6445,8 @@ function scaledSprite(img: HTMLCanvasElement, key: string, d0: number) {
 }
 
 function spriteFor(style: SpriteStyle, k: number) {
-  const key = `${style}:${k}`;
+  const bs = style === 'bokeh' ? settings.bokehShape : 'round';
+  const key = bs === 'round' ? `${style}:${k}` : `${style}:${bs}:${k}`;
   let c = spriteCache.get(key);
   if (c) return c;
   c = document.createElement('canvas');
@@ -6437,6 +6459,16 @@ function spriteFor(style: SpriteStyle, k: number) {
     g.beginPath();
     g.arc(m, m, m - 1, 0, Math.PI * 2);
     g.fill();
+  } else if (style === 'bokeh' && bs !== 'round') {
+    // Bokeh through a shaped aperture: a soft fill with a brighter rim, as a
+    // lens with hexagonal blades (or a cut-out heart or star) blurs a light.
+    bokehPath(g, bs, m, m * 0.9);
+    g.fillStyle = withAlpha(col, 0.55);
+    g.fill();
+    g.lineJoin = 'round';
+    g.lineWidth = m * 0.1;
+    g.strokeStyle = withAlpha(col, 0.95);
+    g.stroke();
   } else if (style === 'glow' || style === 'bokeh') {
     const grad = g.createRadialGradient(m, m, 0, m, m, m);
     if (style === 'glow') {
@@ -6869,6 +6901,14 @@ function splitFor(img: HTMLCanvasElement) {
   haloSplit.set(img, e);
   return e;
 }
+// Motion blur (GPU): a particle stretched back along where it came from, its
+// light spread over the streak so fast ones don't get brighter.
+function stampMoving(img: HTMLCanvasElement, i: number, d: number) {
+  const len = Math.hypot(vx[i], vy[i]) * 6 * settings.motionBlur;
+  if (!glr || len < d * 0.12) return stamp(img, px[i], py[i], d);
+  const v = Math.hypot(vx[i], vy[i]);
+  glr.pushR(img, px[i] - (vx[i] / v) * len * 0.5, py[i] - (vy[i] / v) * len * 0.5, d + len, d, Math.atan2(vy[i], vx[i]), ctx.globalAlpha * Math.sqrt(d / (d + len)));
+}
 function stamp(img: HTMLCanvasElement, x: number, y: number, d: number) {
   if (glr) {
     // Small ones aren't worth splitting.
@@ -7079,9 +7119,13 @@ function glShape(style: Render, list: number[], k: number, s: number) {
   const sz = (i: number) => s * (uniformSize ? 1 : psz[i]);
   if (style === 'dots') {
     const img = glSprite('square', k);
+    const mb = settings.motionBlur * 6;
     for (const i of list) {
       const d = sz(i);
-      G.pushR(img, px[i], py[i], d, d, 0, A);
+      const v = mb > 0 ? Math.hypot(vx[i], vy[i]) : 0;
+      const len = v * mb;
+      if (len > d * 0.12) G.pushR(img, px[i] - (vx[i] / v) * len * 0.5, py[i] - (vy[i] / v) * len * 0.5, d + len, d, Math.atan2(vy[i], vx[i]), A * Math.sqrt(d / (d + len)));
+      else G.pushR(img, px[i], py[i], d, d, 0, A);
     }
   } else if (style === 'arrows') {
     const img = glSprite('tri', k);
@@ -7179,7 +7223,16 @@ function drawStyle(style: Render, list: number[], k: number, s: number) {
     const img = spriteFor(style as SpriteStyle, k);
     const d0 = s * sprite.scale;
     ctx.globalAlpha = sprite.alpha;
-    if (FLICKER.has(style)) {
+    if (style === 'marbles' && glr) {
+      // Real spheres on the GPU: each one shaded from where the light is
+      // (Light & material's light, or the top left), so the shine and the dark
+      // side turn as they move around it.
+      const disc = glSprite('disc', k);
+      for (const i of list) {
+        const d = uniformSize ? d0 : d0 * psz[i];
+        glr.pushR(disc, px[i], py[i], d, d, 0, -ctx.globalAlpha);
+      }
+    } else if (FLICKER.has(style)) {
       // Twinkle: each one swells and dims on its own rhythm.
       for (const i of list) {
         const tw = 0.55 + 0.45 * Math.sin(t * (2 + rnd[i] * 4) + gl[i] * 6.28);
@@ -7203,6 +7256,8 @@ function drawStyle(style: Render, list: number[], k: number, s: number) {
       for (const i of list) ctx.drawImage(pre.c, ((px[i] * dpr) | 0) - hd, ((py[i] * dpr) | 0) - hd);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    else if (settings.motionBlur > 0 && glr)
+      for (const i of list) stampMoving(img, i, uniformSize ? d0 : d0 * psz[i]);
     else
       for (const i of list) {
         const d = uniformSize ? d0 : d0 * psz[i];
@@ -7952,6 +8007,9 @@ const ribbonMerge: number[] = [];
 // Styles that draw the whole field at once (see fieldstyles.ts), plus Glass
 // drops (lenses over a haze of the colours) and Sand (pigment that builds up).
 const SUBSTANCES = new Set([...FIELD_STYLES, 'glass', 'sand']);
+const LIGHT_TINTS: Record<string, [number, number, number]> = { white: [1, 1, 1], warm: [1.08, 0.9, 0.7], cool: [0.72, 0.88, 1.12], rose: [1.1, 0.72, 0.86], mint: [0.7, 1.08, 0.88], gold: [1.12, 0.92, 0.5] };
+// Where Light & material's light was last frame (0..1, y up), for the lit spheres and surfaces.
+let lastLightP: [number, number] = [0.12, 0.92];
 const fieldR = new FieldRender();
 let substWas = '';
 let substLast = 0;
@@ -7971,6 +8029,11 @@ function drawSubstance(style: string, s: number, light: boolean) {
     fieldR.fog = Math.min(1, settings.depthFog + macro.fog);
     fieldR.pz = pz;
     fieldR.facing = facingOn ? facing : null;
+    // Liquid, lava and ferrofluid surfaces take Light & material's light.
+    if (settings.partMaterial !== 'off' && gpuFx.ok) {
+      const lc = LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white;
+      fieldR.lamp = [lastLightP[0] * w, (1 - lastLightP[1]) * h, lc[0], lc[1], lc[2]];
+    } else fieldR.lamp = null;
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
     for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
@@ -8303,7 +8366,6 @@ function skyParams(): Pick<GpuFxParams, 'sky' | 'skyA' | 'skyB' | 'bgC' | 'horiz
 // Light and material (Look › Light & material): FX shading over the particles.
 const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap', 'pearl', 'velvet', 'ceramic', 'ice', 'mix'];
 // Light colours (Light colour and the second light's colour).
-const LIGHT_TINTS: Record<string, [number, number, number]> = { white: [1, 1, 1], warm: [1.08, 0.9, 0.7], cool: [0.72, 0.88, 1.12], rose: [1.1, 0.72, 0.86], mint: [0.7, 1.08, 0.88], gold: [1.12, 0.92, 0.5] };
 let maskSig = '';
 let lightNoteT = 0;
 // The kick's burn holds for a moment (the kick level itself is gone in a frame or two).
@@ -8328,7 +8390,11 @@ function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'mate
   lightNoteX += ((S.audioLight > 0 && reacting() ? lightNoteT : 0) - lightNoteX) * Math.min(1, dts * 8);
   lp = [lp[0] + lightNoteX * S.audioLight * 0.8, lp[1]];
   if (S.maskMode !== 'off') maskSync();
-  return { material: Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+  lastLightP = lp;
+  // Marbles on the GPU are real spheres, already shaded from this light; the
+  // material pass would emboss them a second time, so it stands aside.
+  const ownLight = S.render === 'marbles' && !!glr;
+  return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
 }
 // The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
 function maskSync() {
@@ -9589,6 +9655,11 @@ function draw() {
   ctx.globalAlpha = 1;
   if (glr?.pending) {
     glr.blend = glBlend();
+    // Lit spheres take Light & material's light when it's on, else a lamp at the top left.
+    const lit = settings.partMaterial !== 'off';
+    const lp = lit ? lastLightP : [0.12, 0.92];
+    const lc = lit ? LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white : LIGHT_TINTS.white;
+    glr.setLight(lp[0] * w, (1 - lp[1]) * h, lc[0], lc[1], lc[2]);
     glr.flush(ctx, w, h);
   }
   glTake2d(glBlend());
@@ -11607,7 +11678,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Hold 1–8 and scroll, swipe or move the mouse to turn knob A–H. Tap the key alone to open its slider.', show: () => settings.numberKeys === 'knobs' },
 
   { kind: 'section', id: 'look', label: 'Style', tab: 'look',
-    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
     summary: () => `${label(RENDERS, settings.render)}, ${settings.count.toLocaleString()}` },
   { kind: 'select', key: 'render', label: 'Style', options: RENDERS },
   { kind: 'multi', key: 'mixStyles', label: 'Mix of', options: MIXABLE, show: () => settings.render === 'mixed' },
@@ -11630,6 +11701,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'adaptSize', label: 'Fit size and reach', min: 0, max: 2, step: 0.05, format: pct, show: () => settings.adaptScreen },
   { kind: 'note', text: 'Scenes you save or share remember the screen they were made on. Opened on a smaller or bigger one, count, size and pixel distances are fitted to it. 100% fits as measured, 0% keeps the scene as saved; drag to fine-tune the scene that’s open.', show: () => settings.adaptScreen },
   { kind: 'range', key: 'trail', label: 'Trails', min: 0, max: 1, step: 0.01, format: pct },
+  { kind: 'range', key: 'motionBlur', label: 'Motion blur', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !!glr && MOTION_BLUR.has(settings.render) },
+  { kind: 'select', key: 'bokehShape', label: 'Bokeh shape', options: [['round', 'Round'], ['hex', 'Hexagon'], ['heart', 'Heart'], ['star', 'Star']], show: () => settings.render === 'bokeh' || (settings.render === 'mixed' && settings.mixStyles.includes('bokeh')) },
   { kind: 'toggle', key: 'glow', label: 'Additive glow' },
   { kind: 'range', key: 'linkDist', label: 'Link distance', min: 20, max: 160, step: 5, format: (v) => `${v}px`, show: () => settings.render === 'links' },
   { kind: 'range', key: 'ribbonLen', label: 'Ribbon length', min: 4, max: 40, step: 1, format: (v) => `${v} steps`, show: () => usesRibbons() },
@@ -11709,7 +11782,7 @@ const CONTROLS: Control[] = [
     lock: ['gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxWarp', 'gfxWarpBy'],
     power: { on: () => settings.gfxFeedback !== 'off', off: { gfxFeedback: 'off' }, start: { gfxFeedback: 'tunnel' } },
     summary: () => (settings.gfxFeedback === 'off' ? 'off' : settings.gfxFeedback) },
-  { kind: 'select', key: 'gfxFeedback', label: 'Feedback', options: [['off', 'Off'], ['tunnel', 'Tunnel'], ['mirror', 'Mirror'], ['spiral', 'Spiral colours'], ['smear', 'Smear'], ['melt', 'Melt'], ['spread', 'Spread']] },
+  { kind: 'select', key: 'gfxFeedback', label: 'Feedback', options: [['off', 'Off'], ['tunnel', 'Tunnel'], ['mirror', 'Mirror'], ['spiral', 'Spiral colours'], ['smear', 'Smear'], ['melt', 'Melt'], ['spread', 'Spread'], ['expose', 'Long exposure']] },
   { kind: 'range', key: 'gfxZoom', label: 'Zoom', min: 0, max: 1, step: 0.05, format: pct, show: () => ['tunnel', 'mirror', 'spiral'].includes(settings.gfxFeedback) },
   { kind: 'range', key: 'gfxSpin', label: 'Spin', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'none' : `${v > 0 ? '↻' : '↺'} ${pct(Math.abs(v))}`), show: () => ['tunnel', 'mirror', 'spiral'].includes(settings.gfxFeedback) },
   { kind: 'range', key: 'gfxFlow', label: 'Flow', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['smear', 'melt', 'spread'].includes(settings.gfxFeedback) },

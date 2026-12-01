@@ -32,10 +32,15 @@ in vec2 turn; // angle, alpha
 in vec2 cell; // atlas cell origin, 0..1
 in float tint; // 0xRRGGBB, multiplied in (white sprites take any colour)
 uniform vec2 view; // canvas size in CSS px
+uniform vec2 light; // the light's spot (CSS px), for lit spheres
 out vec2 uv;
 out float alpha;
 out vec3 tcol;
+out vec2 lc; // where in the sprite, -1..1
+flat out vec3 ldir; // towards the light, from this particle
 void main() {
+  lc = corner * 2.0 - 1.0;
+  ldir = normalize(vec3((light - inst.xy) * vec2(1.0, -1.0) / max(view.x, view.y) * 2.5, 0.7));
   vec2 l = (corner - 0.5) * inst.zw;
   float c = cos(turn.x);
   float s = sin(turn.x);
@@ -50,10 +55,27 @@ precision mediump float;
 in vec2 uv;
 in float alpha;
 in vec3 tcol;
+in vec2 lc;
+flat in vec3 ldir;
 uniform sampler2D atlas;
+uniform vec3 lightC;
 out vec4 col;
 void main() {
   vec4 t = texture(atlas, uv);
+  if (alpha < 0.0) {
+    // A lit sphere (alpha passed negative): a real rounded surface, shaded
+    // from the light's spot, with a highlight and a darker far side.
+    float r2 = dot(lc, lc);
+    if (r2 > 1.0) discard;
+    vec3 n = vec3(lc.x, -lc.y, sqrt(1.0 - r2));
+    vec3 base = t.a > 0.01 ? t.rgb / t.a * tcol : tcol;
+    float dif = max(dot(n, ldir), 0.0);
+    float sp = pow(max(dot(reflect(-ldir, n), vec3(0.0, 0.0, 1.0)), 0.0), 36.0);
+    float edge = smoothstep(1.0, 0.86, r2);
+    vec3 c = (base * (0.12 + 0.95 * dif) + sp * 0.85) * lightC + base * pow(1.0 - n.z, 3.0) * 0.25;
+    col = vec4(c, 1.0) * edge * -alpha;
+    return;
+  }
   col = vec4(t.rgb * tcol, t.a) * alpha;
 }`;
 
@@ -157,6 +179,8 @@ export class GLSprites {
     gl.useProgram(this.fillProg);
     gl.uniform2f(gl.getUniformLocation(this.fillProg, 'scale'), 1, 1);
     this.uView = gl.getUniformLocation(this.prog, 'view')!;
+    this.uLight = gl.getUniformLocation(this.prog, 'light')!;
+    this.uLightC = gl.getUniformLocation(this.prog, 'lightC')!;
     const quad = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -214,6 +238,14 @@ export class GLSprites {
     return c;
   }
   private mipsDirty = false;
+
+  // Lit spheres' light: where it is (CSS px) and its colour.
+  private uLight!: WebGLUniformLocation;
+  private uLightC!: WebGLUniformLocation;
+  private lightAt: [number, number, number, number, number] = [0, 0, 1, 1, 1];
+  setLight(x: number, y: number, r = 1, g = 1, b = 1) {
+    this.lightAt = [x, y, r, g, b];
+  }
 
   /** Queue one sprite, centred on x, y (CSS px), d px across. */
   push(img: HTMLCanvasElement, x: number, y: number, d: number, alpha: number) {
@@ -422,6 +454,8 @@ export class GLSprites {
     gl.useProgram(this.prog);
     gl.bindVertexArray(this.vao);
     gl.uniform2f(this.uView, w, h);
+    gl.uniform2f(this.uLight, this.lightAt[0], this.lightAt[1]);
+    gl.uniform3f(this.uLightC, this.lightAt[2], this.lightAt[3], this.lightAt[4]);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     // Small particles sample the smaller copies, like the 2D canvas's smoothing.
     if (this.mipsDirty) {

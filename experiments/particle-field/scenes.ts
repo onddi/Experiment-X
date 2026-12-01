@@ -406,6 +406,26 @@ const WORLD: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...WORLD);
 
+// --- Polish showcases: lit spheres, long exposure, motion blur, shaped bokeh,
+// sunbeams from the light, and liquid surfaces lit by Light & material ---
+const SHOWCASE: [string, Partial<Settings>][] = [
+  ['Lamp-lit spheres', { ...CLEAN, count: 700, size: 4.2, sizeVar: 0.6, render: 'marbles', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.1, speed: 0.5, trail: 0, friction: 0.05, jitter: 0.01, palette: 'candy', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 170, force: 0.7,
+    partMaterial: 'gloss', lightFrom: 'circle', shadowAmt: 0.5, skyMode: 'night' }],
+  ['Long exposure', { ...CLEAN, count: 160, size: 1.3, sizeVar: 0.4, render: 'circles', flow: 0.9, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, speed: 1.4, trail: 0, friction: 0.03, jitter: 0.01, palette: 'synthwave', colorBy: 'palette', glow: true, pointerMode: 'vortex', radius: 220, force: 0.7,
+    gfxFeedback: 'expose', gfxLength: 0.96, gfxBloom: 0.2 }],
+  ['Speed blur', { ...CLEAN, count: 2600, size: 1.6, sizeVar: 0.5, render: 'circles', flow: 1, flowType: 'curl', flowScale: 0.0025, flowSpeed: 0.35, speed: 2.6, trail: 0, friction: 0.02, jitter: 0.01, palette: 'cyber', colorBy: 'speed', glow: true, pointerMode: 'vortex', radius: 220, force: 0.9,
+    motionBlur: 0.8, gfxBloom: 0.3 }],
+  ['Hexagon city lights', { ...CLEAN, count: 320, size: 2.6, sizeVar: 0.6, render: 'bokeh', bokehShape: 'hex', flow: 0.2, flowScale: 0.002, flowSpeed: 0.05, speed: 0.3, trail: 0, friction: 0.04, jitter: 0.02, palette: 'tealorange', colorBy: 'depth', glow: true, depth: 1, depthParallax: 0.5, depthSoft: 0.6, depthFocus: 0.4, depthOrbit: 0.2, depthFog: 0.5, pointerMode: 'repel', radius: 160, force: 0.4,
+    skyMode: 'dusk', skyHaze: 0.4 }],
+  ['Sunbeams', { ...CLEAN, count: 900, size: 1.8, sizeVar: 0.5, render: 'glow', flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.35, trail: 0.3, friction: 0.05, jitter: 0.03, palette: 'gold', colorBy: 'palette', glow: true, pointerMode: 'attract', radius: 180, force: 0.3,
+    partMaterial: 'matte', lightFrom: 'circle', lightRelief: 0.3, lightTint: 'gold', gfxRays: 1, skyMode: 'forest', skyHaze: 0.4 }],
+  ['Mercury pool', { ...CLEAN, count: 2400, size: 2.2, render: 'liquid', flow: 0.5, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.1, speed: 0.6, trail: 0, friction: 0.05, jitter: 0.01, palette: 'ice', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 160, force: 0.7,
+    partMaterial: 'metal', lightFrom: 'finger', lightRelief: 0.5, lightTint: 'cool', floorAmt: 0.4, skyMode: 'night' }],
+  ['Ferro under a lamp', { ...CLEAN, count: 2600, size: 2.4, render: 'ferro', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'magma', colorBy: 'palette', glow: false, pointerMode: 'attract', radius: 200, force: 0.6,
+    partMaterial: 'gloss', lightFrom: 'circle', lightRelief: 0.3, lightTint: 'warm', aoAmt: 0.4 }],
+];
+PRESETS.push(...SHOWCASE);
+
 // Preset families: each built around one engine feature (see the proposal doc).
 export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world';
 export const FAMILIES: [Family, string][] = [
@@ -429,7 +449,7 @@ for (const [fam, names] of [
   ['symbols', 'ASCII, Compass, Digital rain, Runes, Weather map, Terminal, Sheet music, Hex dump, Equations'],
   ['shapes', 'Heartbeat, Spirograph, DNA, Globe, Equalizer, Spectrum floor, Peak ring, Sound line, Midnight clock, Oscilloscope, Hive, Shapeshift, Doodle, Triangle, Hexagram, Rose curve, Atom, Saturn, Snowflake, Möbius, Flower of life, Crystal, Torus knot, Jellyfish, Tornado, Klein bottle, Sound ring, Metronome'],
   ['growth', 'Seed, Sprout, Bud, Roots, Branches, Canopy, Blossom, Extravaganza'],
-  ['world', 'Chrome beads, Glass marbles, Soap film, Clay figures, Beach at dusk, Undersea, Forest light, Light through words, Cut-out heart, Riso poster, Ink sketchbook, Woodblock, Focus pull, Orbiting cloud, Lit by the beat'],
+  ['world', 'Chrome beads, Glass marbles, Soap film, Clay figures, Beach at dusk, Undersea, Forest light, Light through words, Cut-out heart, Riso poster, Ink sketchbook, Woodblock, Focus pull, Orbiting cloud, Lit by the beat, Lamp-lit spheres, Long exposure, Speed blur, Hexagon city lights, Sunbeams, Mercury pool, Ferro under a lamp'],
   ['lenses', 'Shattered glass, Time slices, Tunnel, Hall of mirrors, Fan dance, LED wall'],
   ['fx', 'Starburst bloom, Hyperspace, Liquid dream, Retro arcade, Green screen, Heat signature, Rose window, Mirror dimension, Candle melt, Pixel rain, Magnifiers, Peephole rave, Silent film, Pop art, Bass drop, VHS tape, Oil painting, Datamosh, Neon outline, Miniature city'],
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],
@@ -801,3 +821,4 @@ Object.assign(ADDED, {
 
 // Dates for the Light & world scenes.
 Object.assign(ADDED, Object.fromEntries(WORLD.map(([n]) => [n, '2026-11-29T12:00'])));
+Object.assign(ADDED, Object.fromEntries(SHOWCASE.map(([n]) => [n, '2026-12-01T12:00'])));

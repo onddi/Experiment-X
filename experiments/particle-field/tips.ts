@@ -476,7 +476,7 @@ Object.assign(TIPS, {
   gfxFlare: 'Film-style lens flare streaks across bright spots.',
   gfxTint: 'The colour of the glow, rays and flare.',
   // FX: feedback and echoes
-  gfxFeedback: 'Each frame is drawn over the last one, moved a little: tunnels, smears, swirls.',
+  gfxFeedback: 'Each frame is drawn over the last one, moved a little: tunnels, smears, swirls. Long exposure adds the light up like an open camera shutter, so moving particles paint lines of light.',
   gfxZoom: 'How much each feedback frame zooms: in pulls into a tunnel, out pushes away.',
   gfxSpin: 'How much each feedback frame turns, for spirals.',
   depthOrbit: 'The camera swings slowly round the cloud and back, so near particles sweep across the far ones. Needs 3D depth.',
@@ -488,6 +488,8 @@ Object.assign(TIPS, {
   lightTint: 'The colour of the light: warm like a lamp, cool like daylight through a window, or rose, mint or gold.',
   rimAmt: 'A second light from behind, opposite the first, that outlines the particles’ far edges. In a different colour from the first it looks like a film still.',
   rimTint: 'The second light’s colour. Cool against a warm first light is the classic look.',
+  motionBlur: 'Fast particles smear along the way they’re moving, like a photo of something speeding past. Slow ones stay sharp.',
+  bokehShape: 'The shape of each out-of-focus light. Real lenses with six blades give hexagons; a cut-out in front of the lens gives hearts or stars.',
   aoAmt: 'Particles packed close together shade each other, so clumps read as solid lumps and lone ones stay bright.',
   lightFrom: 'Where the light comes from. Your finger moves it as you touch or point; circling moves it round the scene by itself. Your hand or face turns the camera on and the light follows your index fingertip or your nose.',
   lightRelief: 'How raised the particles look. Low is nearly flat, high is deeply embossed.',

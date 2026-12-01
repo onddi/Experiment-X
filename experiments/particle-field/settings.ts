@@ -601,7 +601,7 @@ export interface Settings {
   gfxFlare: number;
   gfxTint: 'white' | 'warm' | 'cool' | 'pink' | 'green' | 'gold' | 'amber' | 'red' | 'rose' | 'violet' | 'blue' | 'ice' | 'teal' | 'mint' | 'lime';
   gfxBloomKick: boolean;
-  gfxFeedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread';
+  gfxFeedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose';
   gfxZoom: number;
   gfxSpin: number;
   gfxFlow: number;
@@ -626,6 +626,8 @@ export interface Settings {
   rimAmt: number; // a second, coloured light from behind that outlines the particles
   rimTint: 'cool' | 'warm' | 'rose' | 'mint' | 'white' | 'gold';
   aoAmt: number; // packed particles shade each other
+  motionBlur: number; // GPU: particles stretch along their motion
+  bokehShape: 'round' | 'hex' | 'heart' | 'star';
   shadowAmt: number;
   floorAmt: number;
   maskMode: 'off' | 'inside' | 'outside';
@@ -1336,6 +1338,8 @@ export const DEFAULTS: Settings = {
   rimAmt: 0,
   rimTint: 'cool',
   aoAmt: 0,
+  motionBlur: 0,
+  bokehShape: 'round',
   shadowAmt: 0,
   floorAmt: 0,
   maskMode: 'off',
