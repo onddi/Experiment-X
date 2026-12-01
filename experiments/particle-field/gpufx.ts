@@ -1013,13 +1013,14 @@ export class GpuFx {
     gl.uniform1f(u('main.uShadow'), P.shadow);
     gl.uniform1f(u('main.uFloor'), P.floor);
     gl.uniform1i(u('main.uMask'), this.maskT ? P.mask : 0);
-    gl.activeTexture(gl.TEXTURE4);
+    // Units 3-8 hold the echoes, so the mask and the sky picture sit after them.
+    gl.activeTexture(gl.TEXTURE3 + ECHO_SLOTS + 1);
     gl.bindTexture(gl.TEXTURE_2D, this.maskT ?? this.glyph);
-    gl.uniform1i(u('main.uMaskT'), 4);
+    gl.uniform1i(u('main.uMaskT'), 3 + ECHO_SLOTS + 1);
     gl.uniform1f(u('main.uBackAsp'), this.backAsp);
-    gl.activeTexture(gl.TEXTURE3);
+    gl.activeTexture(gl.TEXTURE3 + ECHO_SLOTS);
     gl.bindTexture(gl.TEXTURE_2D, this.back ?? this.glyph);
-    gl.uniform1i(u('main.uBack'), 3);
+    gl.uniform1i(u('main.uBack'), 3 + ECHO_SLOTS);
     gl.uniform2fv(u('main.uPtrs[0]'), new Float32Array([...F.ptrs, 0, 0, 0, 0, 0, 0, 0, 0].slice(0, 8)));
     gl.activeTexture(gl.TEXTURE2);
     gl.bindTexture(gl.TEXTURE_2D, this.glyph);
