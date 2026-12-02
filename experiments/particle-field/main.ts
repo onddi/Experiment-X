@@ -26910,6 +26910,9 @@ setTimeout(() => {
 // Feed (experiments/particle-feed): only Shuffle and Mute. Every visit opens on
 // a new scene and a new song.
 if (FEED && !TOP_LAYER) {
+  // Touch plays the field as each scene sets it up, but only Shuffle changes
+  // the scene or the song: no swipes to scenes or vibes, no tap tempo.
+  Object.assign(settings, { swipeOne: 'none', swipeThree: 'none', tapThree: 'none', ...(settings.tapTwice === 'shuffle' ? { tapTwice: 'drop' } : {}) });
   mountFeed(document.querySelector<HTMLElement>('.stage')!, {
     both: () => shuffleSound(true),
     sound: () => shuffleSound(false),

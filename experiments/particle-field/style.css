@@ -3285,7 +3285,6 @@ html:has(body.see-through) { color-scheme: normal; }
 
 /* --- Feed (experiments/particle-feed): the field, Shuffle and Mute ---------- */
 html.feed body > :not(#app):not(svg), html.feed #panel, html.feed .stage > :not(canvas):not(svg):not(.feed-bar) { display: none !important; }
-html.feed .stage canvas { pointer-events: none; }
 .feed-bar { position: absolute; left: 0; right: 0; bottom: calc(28px + env(safe-area-inset-bottom)); z-index: 7; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 20px; pointer-events: none; }
 .feed-bar button { pointer-events: auto; display: grid; place-items: center; padding: 0; border: 1px solid rgb(255 255 255 / 0.14); border-radius: 50%; background: rgb(10 10 12 / 0.5); color: rgb(255 255 255 / 0.85); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
 .feed-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
