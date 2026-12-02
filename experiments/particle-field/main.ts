@@ -8014,7 +8014,7 @@ let lastLightP: [number, number] = [0.12, 0.92];
 // Liquid, Lava, Ferrofluid and Smoke drawn on the GPU light themselves with
 // the chosen material (the FX material pass stands aside for them).
 const FIELD_GPU = new Set(['liquid', 'lava', 'ferro', 'smoke']);
-const fieldLit = () => FIELD_GPU.has(settings.render) && !fieldGL.failed && !(settings.depth > 0);
+const fieldLit = () => FIELD_GPU.has(settings.render) && !fieldGL.failed;
 const fieldR = new FieldRender();
 const fieldGL = new FieldGL();
 let substWas = '';

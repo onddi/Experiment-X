@@ -1020,10 +1020,10 @@ export class FieldRender {
 
   // 3D depth and fog, as the particle styles have them: each spot dims by how
   // far back the nearest particle around it is (spots with none stay as they are).
-  private depthFade(s: number) {
+  private depthDim(s: number): Float32Array | null {
     const { gw, gh, zn, zw, tmp } = this;
     const N = gw * gh;
-    if (tmp.length !== N) return;
+    if (tmp.length !== N) return null;
     // The nearest particle within reach (a max filter, across then down)…
     // (as far as the crowd's spacing, so a sparse near side still covers the far one)…
     const r = Math.max(1, Math.round(Math.max(10, s * 5, 1.7 * Math.sqrt((this.w * this.h) / Math.max(1, this.total))) / this.c));
@@ -1053,8 +1053,13 @@ export class FieldRender {
       }
     // Smoothed, so the dimming has no seams.
     boxBlur(k, zw, gw, gh, Math.max(1, r >> 1));
+    return k;
+  }
+  private depthFade(s: number) {
+    const k = this.depthDim(s);
+    if (!k) return;
     const d = this.img!.data;
-    for (let i = 0; i < N; i++) if (k[i] < 0.999) d[i * 4 + 3] *= k[i];
+    for (let i = 0, N = this.gw * this.gh; i < N; i++) if (k[i] < 0.999) d[i * 4 + 3] *= k[i];
   }
   private zbuf = new Float32Array(0);
   private total = 1;
@@ -1082,8 +1087,8 @@ export class FieldRender {
    */
   draw(ctx: CanvasRenderingContext2D, s: number, t: number, dt: number, light: boolean, alpha = 1, pen: FieldPen = ctx) {
     const st = this.style;
-    // The GPU shades the surface at full resolution (3D depth's per-cell fade stays on the CPU).
-    if (this.gpu && !this.gpu.failed && GPU_STYLES.has(st) && !(this.depth > 0 && this.pz)) {
+    // The GPU shades the surface at full resolution (3D depth's per-cell dimming goes along as a second grid).
+    if (this.gpu && !this.gpu.failed && GPU_STYLES.has(st)) {
       const out = this.gpuFrame(st as GpuFieldStyle, s, t, dt, light);
       if (out === 'none') return;
       if (out) {
@@ -1195,7 +1200,8 @@ export class FieldRender {
         this.gpu!.setRamp(stops, (v) => ramp(stops, v, [0, 0, 0]));
       }
     }
-    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp, ...this.look });
+    const dim = this.depth > 0 && this.pz ? this.depthDim(s) : null;
+    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { dim, t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp, ...this.look });
   }
 
   // Liquid: where the field passes a level it's a surface, lit from the top

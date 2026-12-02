@@ -9,6 +9,8 @@ const MODE: Record<GpuFieldStyle, number> = { liquid: 0, lava: 1, ferro: 2, smok
 
 export type FieldGLParams = {
   t: number;
+  /** 3D depth: how much each grid cell dims (1 stays as it is), or null. */
+  dim?: Float32Array | null;
   /** Particle size (CSS px). */
   s: number;
   /** A light background. */
@@ -38,7 +40,8 @@ void main(){ vUv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
 const FS = `#version 300 es
 precision highp float;
 in vec2 vUv; out vec4 o;
-uniform sampler2D uF, uRamp;
+uniform sampler2D uF, uRamp, uZ;
+uniform int uDim;
 uniform int uMode, uLampOn, uLight;
 uniform vec2 uView, uGrid, uLamp;
 uniform vec3 uLampC;
@@ -152,7 +155,7 @@ float ferroH(vec2 css, float D){
   return D + sp * (.55 + 1.6 * uBass) * clamp((D - .55) * 1.2, 0., 1.);
 }
 
-void main(){
+void shade(){
   vec2 css = vec2(vUv.x, 1. - vUv.y) * uView;
   vec4 F = field(css);
   float D = F.r;
@@ -293,6 +296,13 @@ void main(){
     }
     o = vec4(c * a, a);
   }
+}
+
+// 3D depth: each spot dims by how far back its particles are, as the
+// particle styles do.
+void main(){
+  shade();
+  if (uDim == 1) o *= texture(uZ, vec2(vUv.x, 1. - vUv.y) * uView / uCell / uGrid).r;
 }`;
 
 export class FieldGL {
@@ -301,6 +311,9 @@ export class FieldGL {
   private prog: WebGLProgram | null = null;
   private tex: WebGLTexture | null = null;
   private ramp: WebGLTexture | null = null;
+  private ztex: WebGLTexture | null = null;
+  private zw = 0;
+  private zh = 0;
   private u = new Map<string, WebGLUniformLocation | null>();
   private tw = 0;
   private th = 0;
@@ -333,7 +346,7 @@ export class FieldGL {
     }
     this.gl = gl;
     this.prog = p;
-    for (const n of ['uF', 'uRamp', 'uMode', 'uLampOn', 'uLight', 'uView', 'uGrid', 'uLamp', 'uLampC', 'uCell', 'uT', 'uS', 'uSoft', 'uBass', 'uCaus', 'uMat', 'uSky', 'uRelief', 'uRim', 'uAO', 'uRimC', 'uSkyA', 'uSkyB']) this.u.set(n, gl.getUniformLocation(p, n));
+    for (const n of ['uF', 'uRamp', 'uZ', 'uDim', 'uMode', 'uLampOn', 'uLight', 'uView', 'uGrid', 'uLamp', 'uLampC', 'uCell', 'uT', 'uS', 'uSoft', 'uBass', 'uCaus', 'uMat', 'uSky', 'uRelief', 'uRim', 'uAO', 'uRimC', 'uSkyA', 'uSkyB']) this.u.set(n, gl.getUniformLocation(p, n));
     const b = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -349,6 +362,7 @@ export class FieldGL {
       return t;
     };
     this.tex = mk();
+    this.ztex = mk();
     this.ramp = mk();
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
     this.canvas.addEventListener('webglcontextlost', () => {
@@ -403,6 +417,18 @@ export class FieldGL {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.ramp);
     const u = (n: string) => this.u.get(n) ?? null;
+    if (P.dim) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.ztex);
+      const zd = P.dim.subarray(0, gw * gh);
+      if (gw !== this.zw || gh !== this.zh) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R16F, gw, gh, 0, gl.RED, gl.FLOAT, zd);
+        this.zw = gw;
+        this.zh = gh;
+      } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gw, gh, gl.RED, gl.FLOAT, zd);
+    }
+    gl.uniform1i(u('uZ'), 2);
+    gl.uniform1i(u('uDim'), P.dim ? 1 : 0);
     gl.uniform1i(u('uF'), 0);
     gl.uniform1i(u('uRamp'), 1);
     gl.uniform1i(u('uMode'), MODE[style]);
