@@ -1989,6 +1989,9 @@ body.watching .play-row { bottom: calc(86px + env(safe-area-inset-bottom)); }
   .u-seg { position: relative; flex: none; display: flex; padding: 3px; border-radius: 20px; background: rgb(255 255 255 / 0.05); }
   .u-seg button { position: relative; z-index: 1; width: 44px; height: 38px; padding: 0; border: 0; border-radius: 17px; background: none; color: rgb(255 255 255 / 0.55); display: grid; place-items: center; cursor: pointer; transition: color 0.2s; }
   .u-seg button.on { color: #111; }
+  /* Studio comes first, where the Studio's own bar has its ◉ Stage button, so
+     going back and forth is always the same spot. */
+  .u-seg button[data-v="studio"] { order: -1; }
   .u-thumb { position: absolute; top: 3px; bottom: 3px; left: 3px; width: 44px; border-radius: 17px; background: rgb(255 255 255 / 0.92); transition: transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1), width 0.25s cubic-bezier(0.2, 0.8, 0.2, 1); }
   .u-seg svg, .u-tray svg { width: 18px; height: 18px; }
   .u-tray { flex: 1; min-width: 0; display: flex; justify-content: flex-end; gap: 6px; }
