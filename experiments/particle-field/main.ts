@@ -1,3 +1,4 @@
+import { FieldGL } from './fieldgl.ts';
 import { TOP_LAYER, LAYER_ROLE } from './layerboot.ts';
 import { fillPattern, FILL_PATTERNS, PATTERN_FORM, PATTERN_VARY, patternArms, isFillPattern } from './patterns.ts';
 import './style.css';
@@ -8011,6 +8012,7 @@ const LIGHT_TINTS: Record<string, [number, number, number]> = { white: [1, 1, 1]
 // Where Light & material's light was last frame (0..1, y up), for the lit spheres and surfaces.
 let lastLightP: [number, number] = [0.12, 0.92];
 const fieldR = new FieldRender();
+const fieldGL = new FieldGL();
 let substWas = '';
 let substLast = 0;
 function drawSubstance(style: string, s: number, light: boolean) {
@@ -8025,6 +8027,9 @@ function drawSubstance(style: string, s: number, light: boolean) {
   if (style === 'sand') drawSand(dt);
   else {
     fieldR.soft = settings.fieldSoft;
+    fieldR.gpu = fieldGL;
+    fieldR.dpr = dpr;
+    fieldR.causticAmt = settings.causticsAmt;
     fieldR.depth = settings.depth;
     fieldR.fog = Math.min(1, settings.depthFog + macro.fog);
     fieldR.pz = pz;
@@ -9660,6 +9665,12 @@ function draw() {
     const lp = lit ? lastLightP : [0.12, 0.92];
     const lc = lit ? LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white : LIGHT_TINTS.white;
     glr.setLight(lp[0] * w, (1 - lp[1]) * h, lc[0], lc[1], lc[2]);
+    // Chrome and glass marbles reflect the sky when one is on, else a pale studio sky over a dark floor.
+    const sm = !lit ? 0 : settings.partMaterial === 'metal' ? 1 : settings.partMaterial === 'glass' || settings.partMaterial === 'ice' ? 2 : 0;
+    if (sm) {
+      const sp = skyParams();
+      glr.setSphere(sm, sp.sky === 1 ? sp.skyA : [0.85, 0.88, 0.95], sp.sky === 1 ? sp.skyB : [0.12, 0.11, 0.1]);
+    } else glr.setSphere(0, [1, 1, 1], [0, 0, 0]);
     glr.flush(ctx, w, h);
   }
   glTake2d(glBlend());
@@ -11678,7 +11689,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Hold 1–8 and scroll, swipe or move the mouse to turn knob A–H. Tap the key alone to open its slider.', show: () => settings.numberKeys === 'knobs' },
 
   { kind: 'section', id: 'look', label: 'Style', tab: 'look',
-    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
     summary: () => `${label(RENDERS, settings.render)}, ${settings.count.toLocaleString()}` },
   { kind: 'select', key: 'render', label: 'Style', options: RENDERS },
   { kind: 'multi', key: 'mixStyles', label: 'Mix of', options: MIXABLE, show: () => settings.render === 'mixed' },
@@ -11702,6 +11713,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Scenes you save or share remember the screen they were made on. Opened on a smaller or bigger one, count, size and pixel distances are fitted to it. 100% fits as measured, 0% keeps the scene as saved; drag to fine-tune the scene that’s open.', show: () => settings.adaptScreen },
   { kind: 'range', key: 'trail', label: 'Trails', min: 0, max: 1, step: 0.01, format: pct },
   { kind: 'range', key: 'motionBlur', label: 'Motion blur', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !!glr && MOTION_BLUR.has(settings.render) },
+  { kind: 'range', key: 'causticsAmt', label: 'Caustics', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.render === 'liquid' && !fieldGL.failed },
   { kind: 'select', key: 'bokehShape', label: 'Bokeh shape', options: [['round', 'Round'], ['hex', 'Hexagon'], ['heart', 'Heart'], ['star', 'Star']], show: () => settings.render === 'bokeh' || (settings.render === 'mixed' && settings.mixStyles.includes('bokeh')) },
   { kind: 'toggle', key: 'glow', label: 'Additive glow' },
   { kind: 'range', key: 'linkDist', label: 'Link distance', min: 20, max: 160, step: 5, format: (v) => `${v}px`, show: () => settings.render === 'links' },
@@ -11734,30 +11746,6 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'hueShift', label: 'Hue shift', min: -180, max: 180, step: 1, format: (v) => (v ? `${v > 0 ? '+' : ''}${Math.round(v)}°` : 'off') },
   { kind: 'select', key: 'colorBy', label: 'Colour by', options: COLOR_BY },
 
-  { kind: 'section', id: 'lens', label: 'Lens', tab: 'look', about: 'Reshape the whole picture: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more.',
-    lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
-    power: { on: () => settings.audioKaleido > 0 || settings.audioKaleidoDrop || lensOn(),
-      off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
-    summary: () => [settings.audioKaleido > 0 ? `kaleidoscope ×${settings.audioKaleido}` : settings.audioKaleidoDrop ? 'kaleidoscope on drops' : '', settings.lensMirror !== 'off' ? 'mirror' : '', settings.lensTiles >= 2 ? `tiles ${settings.lensTiles}×${settings.lensTiles}` : '', settings.lensZoom > 0 ? 'infinite zoom' : '', settings.lensSplit > 0 ? 'colour split' : '', settings.lensGlitch > 0 ? 'glitch' : '', settings.lensDots > 0 ? 'LED dots' : '', ...LENS_MORE.filter(([k]) => settings[k] > 0).map(([, n]) => n.toLowerCase())].filter(Boolean).join(' · ') || 'off' },
-  { kind: 'mixgrid', which: 'lens' },
-  { kind: 'note', text: 'These live in FX now: Lenses (Kaleido, Mirror, Repeat, Infinite zoom, Whirlpool, Wave, Fan, Shatter, Shockwave for ripples), Light (Colour split, Bloom for glow), Glitch, Surface (LED wall, CRT) and Echo frames. Lens is kept for browsers without FX; its older effects show here only when a scene uses them.', show: () => gpuFx.ok },
-  { kind: 'range', key: 'audioKaleido', label: 'Kaleidoscope', min: 0, max: 8, step: 2, format: (v) => (v === 0 ? 'off' : `${v} sides`), show: () => !gpuFx.ok || settings.audioKaleido > 0 },
-  { kind: 'toggle', key: 'audioKaleidoDrop', label: 'Kaleidoscope for 2 bars at each drop (music)', show: () => settings.audioKaleido === 0 },
-  { kind: 'select', key: 'lensMirror', label: 'Mirror', options: [['off', 'Off'], ['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']], show: () => !gpuFx.ok || settings.lensMirror !== 'off' },
-  { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`), show: () => !gpuFx.ok || settings.lensTiles >= 2 },
-  { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensZoom > 0 },
-  { kind: 'range', key: 'lensSplit', label: 'Colour split', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensSplit > 0 },
-  { kind: 'range', key: 'lensGlitch', label: 'Glitch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensGlitch > 0 },
-  { kind: 'range', key: 'lensDots', label: 'LED dots', min: 0, max: 24, step: 1, format: (v) => (v === 0 ? 'off' : `${v}px`), show: () => !gpuFx.ok || settings.lensDots > 0 },
-  { kind: 'sub', label: 'Twists and warps', show: () => !gpuFx.ok || LENS_MORE.slice(0, 4).some(([k]) => settings[k] > 0) },
-  ...LENS_MORE.slice(0, 4).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
-  { kind: 'sub', label: 'Breaking it up' },
-  ...LENS_MORE.slice(4, 6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: key === 'lensShatter' ? () => !gpuFx.ok || settings.lensShatter > 0 : undefined })),
-  { kind: 'sub', label: 'Light', show: () => !gpuFx.ok || LENS_MORE.slice(6).some(([k]) => settings[k] > 0) },
-  ...LENS_MORE.slice(6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
-  { kind: 'sub', label: 'Music' },
-  { kind: 'range', key: 'lensMusic', label: 'Music drives', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
-  { kind: 'note', text: 'They stack, in this order. With music (Music drives): the zoom surges on kicks, the kaleidoscope turns with the bass and reverses at a drop (two extra sides for two bars), tiles step 2 → 3 → 4 every few bars, the mirror swaps at each drop, dots swell and colours split on the kick, the glitch fires on beats. The twirl spins and winds tighter on kicks, waves swell with the bass, a ripple goes out on each kick, shards burst at a drop, echoes flash and the glow breathes. Without music they drift by themselves. Every one can go on a knob (Field knobs & gestures).' },
 
   // FX: GPU looks over the finished frame (gpufx.ts).
   { kind: 'section', id: 'gfxlooks', label: 'FX looks', tab: 'fx',
@@ -11814,6 +11802,29 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSlices', label: 'Slices', min: 3, max: 12, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'kaleido' },
   { kind: 'range', key: 'gfxSlices', label: 'Copies', min: 4, max: 12, step: 2, format: (v) => `${v / 2} × ${v / 2}`, show: () => settings.gfxLens === 'repeat' },
   { kind: 'range', key: 'gfxLensMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxLens === 'kaleido' },
+  { kind: 'section', id: 'lens', label: 'More lenses', tab: 'fx', about: 'Reshape the whole picture: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more.',
+    lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
+    power: { on: () => settings.audioKaleido > 0 || settings.audioKaleidoDrop || lensOn(),
+      off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
+    summary: () => [settings.audioKaleido > 0 ? `kaleidoscope ×${settings.audioKaleido}` : settings.audioKaleidoDrop ? 'kaleidoscope on drops' : '', settings.lensMirror !== 'off' ? 'mirror' : '', settings.lensTiles >= 2 ? `tiles ${settings.lensTiles}×${settings.lensTiles}` : '', settings.lensZoom > 0 ? 'infinite zoom' : '', settings.lensSplit > 0 ? 'colour split' : '', settings.lensGlitch > 0 ? 'glitch' : '', settings.lensDots > 0 ? 'LED dots' : '', ...LENS_MORE.filter(([k]) => settings[k] > 0).map(([, n]) => n.toLowerCase())].filter(Boolean).join(' · ') || 'off' },
+  { kind: 'mixgrid', which: 'lens', show: () => !gpuFx.ok || lensOn() },
+  { kind: 'range', key: 'audioKaleido', label: 'Kaleidoscope', min: 0, max: 8, step: 2, format: (v) => (v === 0 ? 'off' : `${v} sides`), show: () => !gpuFx.ok || settings.audioKaleido > 0 },
+  { kind: 'toggle', key: 'audioKaleidoDrop', label: 'Kaleidoscope for 2 bars at each drop (music)', show: () => settings.audioKaleido === 0 },
+  { kind: 'select', key: 'lensMirror', label: 'Mirror', options: [['off', 'Off'], ['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']], show: () => !gpuFx.ok || settings.lensMirror !== 'off' },
+  { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`), show: () => !gpuFx.ok || settings.lensTiles >= 2 },
+  { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensZoom > 0 },
+  { kind: 'range', key: 'lensSplit', label: 'Colour split', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensSplit > 0 },
+  { kind: 'range', key: 'lensGlitch', label: 'Glitch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensGlitch > 0 },
+  { kind: 'range', key: 'lensDots', label: 'LED dots', min: 0, max: 24, step: 1, format: (v) => (v === 0 ? 'off' : `${v}px`), show: () => !gpuFx.ok || settings.lensDots > 0 },
+  { kind: 'sub', label: 'Twists and warps', show: () => !gpuFx.ok || LENS_MORE.slice(0, 4).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(0, 4).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Breaking it up', show: () => !gpuFx.ok || LENS_MORE.slice(4, 6).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(4, 6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Light', show: () => !gpuFx.ok || LENS_MORE.slice(6).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Music' },
+  { kind: 'range', key: 'lensMusic', label: 'Music drives', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'note', text: 'They stack, in this order. With music (Music drives): the zoom surges on kicks, the kaleidoscope turns with the bass and reverses at a drop (two extra sides for two bars), tiles step 2 → 3 → 4 every few bars, the mirror swaps at each drop, dots swell and colours split on the kick, the glitch fires on beats. The twirl spins and winds tighter on kicks, waves swell with the bass, a ripple goes out on each kick, shards burst at a drop, echoes flash and the glow breathes. Without music they drift by themselves. Every one can go on a knob (Field knobs & gestures).' },
   { kind: 'section', id: 'gfxdisplace', label: 'Displace', tab: 'fx',
     about: 'Bright particles bend the picture around them like glass or water (Refract), and the air shimmers like heat haze.',
     lock: ['gfxDisplace', 'gfxHaze'],
@@ -17206,9 +17217,9 @@ const FOLDER_TABS: Record<string, FTab[]> = {
   ],
   look: [
     { id: 'style', label: 'Style', secs: ['look'] },
-    { id: 'colour', label: 'Colour', secs: ['colour', 'light'] },
+    { id: 'colour', label: 'Colour', secs: ['colour'] },
+    { id: 'light', label: 'Light', secs: ['light'] },
     { id: 'depth', label: 'Depth', secs: ['depth'] },
-    { id: 'lens', label: 'Lens', secs: ['lens'] },
   ],
   motion: [
     { id: 'particles', label: 'Particles', secs: ['particles'] },

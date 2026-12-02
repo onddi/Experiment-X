@@ -488,6 +488,7 @@ Object.assign(TIPS, {
   lightTint: 'The colour of the light: warm like a lamp, cool like daylight through a window, or rose, mint or gold.',
   rimAmt: 'A second light from behind, opposite the first, that outlines the particles’ far edges. In a different colour from the first it looks like a film still.',
   rimTint: 'The second light’s colour. Cool against a warm first light is the classic look.',
+  causticsAmt: 'Light dancing inside the liquid, like the bright web on the floor of a pool. Strongest where it’s deep.',
   motionBlur: 'Fast particles smear along the way they’re moving, like a photo of something speeding past. Slow ones stay sharp.',
   bokehShape: 'The shape of each out-of-focus light. Real lenses with six blades give hexagons; a cut-out in front of the lens gives hearts or stars.',
   aoAmt: 'Particles packed close together shade each other, so clumps read as solid lumps and lone ones stay bright.',

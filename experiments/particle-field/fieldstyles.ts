@@ -5,6 +5,7 @@
 // nearest each particle. The grid is drawn scaled up with smoothing, so
 // edges stay soft at a fraction of the cost of full resolution.
 
+import type { FieldGL, GpuFieldStyle } from './fieldgl.ts';
 type Rgb = readonly [number, number, number] | number[];
 /** What Frost draws its crystals with: the 2D context, or the GPU pen that acts like one. */
 export type FieldPen = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'arc' | 'stroke' | 'fill'> & {
@@ -89,8 +90,16 @@ function sample(a: Float32Array, gw: number, gh: number, x: number, y: number) {
   return (at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) + (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy;
 }
 
+const GPU_STYLES = new Set<string>(['liquid', 'lava', 'ferro', 'smoke']);
+
 export class FieldRender {
   c = 3;
+  /** Shades Liquid, Lava, Ferrofluid and Smoke per screen pixel when set. */
+  gpu: FieldGL | null = null;
+  dpr = 1;
+  /** Liquid's caustics, 0..1 (GPU only). */
+  causticAmt = 0;
+  private pack = new Float32Array(0);
   /** Light & material's light (CSS px, and its colour), or null for the usual lamp at the top left. */
   lamp: [number, number, number, number, number] | null = null;
   // This pixel's light and shine directions: lx, ly, lz, hx, hy, hz.
@@ -1071,6 +1080,20 @@ export class FieldRender {
    */
   draw(ctx: CanvasRenderingContext2D, s: number, t: number, dt: number, light: boolean, alpha = 1, pen: FieldPen = ctx) {
     const st = this.style;
+    // The GPU shades the surface at full resolution (3D depth's per-cell fade stays on the CPU).
+    if (this.gpu && !this.gpu.failed && GPU_STYLES.has(st) && !(this.depth > 0 && this.pz)) {
+      const out = this.gpuFrame(st as GpuFieldStyle, s, t, dt, light);
+      if (out === 'none') return;
+      if (out) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.globalAlpha = alpha;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(out, 0, 0, this.w, this.h);
+        ctx.restore();
+        return;
+      }
+    }
     if (st === 'contours') {
       if (!this.any) return;
       this.contours(s, light);
@@ -1131,6 +1154,46 @@ export class FieldRender {
     }
     const m = 2 * r + 1;
     return passes === 1 ? m * m : m * m * 0.75;
+  }
+
+  // The GPU path: build the field as usual, pack it (level, colour × level)
+  // and let the GPU shade it. 'none' when there's nothing to draw.
+  private gpuFrame(st: GpuFieldStyle, s: number, t: number, dt: number, light: boolean): HTMLCanvasElement | null | 'none' {
+    const { gw, gh } = this;
+    const N = gw * gh;
+    if (this.pack.length < N * 4) this.pack = new Float32Array(N * 4);
+    const P = this.pack;
+    if (st === 'smoke') {
+      this.smoke(s, t, dt, light, false);
+      const [S, R, G, B] = this.sm;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        P[o] = S[i];
+        P[o + 1] = R[i] / 255;
+        P[o + 2] = G[i] / 255;
+        P[o + 3] = B[i] / 255;
+      }
+    } else {
+      if (!this.any) return 'none';
+      const colour = st !== 'lava';
+      const norm = st === 'liquid' ? this.blur(s * 3.2, true) : st === 'lava' ? this.blur(s * 5, false) : this.blur(Math.max(7, s * 5), true);
+      const { dens, cr, cg, cb } = this;
+      const k = norm / 255;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        P[o] = dens[i] * norm;
+        P[o + 1] = colour ? cr[i] * k : 0;
+        P[o + 2] = colour ? cg[i] * k : 0;
+        P[o + 3] = colour ? cb[i] * k : 0;
+      }
+      if (st === 'lava') {
+        if (this.lavaFor !== this.rgb) {
+          this.lavaFor = this.rgb;
+          this.lavaRamp = lavaStops(this.rgb);
+        }
+        const stops = this.lavaRamp;
+        this.gpu!.setRamp(stops, (v) => ramp(stops, v, [0, 0, 0]));
+      }
+    }
+    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp });
   }
 
   // Liquid: where the field passes a level it's a surface, lit from the top
@@ -1531,7 +1594,7 @@ export class FieldRender {
   }
 
   // Smoke: each frame's particles thicken a field that rises, curls and thins.
-  private smoke(s: number, t: number, dt: number, light: boolean) {
+  private smoke(s: number, t: number, dt: number, light: boolean, shade = true) {
     const { gw, gh, c } = this;
     const norm = this.any ? this.blur(s * 3, true, 1) : 0;
     const [S, R, G, B] = this.sm;
@@ -1559,6 +1622,7 @@ export class FieldRender {
     for (const a of this.smNext) boxBlur(a, this.tmp, gw, gh, 1);
     this.sm = this.smNext;
     this.smNext = [S, R, G, B];
+    if (!shade) return;
     const [S3, R3, G3, B3] = this.sm;
     const d = this.img!.data;
     const lift = light ? 0.85 : 1.15;

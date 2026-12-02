@@ -113,6 +113,17 @@ uniform int uSky, uMat, uMask; uniform float uHorizon, uBurn, uBackAsp, uRelief,
 uniform vec2 uPtr; uniform vec2 uPtrs[4]; uniform vec3 uWave;
 vec4 px(vec2 uv){ return texture(uSrc, clamp(uv, .0005, .9995)); }
 float lumOf(vec3 c){ return max(c.r, max(c.g, c.b)); }
+// What a mirror at uv facing R sees (R: x right, y up, z to the eye): the
+// sky or picture when one is on, else a studio sky over a dark ground.
+vec3 envAt(vec2 uv, vec3 R){
+  vec2 q = uv + R.xy * .35;
+  if (uSky == 1) return mix(uSkyB, uSkyA, smoothstep(-.2, .9, q.y + R.y * .4)) * 1.2 + smoothstep(.6, 1., R.y) * .25;
+  if (uSky == 2) { vec2 p = q - .5; float a = asp() / uBackAsp; if (a > 1.) p.y /= a; else p.x *= a; return texture(uBack, clamp(p + .5, 0., 1.)).rgb; }
+  float y = R.y + .2 + .08 * R.x;
+  vec3 skyc = mix(vec3(.55, .62, .72), vec3(1.), smoothstep(.1, .8, y)) * uLightC;
+  vec3 ground = vec3(.06, .055, .05) + vec3(.1) * smoothstep(-.6, -.05, y);
+  return mix(ground, skyc, smoothstep(-.02, .02, y));
+}
 float lumAt(vec2 uv){ vec4 c = px(uv); return dot(c.rgb, vec3(.3, .55, .15)); }
 vec2 displace(vec2 uv){
   if (uDisp > 0.) {
@@ -514,12 +525,21 @@ void main(){
     if (mt == 1) s = mix(col, vec3(lumOf(col)), .3) * (.55 + .55 * dif);
     else if (mt == 2) s = col * (.12 + 1.05 * dif) + smoothstep(.94, .995, sp) * 1.2 + rim * col * .5;
     else if (mt == 3) {
-      // Chrome: the upper half mirrors a bright sky, the lower a dark ground,
-      // split by a crisp horizon line.
-      float band = smoothstep(-.05, .05, n.y + .22 + .08 * n.x);
-      s = col * (.1 + .3 * dif) + mix(col, vec3(1.), .15) * band * (.8 + .5 * n.y) + smoothstep(.97, .998, sp) * 1.1;
+      // Chrome: a mirror of the world around it. With a sky or picture on, it
+      // reflects that; otherwise a bright studio sky over a dark ground, split
+      // by a crisp horizon.
+      vec3 R = reflect(vec3(0., 0., -1.), n);
+      vec3 envc = envAt(uv, R);
+      s = col * (.08 + .22 * dif) + mix(envc, envc * mix(col, vec3(1.), .55), .5) * 1.15 + smoothstep(.97, .998, sp) * 1.1;
     }
-    else if (mt == 4) s = px(uv + n.xy * .03).rgb * .85 + col * .25 + pow(sp, 60.) * 1.1;
+    else if (mt == 4) {
+      // Glass bends what's behind it, each colour a little differently, so
+      // edges split into a thin rainbow; and it reflects the world at grazing angles.
+      vec2 b = n.xy * .03;
+      vec3 seen = vec3(px(uv + b * .86).r, px(uv + b).g, px(uv + b * 1.16).b);
+      float fr = .04 + .96 * pow(1. - n.z, 4.);
+      s = seen * .85 + col * .22 + envAt(uv, reflect(vec3(0., 0., -1.), n)) * fr * .6 + pow(sp, 60.) * 1.1;
+    }
     else if (mt == 5) s = max(hueTurn(col, n.x * 5. + n.y * 4. + uT * .3), 0.) * (.5 + .7 * dif) + pow(sp, 40.) * .8;
     // Pearl: pale and soft, with a pink-green sheen that turns round the edge.
     else if (mt == 6) s = mix(col, vec3(1.), .12) * (.3 + .5 * dif) + max(hueTurn(vec3(.9, .6, .75), (n.x + n.y) * 3.5), 0.) * (.05 + .45 * rim) + smoothstep(.92, .99, sp) * .35;
@@ -528,7 +548,7 @@ void main(){
     // Ceramic: a bright glazed body that darkens at the edge, with one tiny hard glint.
     else if (mt == 8) s = col * (.5 + .6 * dif) * (1. - .45 * rim) + smoothstep(.985, .998, sp) * 1.5 + smoothstep(.9, .98, sp) * .12;
     // Ice: cold and see-through, bending what's behind, frosty bright edges.
-    else s = px(uv + n.xy * .015).rgb * .3 + mix(col, vec3(.6, .8, 1.), .5) * (.12 + .25 * dif) + rim * vec3(.6, .85, 1.) * .55 + smoothstep(.96, .995, sp) * .7;
+    else s = vec3(px(uv + n.xy * .013).r, px(uv + n.xy * .015).g, px(uv + n.xy * .018).b) * .3 + mix(col, vec3(.6, .8, 1.), .5) * (.12 + .25 * dif) + rim * vec3(.6, .85, 1.) * .55 + smoothstep(.96, .995, sp) * .7;
     // The light's colour, then a second light from behind outlining the
     // edges that face away from the first.
     s *= uLightC;
@@ -544,6 +564,12 @@ void main(){
       s *= 1. - uAO * .7 * smoothstep(.15, 1.2, near);
     }
     c.rgb = mix(c.rgb, s * c.a, m);
+  } else if (uAO > 0.) {
+    // Without a material (lit spheres light themselves), contact shade still
+    // darkens where particles press together.
+    vec2 r = 9. / uRes;
+    float near = abs(lumAt(uv + vec2(r.x, r.y)) - lumOf(uBgC)) + abs(lumAt(uv - vec2(r.x, r.y)) - lumOf(uBgC)) + abs(lumAt(uv + vec2(r.x, -r.y)) - lumOf(uBgC)) + abs(lumAt(uv - vec2(r.x, -r.y)) - lumOf(uBgC));
+    c.rgb *= 1. - uAO * .6 * smoothstep(.15, 1.2, near);
   }
   if (uSky > 0 || uShadow > 0. || uFloor > 0. || uMask > 0) {
     // The world behind: the light the particles add over the field's
