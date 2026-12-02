@@ -26917,6 +26917,24 @@ if (FEED && !TOP_LAYER) {
     both: () => shuffleSound(true),
     sound: () => shuffleSound(false),
     visuals: () => shuffle(),
+    capture: () => {
+      // A small picture of the field, the screen's shape (the list crops it).
+      const src = picture();
+      const c = document.createElement('canvas');
+      c.height = 192;
+      c.width = Math.max(1, Math.round((192 * src.width) / Math.max(1, src.height)));
+      let thumb = '';
+      try {
+        c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
+        thumb = c.toDataURL('image/jpeg', 0.72);
+      } catch {
+        // No picture: the name alone.
+      }
+      const st = styleById(settings.sndStyle.split('/')[0]);
+      return { name: st?.name ?? 'Scene', thumb, snap: { ...settings } };
+    },
+    // The kept scene and its song, at once.
+    play: (snap) => apply(snap as Partial<Settings>, false, { now: true }),
     muted: () => feedQuiet || sndMuted(),
     setMuted: (on) => {
       feedQuiet = on;
