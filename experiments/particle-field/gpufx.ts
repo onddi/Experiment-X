@@ -289,7 +289,12 @@ vec4 shade(vec2 uv, int lens){
     vec3 acc = vec3(0.);
     for (int i = 0; i < 28; i++) {
       float fi = float(i), a = fi * 2.39996, r = sqrt(fi / 28.) * uSpread * .09;
-      acc += max(px(q + vec2(cos(a) / asp(), sin(a)) * r).rgb - .28, 0.) * (1.2 - fi / 28.);
+      // Brighter than white: near-white spots are treated as the light they
+      // stand for (undoing the clip), so the hottest bleed furthest, in their colour.
+      vec3 sc = px(q + vec2(cos(a) / asp(), sin(a)) * r).rgb;
+      float sl = dot(sc, vec3(.3, .55, .15));
+      sc *= 1. + 3. * smoothstep(.75, 1., sl) * sl;
+      acc += max(sc - .28, 0.) * (1.2 - fi / 28.);
     }
     vec3 x = (c.rgb * 1.15 + acc / 28. * uTint * uBloom * (9. + uKick * 6.)) * 1.1;
     vec3 tm = clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.);
