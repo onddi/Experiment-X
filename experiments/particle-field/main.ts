@@ -13342,7 +13342,8 @@ function vjNext() {
 // clock is the music's (once a tempo is found) or a tempo you set or tap.
 // Kept apart from Settings so scenes never overwrite the set.
 type TlHow = 'xfade' | 'cut' | 'morph' | 'slow' | 'vslow' | 'drop' | 'gather' | 'implode' | 'fade' | 'flash' | 'whirl' | 'grow' | 'wipe' | 'freeze' | 'shatter';
-type TlClip = { name: string; mine?: boolean; bars: number; how: TlHow; word?: string };
+// edits: look changes kept on this one clip (a material, a light…), over its scene.
+type TlClip = { name: string; mine?: boolean; bars: number; how: TlHow; word?: string; edits?: Partial<Settings> };
 type Timeline = { words?: string; set?: string; on: boolean; clips: TlClip[]; clock: 'music' | 'tempo'; bpm: number; knobs: 'keep' | 'reset'; dropJump: boolean; ring: 'always' | 'changes' | 'hidden'; hold: boolean; held: Record<string, unknown> };
 const TL_KEY = 'particle-field:timeline';
 const TL_HOW: [TlHow, string][] = [
@@ -13954,7 +13955,26 @@ const TL_SETS: [string, TlClip[]][] = [
   ['Shapeshifter', [clip('Heartbeat', 8, 'gather'), clip('DNA', 8, 'morph'), clip('Globe', 8, 'whirl'), clip('Spirograph', 8, 'morph'), clip('Equalizer', 8, 'cut')]],
   ['Countdown', [clip('Midnight clock', 16, 'fade'), clip('Singularity', 4, 'implode'), clip('Big bang', 4, 'flash'), clip('Fireworks', 16, 'drop')]],
   ['Lullaby', [clip('Bokeh', 16, 'vslow'), clip('Fireflies', 16, 'vslow'), clip('Pond', 16, 'vslow'), clip('Starry night', 16, 'vslow'), clip('Deep space', 16, 'vslow')]],
+  // Built on the GPU surfaces, materials and lights.
+  ['Molten metal', [clip('Obsidian flow', 8, 'fade'), clip('Ferro under a lamp', 8, 'gather'), clip('Chrome ferro', 8, 'slow'), clip('Mercury pool', 8, 'morph'), clip('Chrome at dusk', 8, 'slow'), clip('Chrome beads', 4, 'shatter')]],
+  ['Glasshouse', [clip('Water glass', 8, 'fade'), clip('Caustic pool', 8, 'slow'), clip('Glass marbles', 8, 'gather'), clip('Prism glass', 8, 'whirl'), clip('Soap film', 8, 'slow'), clip('Milk swirl', 8, 'vslow')]],
+  ['Smoke and light', [clip('Backlit smoke', 8, 'fade'), clip('Sunbeams', 8, 'slow'), clip('Forest light', 8, 'morph'), clip('Lamp-lit spheres', 8, 'gather'), clip('Lit by the beat', 4, 'flash'), clip('Long exposure', 8, 'vslow')]],
+  ['Sea and shore', [clip('Beach at dusk', 8, 'fade'), clip('Undersea', 8, 'slow'), clip('Reef', 8, 'morph'), clip('Caustic pool', 8, 'wipe'), clip('Water glass', 8, 'slow'), clip('Open ocean', 16, 'vslow')]],
+  ['Print shop', [clip('Ink sketchbook', 8, 'fade'), clip('Woodblock', 8, 'wipe'), clip('Riso poster', 8, 'wipe'), clip('Cut-out heart', 4, 'gather'), clip('Clay figures', 8, 'morph'), clip('Light through words', 8, 'slow')]],
+  ['City night', [clip('Hexagon city lights', 8, 'fade'), clip('Speed blur', 4, 'cut'), clip('Miniature city', 8, 'morph'), clip('Neon sign', 4, 'flash'), clip('Long exposure', 8, 'slow'), clip('Chrome at dusk', 8, 'vslow')]],
 ];
+// The Sets tab's families. Stories tell one thing from start to end; the
+// rest are mixes to play under music.
+const TL_FAMS: [string, string][] = [['stories', 'Stories'], ['light', 'Light & material'], ['chill', 'Chill'], ['club', 'Club'], ['nature', 'Nature'], ['signs', 'Shapes & signs']];
+const TL_FAM_OF: Record<string, string> = {};
+for (const [fam, names] of [
+  ['stories', 'Seed to tree, Big bang, Day to night, Storm, Rain to ocean, Life of a star, Murmuration, Sea and shore'],
+  ['light', 'Molten metal, Glasshouse, Smoke and light, Print shop, City night'],
+  ['chill', 'Chill, Lullaby, Garden, Journey'],
+  ['club', 'Club, Hip hop, Countdown, Every transition'],
+  ['nature', 'Four elements, Fire and ice, Swarms'],
+  ['signs', 'Signal, Sacred geometry, Shapeshifter, Ink and paper'],
+]) for (const n of names.split(', ')) TL_FAM_OF[n] = fam;
 // Word story: your words one at a time, each in its own lettering, with a
 // short abstract scene between them.
 const WORD_SCENES = ['Neon sign', 'Marquee', 'Glyph word', 'Breathing word', 'Dot matrix', 'Smoke writing'];
@@ -14069,7 +14089,8 @@ function tlGo(i: number) {
     const c = tl.clips[j];
     const base = tlScene(c);
     if (!base) continue;
-    const p: Partial<Settings> = c.word ? { ...base, shape: 'text', shapeText: c.word, shapeCycle: 0 } : base;
+    const look = c.edits ? { ...base, ...c.edits } : base;
+    const p: Partial<Settings> = c.word ? { ...look, shape: 'text', shapeText: c.word, shapeCycle: 0 } : look;
     tlIdx = j;
     tlQueued = -1;
     tlBarsIn = 0;
@@ -14512,7 +14533,38 @@ let tlView: TlView = readJson<TlView>(TL_VIEW_KEY, 'play');
 let tlOpen = -1; // the row open in Edit
 let tlHolding = false; // Hold: stay on this scene until you let go
 const tlShort = (h: TlHow) => (TL_HOW.find(([k]) => k === h)?.[1] ?? h).replace(/ \(.*\)$/, '').replace(' through black', '').replace(' & burst', '');
-const TL_STORIES = new Set(['Seed to tree', 'Big bang', 'Day to night', 'Storm', 'Rain to ocean', 'Life of a star', 'Murmuration']);
+const TL_STORIES = new Set(['Seed to tree', 'Big bang', 'Day to night', 'Storm', 'Rain to ocean', 'Life of a star', 'Murmuration', 'Sea and shore', 'Molten metal', 'Smoke and light']);
+// Your own sets (saved from Edit) and the ★ Saved ones.
+type TlSet = { name: string; clips: TlClip[] };
+const TL_MINE_KEY = 'particle-field:tl-mysets';
+const TL_FAV_KEY = 'particle-field:tl-favsets';
+let tlMine = readJson<TlSet[]>(TL_MINE_KEY, []);
+let tlFavs = new Set(readJson<string[]>(TL_FAV_KEY, []));
+let tlRail = '';
+let tlLookCheck: (() => void) | null = null;
+refreshers.push(() => tlLookCheck?.());
+// A set's length in minutes at the tempo it plays to now.
+const tlMinutes = (clips: TlClip[]) => {
+  const bpm = tl.clock === 'music' && reacting() && audio.levels.bpm > 0 ? audio.levels.bpm : tl.bpm;
+  const m = (clips.reduce((a, c) => a + c.bars, 0) * 240) / bpm / 60;
+  return m < 1 ? '<1 min' : `${Math.round(m)} min`;
+};
+// What you changed on the scene playing (it set something else): the
+// settings a clip can keep as its own look.
+function tlSceneEdits(): Partial<Settings> {
+  if (!sceneBase) return {};
+  const S = withBases(settings) as unknown as Record<string, unknown>;
+  const B = sceneBase as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(DEFAULTS)) {
+    if (SCENE_IGNORE.has(k) || TL_NO_HOLD.has(k) || k.startsWith('lens') || k === 'knobsScene') continue;
+    const a = S[k];
+    const b = B[k];
+    if (a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6) || (typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b))) continue;
+    out[k] = a;
+  }
+  return out as Partial<Settings>;
+}
 
 function renderTimeline() {
   const box = document.createElement('div');
@@ -14656,7 +14708,7 @@ function renderTimeline() {
         draw();
       });
       name.setAttribute('aria-expanded', String(k === tlOpen));
-      name.append(mk('span', 'nm', clipName(c)), mk('i', 'tag', tlShort(c.how)), mk('i', 'tag n', String(c.bars)));
+      name.append(mk('span', 'nm', clipName(c)), ...(c.edits ? [mk('i', 'tag look', 'own look')] : []), mk('i', 'tag', tlShort(c.how)), mk('i', 'tag n', String(c.bars)));
       top.append(grip, name);
       row.append(top);
       grip.addEventListener('pointerdown', (e) => dragRow(e, k, row));
@@ -14688,8 +14740,39 @@ function renderTimeline() {
           r.append(w);
           return r;
         };
+        // Its own look: what you changed while it plays (a material, a
+        // light…) stays on this clip only.
+        const lookRow = mk('div', 'tl-look');
+        const mine = tl.on && k === tlIdx ? tlSceneEdits() : {};
+        const nMine = Object.keys(mine).length;
+        const nKept = Object.keys(c.edits ?? {}).length;
+        if (nMine) {
+          const keep = btn(`Keep my changes here (${nMine})`, '', () => {
+            const now = tlSceneEdits();
+            c.edits = { ...(c.edits ?? {}), ...now };
+            // Kept on this clip, not held over the rest of the set.
+            for (const key of Object.keys(now)) delete tl.held[key];
+            // It is this clip's look now, not a change to it.
+            if (sceneBase) Object.assign(sceneBase, now);
+            tlChips?.();
+            tlSave();
+            showToast(`${c.name} keeps this look in the set`);
+          });
+          keep.title = Object.entries(mine).map(([key, v]) => heldLabel(key, v)).join(', ');
+          lookRow.append(keep);
+        }
+        if (nKept) {
+          const clear = btn('Back to the scene’s look', '', () => {
+            delete c.edits;
+            tlSave();
+          });
+          clear.title = Object.entries(c.edits!).map(([key, v]) => heldLabel(key, v)).join(', ');
+          lookRow.append(clear);
+        }
+        lookRow.append(mk('span', 'tl-hint', nKept ? `Own look: ${Object.entries(c.edits!).slice(0, 3).map(([key, v]) => heldLabel(key, v)).join(', ')}${nKept > 3 ? ` and ${nKept - 3} more` : ''}` : tl.on && k === tlIdx ? (nMine ? '' : 'Change its look (material, light, colour…) and keep it here.') : 'Play it to give it its own look.'));
         body.append(
           acts,
+          lookRow,
           chipRow('Bars', TL_BARS.map((b) => [String(b), String(b)]), String(c.bars), (v) => {
             c.bars = Number(v);
             tlSave();
@@ -14772,6 +14855,56 @@ function renderTimeline() {
   });
   add.append(addThis, pick);
 
+  // Save the set to My sets under a name (the same name saves over it).
+  const saveRow = mk('div', 'tl-saverow');
+  const setName = mk('input', 'tl-words');
+  setName.type = 'text';
+  setName.maxLength = 40;
+  setName.placeholder = 'Name this set';
+  setName.setAttribute('aria-label', 'Set name');
+  setName.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') saveSet();
+  });
+  const delSet = btn('Delete', 'rm', () => {
+    const name = tl.set ?? '';
+    const i = tlMine.findIndex((m) => m.name === name);
+    if (i < 0) return;
+    const gone = tlMine.splice(i, 1)[0];
+    writeJson(TL_MINE_KEY, tlMine);
+    tl.set = undefined;
+    tlSave();
+    showToast(`Deleted ${gone.name} from My sets`, ['Undo', () => {
+      tlMine.splice(i, 0, gone);
+      writeJson(TL_MINE_KEY, tlMine);
+      tl.set = gone.name;
+      tlSave();
+    }]);
+  });
+  const saveSet = () => {
+    if (!tl.clips.length) return showToast('Add some scenes first');
+    let name = setName.value.trim() || tl.set || `My set ${tlMine.length + 1}`;
+    // A built-in set's name: saved as your own version of it.
+    if (TL_SETS.some(([n]) => n === name)) name = `${name} (mine)`;
+    const clips = tl.clips.map((c) => ({ ...c }));
+    const had = tlMine.find((m) => m.name === name);
+    if (had) had.clips = clips;
+    else tlMine.push({ name, clips });
+    writeJson(TL_MINE_KEY, tlMine);
+    tl.set = name;
+    tlRail = 'mine';
+    tlSave();
+    showToast(had ? `Saved over ${name}` : `Saved to My sets as ${name}`);
+  };
+  saveRow.append(setName, btn('Save set', '', saveSet), delSet);
+  const drawSave = () => {
+    const mineSet = tlMine.some((m) => m.name === tl.set);
+    if (document.activeElement !== setName) setName.value = mineSet ? tl.set! : '';
+    setName.placeholder = tl.set && !mineSet ? `${tl.set} (mine)` : 'Name this set';
+    delSet.hidden = !mineSet;
+    saveRow.hidden = !tl.clips.length;
+  };
+
   // Tempo and options fold away under the list.
   const fold = (title: string, summary: () => string) => {
     const d = mk('details', 'tl-fold');
@@ -14796,25 +14929,23 @@ function renderTimeline() {
     tlSave(false);
     tempoF.sync();
   }));
-  const tempo = mk('div', 'tl-tempo');
-  const bpmIn = mk('input');
-  bpmIn.type = 'number';
-  bpmIn.min = '50';
-  bpmIn.max = '200';
-  bpmIn.value = String(tl.bpm);
-  bpmIn.setAttribute('aria-label', 'Tempo in BPM');
-  bpmIn.addEventListener('change', () => {
-    tl.bpm = Math.max(50, Math.min(200, Number(bpmIn.value) || 120));
+  // The tempo: the standard slider, with Tap beside it.
+  const tempo = mk('div', 'tl-tempo std-fill');
+  const bpmCtl = { kind: 'range', key: 'tlBpm', label: 'Tempo', min: 50, max: 200, step: 1, format: (v: number) => `${Math.round(v)} BPM` } as unknown as Extract<Control, { kind: 'range' }>;
+  const bpmRow = stdRange(bpmCtl, valSrc(() => tl.bpm, (v) => {
+    tl.bpm = Math.max(50, Math.min(200, Math.round(Number(v)) || 120));
     tlSave(false);
     tempoF.sync();
-  });
-  const tap = btn('Tap', '', tapTempo);
+    bpmRow.update();
+  }), () => 120);
+  bpmRow.update();
+  const tap = btn('Tap', 'tl-tap', tapTempo);
   tap.title = 'Tap along with the beat, starting on beat 1 (T)';
   tapSyncs.push(() => {
-    bpmIn.value = String(tl.bpm);
+    bpmRow.update();
     tempoF.sync();
   });
-  tempo.append(mk('span', 'name', 'Tempo'), bpmIn, mk('span', '', 'BPM'), tap);
+  tempo.append(bpmRow.el, tap);
   tempoF.d.append(tempo);
 
   const optF = fold('Options', () => [tl.hold ? 'hold tweaks' : '', tl.ring === 'hidden' ? 'no ring' : tl.ring === 'always' ? 'ring always' : 'ring at changes', tl.dropJump ? 'jump on drops' : ''].filter(Boolean).join(' · '));
@@ -14877,7 +15008,7 @@ function renderTimeline() {
   });
   drop.append(cb, mk('span', 'name', 'Jump to the next scene on a drop'));
   opts.append(drop);
-  editPane.append(list, add, tempoF.d, optF.d);
+  editPane.append(list, add, saveRow, tempoF.d, optF.d);
 
   // --- Sets ---
   const loadSet = (name: string, clips: TlClip[]) => {
@@ -14893,17 +15024,43 @@ function renderTimeline() {
     changed(new Set());
     setView('play');
   };
-  const grid = mk('div', 'tl-setgrid');
-  const drawSets = () => {
-    grid.innerHTML = '';
-    for (const [n, clips] of TL_SETS) {
-      if (n === 'Word story') continue;
-      const b = btn('', 'tl-set', () => loadSet(n, clips.map((c) => ({ ...c }))));
-      b.classList.toggle('on', tl.set === n && tl.clips.length > 0);
-      b.append(mk('b', '', n), mk('span', '', `${tl.set === n && tl.on ? 'playing · ' : ''}${TL_STORIES.has(n) ? 'Story' : 'Mix'} · ${clips.length} scenes`));
-      grid.append(b);
-    }
+  // The two-layer picker the Scenes and Music pages use: families on the
+  // left, the sets in one on the right, ★ to keep a set in Saved.
+  const allSets = (): [string, TlClip[], boolean][] => [...TL_SETS.filter(([n]) => n !== 'Word story').map(([n, c]): [string, TlClip[], boolean] => [n, c, false]), ...tlMine.map((m): [string, TlClip[], boolean] => [m.name, m.clips, true])];
+  const findSet = (name: string) => allSets().find(([n]) => n === name);
+  if (!tlRail) tlRail = tlMine.some((m) => m.name === tl.set) ? 'mine' : (tl.set && TL_FAM_OF[tl.set]) || (tlFavs.size ? 'saved' : 'stories');
+  const setItem = ([n, clips, mine]: [string, TlClip[], boolean]): RailItem => {
+    const first = clips[0] ? tlScene(clips[0]) : null;
+    const kind = mine ? 'Yours' : TL_STORIES.has(n) ? 'Story' : 'Mix';
+    return { name: n, sub: `${tl.set === n && tl.on ? 'playing · ' : ''}${kind} · ${clips.length} scenes · ${tlMinutes(clips)}`, on: tl.set === n && tl.clips.length > 0, fav: tlFavs.has(n), dot: first ? sceneDot(first) : undefined };
   };
+  const picker = railPicker({
+    rail: () => [
+      ['saved', '★ Saved', allSets().filter(([n]) => tlFavs.has(n)).length],
+      ...(tlMine.length ? [['mine', 'My sets', tlMine.length] as [string, string, number]] : []),
+      ['all', 'All', allSets().length],
+      ...TL_FAMS.map(([f, l]): [string, string, number] => [f, l, TL_SETS.filter(([n]) => TL_FAM_OF[n] === f).length]),
+    ],
+    now: () => tlRail,
+    setRail: (id) => (tlRail = id),
+    items: () => {
+      const sets = allSets();
+      if (tlRail === 'saved') return sets.filter(([n]) => tlFavs.has(n)).map(setItem);
+      if (tlRail === 'mine') return sets.filter(([, , m]) => m).map(setItem);
+      return sets.filter(([n, , m]) => tlRail === 'all' || (!m && TL_FAM_OF[n] === tlRail)).map(setItem);
+    },
+    random: { skip: [] },
+    pick: (name) => {
+      const hit = findSet(name);
+      if (hit) loadSet(name, hit[1].map((c) => ({ ...c, edits: c.edits ? { ...c.edits } : undefined })));
+    },
+    fav: (name) => {
+      if (tlFavs.has(name)) tlFavs.delete(name);
+      else tlFavs.add(name);
+      writeJson(TL_FAV_KEY, [...tlFavs]);
+    },
+  });
+  const drawSets = () => picker.draw();
   const words = mk('input', 'tl-words');
   words.type = 'text';
   words.maxLength = 120;
@@ -14929,12 +15086,23 @@ function renderTimeline() {
     tlSave();
     setView('edit');
   });
-  setsPane.append(grid, mk('div', 'tl-lbl', 'Tell a word story'), wrow, empty);
+  setsPane.append(picker.el, mk('div', 'tl-lbl', 'Tell a word story'), wrow, empty);
 
   tlRedraw = () => {
     draw();
     drawPlay();
     drawSets();
+    drawSave();
+  };
+  // The open row's "Keep my changes" follows what you change elsewhere.
+  let lookSig = '';
+  tlLookCheck = () => {
+    if (!box.isConnected || tlView !== 'edit' || tlOpen < 0 || tlOpen !== tlIdx || !tl.on) return;
+    const sig = JSON.stringify(tlSceneEdits());
+    if (sig !== lookSig) {
+      lookSig = sig;
+      draw();
+    }
   };
   tlProgress = (frac) => {
     const c = tl.clips[tlIdx];
