@@ -354,7 +354,7 @@ function fadeOf(i: number) {
       const f = Math.max(0, Math.min(1, (far - 0.2) / 0.55));
       a *= 1 - fog * 0.95 * f * f * (3 - 2 * f);
     }
-    if (settings.depthSoft > 0) a /= 1 + settings.depthSoft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 5;
+    if (settings.depthSoft > 0 && !dofOn()) a /= 1 + settings.depthSoft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 5;
   }
   return lightOn ? a * shadeLit[i] : a;
 }
@@ -7967,6 +7967,8 @@ function updateSizes() {
   const ls = settings.lifespan > 0 ? settings.lifeSize : 'none';
   const dp = settings.depth;
   const soft = dp > 0 ? settings.depthSoft : 0;
+  // With the FX's real depth of field the blur does it, not bigger dots.
+  const realDof = dofOn();
   const bands = reacting() ? settings.audioBands : 0;
   const kids = kidTo > kidFrom;
   const ks = settings.spawnSize;
@@ -7985,7 +7987,7 @@ function updateSizes() {
     }
     if (dp > 0) {
       z *= depthK(0.3 + pz[i] * 1.4, dp);
-      if (soft > 0) z *= 1 + soft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 3;
+      if (soft > 0 && !realDof) z *= 1 + soft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 3;
     }
     if (bands > 0) z *= bandSize[i % 3];
     // Children shrink away over their short life; grandchildren (smoke) swell.
@@ -8305,7 +8307,53 @@ const gpuFx = new GpuFx();
 const gpuFxGL = glr ? new GpuFx(glr.gl) : null;
 const glFxOn = () => glOnly && !!gpuFxGL?.ok && gfxOn();
 lensCanvas.after(gpuFx.canvas);
-const gfxOn = () => gpuFx.ok && (settings.skyMode !== 'off' || (settings.audioBurn > 0 && reacting()) || settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0 || settings.maskMode !== 'off' || settings.gfxBurn > 0 || settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
+// Real depth of field (FX blurs by depth) when 3D depth's Out of focus is on.
+const dofOn = () => gpuFx.ok && settings.depth > 0 && settings.depthSoft > 0;
+let cocBuf = new Uint8Array(0);
+let cocZ = new Float32Array(0);
+let cocTmp = new Float32Array(0);
+/** How out of focus each spot is, from the nearest particle around it, for the FX. */
+function buildCoc() {
+  const C = 14;
+  const gw = Math.max(1, Math.ceil(w / C)), gh = Math.max(1, Math.ceil(h / C));
+  const N = gw * gh;
+  if (cocZ.length !== N) {
+    cocZ = new Float32Array(N);
+    cocTmp = new Float32Array(N);
+    cocBuf = new Uint8Array(N);
+  }
+  // Each spot: the sharpest particle in it sets how soft it is, so anything in
+  // focus stays crisp; empty spots take the softest neighbour's, so an out of
+  // focus particle has room to spread.
+  cocZ.fill(2);
+  const f = settings.depthFocus;
+  for (let i = 0; i < n; i++) {
+    const x = (px[i] / C) | 0, y = (py[i] / C) | 0;
+    if (x < 0 || y < 0 || x >= gw || y >= gh) continue;
+    const o = y * gw + x;
+    const k = Math.min(1, Math.max(0, Math.abs(pz[i] - f) - 0.15) * 1.8);
+    if (k < cocZ[o]) cocZ[o] = k;
+  }
+  const r = 2;
+  for (let y = 0; y < gh; y++)
+    for (let x = 0; x < gw; x++) {
+      const o = y * gw + x;
+      let m = cocZ[o];
+      if (m > 1) {
+        m = 0;
+        for (let yy = Math.max(0, y - r); yy <= Math.min(gh - 1, y + r); yy++)
+          for (let xx = Math.max(0, x - r); xx <= Math.min(gw - 1, x + r); xx++) {
+            const v = cocZ[yy * gw + xx];
+            if (v <= 1 && v > m) m = v;
+          }
+      }
+      cocTmp[o] = m;
+    }
+  for (let i = 0; i < N; i++) cocBuf[i] = Math.round(cocTmp[i] * 255);
+  gpuFx.setCoc(cocBuf, gw, gh);
+  gpuFxGL?.setCoc(cocBuf, gw, gh);
+}
+const gfxOn = () => gpuFx.ok && (dofOn() || settings.skyMode !== 'off' || (settings.audioBurn > 0 && reacting()) || settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0 || settings.maskMode !== 'off' || settings.gfxBurn > 0 || settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
 // What the field shows right now: the GPU looks, the lens pass or the plain canvas.
 const shownCanvas = () => (!gpuFx.canvas.hidden ? gpuFx.canvas : glOnly && glr ? glr.canvas : lensCanvas.hidden ? canvas : lensCanvas);
 let gfxWave: [number, number, number] = [0.5, 0.5, -10];
@@ -8705,7 +8753,9 @@ function gpuFrame(now: number) {
     ...skyParams(), ...lightParams(px, py, t), burn: Math.min(1, S.gfxBurn + S.audioBurn * burnEnv),
     displace: S.gfxDisplace, haze: S.gfxHaze, echo: S.gfxEcho, echoDelay: S.gfxEchoDelay, echoSpread: S.gfxEchoSpread,
     glitch: S.gfxGlitch * gfxGlitchEnv, glitchBlock: S.gfxGlitchBlock, glitchSeed: gfxGlitchSeed,
+    dof: dofOn() ? S.depthSoft : 0,
   };
+  if (dofOn()) buildCoc();
   const fxF: GpuFxFrame = { t, kick: by(S.gfxLightBy, S.gfxLightAmt), kickF: by(S.gfxFeedBy, S.gfxFeedAmt), kickL: by(S.gfxLensBy, S.gfxLensAmt), kickS: by(S.gfxSurfBy, S.gfxSurfAmt), ptr: [px, py], ptrs, wave: gfxWave };
   if (!inGL) return gpuFx.render(src, fxP, fxF);
   const pic = glFxSource();
