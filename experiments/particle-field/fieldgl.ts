@@ -28,6 +28,9 @@ export type FieldGLParams = {
   t: number;
   /** 3D depth: how much each grid cell dims (1 stays as it is), or null. */
   dim?: Float32Array | null;
+  /** Rings from the finger: x, y (CSS px), age (s), 0 each; nRip of them (up to 8). */
+  rip?: Float32Array;
+  nRip?: number;
   /** Particle size (CSS px). */
   s: number;
   /** A light background. */
@@ -66,6 +69,22 @@ uniform float uCell, uT, uS, uSoft, uBass, uCaus;
 uniform int uMat, uSky;
 uniform float uRelief, uRim, uAO;
 uniform vec3 uRimC, uSkyA, uSkyB;
+uniform vec4 uRip[8];
+uniform int uNRip;
+// Rings spreading out from the finger: the surface's slope (x, y) and height (z).
+vec3 ripple(vec2 css){
+  vec3 g = vec3(0.);
+  for (int i = 0; i < 8; i++) {
+    if (i >= uNRip) break;
+    vec2 d = css - uRip[i].xy;
+    float r = length(d), age = uRip[i].z, front = age * 210.;
+    float x = (r - front) / 38.;
+    float w = exp(-age * 1.5) * exp(-x * x) * smoothstep(0., 30., r + 10.);
+    float ph = (r - front) * .16;
+    g += vec3(d / max(r, 1e-3) * cos(ph), sin(ph)) * w;
+  }
+  return g;
+}
 
 // Cubic B-spline read in four bilinear taps: smooth, with smooth slopes, so
 // lit surfaces don't show the grid.
@@ -185,6 +204,7 @@ void shade(){
     float cap = 1.6;
     float gx = (min(cap, field(css + vec2(e, 0.)).r) - min(cap, field(css - vec2(e, 0.)).r)) * .5;
     float gy = (min(cap, field(css + vec2(0., e)).r) - min(cap, field(css - vec2(0., e)).r)) * .5;
+    if (uNRip > 0) { vec2 rg = ripple(css).xy * .16; gx += rg.x; gy += rg.y; }
     float bump = uMat > 0 ? 3.2 * (.5 + uRelief) : 3.2;
     vec3 n = normalize(vec3(-gx * bump, -gy * bump, 1.));
     vec3 L = lightDir(css), H = normalize(L + vec3(0., 0., 1.));
@@ -365,7 +385,7 @@ void shade2(vec2 css){
     float D = F.r;
     float pres = 1. - exp(-D * 1.2);
     vec2 P = css / 3.;
-    float ph = pres * 2.4 + 1.1 * sin(P.x * .11 + uT * .9 + cos(P.y * .07 - uT * .4)) + 1.1 * cos(P.y * .1 - uT * .7 + sin(P.x * .05 + uT * .3));
+    float ph = (uNRip > 0 ? ripple(css).z * 1.4 : 0.) + pres * 2.4 + 1.1 * sin(P.x * .11 + uT * .9 + cos(P.y * .07 - uT * .4)) + 1.1 * cos(P.y * .1 - uT * .7 + sin(P.x * .05 + uT * .3));
     float l1 = pow(1. - abs(sin(ph * 2.2)), 9.), l2 = pow(1. - abs(sin(ph * 3.1 + 1.7 + uT * .2)), 9.);
     float bright = min(1.4, (l1 + l2 * .7) * (.45 + .9 * pres));
     vec3 lc = D > .01 ? F.gba / D : uMid;
@@ -481,8 +501,21 @@ void shade2(vec2 css){
 // 3D depth: each spot dims by how far back its particles are, as the
 // particle styles do.
 void main(){
-  if (uMode >= 4) shade2(vec2(vUv.x, 1. - vUv.y) * uView);
+  vec2 css = vec2(vUv.x, 1. - vUv.y) * uView;
+  if (uMode >= 4) shade2(css);
   else shade();
+  if (uLampOn == 1 && (uMode == 0 || uMode == 2) && o.a < .999) {
+    // Under Light & material's light, Liquid and Ferrofluid cast a soft
+    // shadow on what's behind them, away from the light.
+    vec3 L = lightDir(css);
+    vec2 dir = normalize(L.xy + 1e-4);
+    float dist = (8. + 16. * uRelief) * (1.4 - L.z);
+    float th = uMode == 0 ? .5 : .35;
+    float sh = 0.;
+    for (int i = 0; i < 3; i++) sh += smoothstep(th - .3, th + .25, field(css + dir * dist * (.7 + .3 * float(i))).r);
+    sh = sh / 3. * (uLight == 1 ? .32 : .5);
+    o += vec4(0., 0., 0., sh) * (1. - o.a);
+  }
   if (uDim == 1) o *= texture(uZ, vec2(vUv.x, 1. - vUv.y) * uView / uCell / uGrid).r;
 }`;
 
@@ -535,7 +568,7 @@ export class FieldGL {
     }
     this.gl = gl;
     this.prog = p;
-    for (const n of ['uPalT', 'uG', 'uSeeds', 'uFl', 'uNPal', 'uNSeed', 'uK', 'uK2', 'uMid', 'uF', 'uRamp', 'uZ', 'uDim', 'uMode', 'uLampOn', 'uLight', 'uView', 'uGrid', 'uLamp', 'uLampC', 'uCell', 'uT', 'uS', 'uSoft', 'uBass', 'uCaus', 'uMat', 'uSky', 'uRelief', 'uRim', 'uAO', 'uRimC', 'uSkyA', 'uSkyB']) this.u.set(n, gl.getUniformLocation(p, n));
+    for (const n of ['uRip[0]', 'uNRip', 'uPalT', 'uG', 'uSeeds', 'uFl', 'uNPal', 'uNSeed', 'uK', 'uK2', 'uMid', 'uF', 'uRamp', 'uZ', 'uDim', 'uMode', 'uLampOn', 'uLight', 'uView', 'uGrid', 'uLamp', 'uLampC', 'uCell', 'uT', 'uS', 'uSoft', 'uBass', 'uCaus', 'uMat', 'uSky', 'uRelief', 'uRim', 'uAO', 'uRimC', 'uSkyA', 'uSkyB']) this.u.set(n, gl.getUniformLocation(p, n));
     const b = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -673,6 +706,8 @@ export class FieldGL {
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, np, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
     }
     gl.uniform1i(u('uPalT'), 5);
+    gl.uniform1i(u('uNRip'), P.nRip ?? 0);
+    if (P.nRip && P.rip) gl.uniform4fv(u('uRip[0]'), P.rip);
     gl.uniform1i(u('uNPal'), np);
     gl.uniform1i(u('uDim'), P.dim ? 1 : 0);
     gl.uniform1i(u('uF'), 0);

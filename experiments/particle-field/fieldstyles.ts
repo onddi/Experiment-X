@@ -107,6 +107,32 @@ export class FieldRender {
   // While the GPU draws: the style writes its grid here instead of pixels,
   // and says how to draw it in gx.
   private gp: Float32Array | null = null;
+  /** Where a finger (or the mouse) is, CSS px, or null. */
+  touch: [number, number] | null = null;
+  // Rings spreading from where the finger went: x, y, start (s).
+  private rips: number[][] = [];
+  private ripBuf = new Float32Array(32);
+  private ripT = 0;
+  /** The live rings (up to 8) as x, y, age, 0. */
+  private ripples(t: number) {
+    const tc = this.touch;
+    const last = this.rips[this.rips.length - 1];
+    if (tc && (!last || Math.hypot(tc[0] - last[0], tc[1] - last[1]) > 28 || t - last[2] > 0.45)) {
+      this.rips.push([tc[0], tc[1], t]);
+      if (this.rips.length > 8) this.rips.shift();
+    }
+    // A new clock (a restart) drops the old rings.
+    if (t < this.ripT) this.rips.length = 0;
+    this.ripT = t;
+    this.rips = this.rips.filter((r) => t - r[2] < 2.5);
+    const B = this.ripBuf;
+    this.rips.forEach((r, i) => {
+      B[i * 4] = r[0];
+      B[i * 4 + 1] = r[1];
+      B[i * 4 + 2] = t - r[2];
+    });
+    return this.rips.length;
+  }
   private gp2 = new Float32Array(0);
   private seedBuf = new Float32Array(0);
   private gx: (FieldGLExtra & { mode: GpuFieldStyle }) | null = null;
@@ -1254,7 +1280,8 @@ export class FieldRender {
     const x = this.gx as (FieldGLExtra & { mode: GpuFieldStyle }) | null;
     if (!x) return 'none';
     const dim = this.depth > 0 && this.pz ? this.depthDim(s) : null;
-    return this.gpu!.draw(x.mode, this.pack, this.gw, this.gh, this.c, this.w, this.h, this.dpr, { dim, t, s, light, soft: this.soft, bass: this.bass, caustics: 0, lamp: this.lamp, ...this.look, mat: 0, pal: this.rgb, mid: this.mid01(), ...x });
+    const nRip = st === 'caustics' ? this.ripples(t) : 0;
+    return this.gpu!.draw(x.mode, this.pack, this.gw, this.gh, this.c, this.w, this.h, this.dpr, { dim, t, s, light, soft: this.soft, bass: this.bass, caustics: 0, lamp: this.lamp, ...this.look, mat: 0, pal: this.rgb, mid: this.mid01(), rip: this.ripBuf, nRip, ...x });
   }
   /** A Dye look: alpha 1 − e^(−k·v) (or, with th, (v − th)·k), up to amax; whiter past hot0 by hotK. */
   private dye(fl: number, k: number, amax: number, th = 0, min = 0.003, hot0 = 0, hotK = 0, base = 0, mul = 0) {
@@ -1297,7 +1324,8 @@ export class FieldRender {
       }
     }
     const dim = this.depth > 0 && this.pz ? this.depthDim(s) : null;
-    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { dim, t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp, ...this.look });
+    const nRip = st === 'liquid' ? this.ripples(t) : 0;
+    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { dim, rip: this.ripBuf, nRip, t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp, ...this.look });
   }
 
   // Liquid: where the field passes a level it's a surface, lit from the top
@@ -1793,6 +1821,23 @@ export class FieldRender {
         G2[i] = sample(G, gw, gh, sx, sy) * keep + cg[i] * norm * add;
         B2[i] = sample(B, gw, gh, sx, sy) * keep + cb[i] * norm * add;
       }
+    }
+    // A finger through the smoke parts it.
+    const tc = this.touch;
+    if (tc) {
+      const Rr = Math.max(36, s * 12), rc = Math.ceil(Rr / c);
+      const cx = Math.round(tc[0] / c), cy = Math.round(tc[1] / c);
+      for (let y = Math.max(0, cy - rc); y <= Math.min(gh - 1, cy + rc); y++)
+        for (let x = Math.max(0, cx - rc); x <= Math.min(gw - 1, cx + rc); x++) {
+          const q = ((x - cx) ** 2 + (y - cy) ** 2) * (c * c) / (Rr * Rr);
+          if (q >= 1) continue;
+          const k = 1 - 0.3 * Math.min(1, f) * (1 - q) * (1 - q);
+          const i = y * gw + x;
+          S2[i] *= k;
+          R2[i] *= k;
+          G2[i] *= k;
+          B2[i] *= k;
+        }
     }
     // It spreads a little as it goes.
     for (const a of this.smNext) boxBlur(a, this.tmp, gw, gh, 1);

@@ -8038,6 +8038,7 @@ function drawSubstance(style: string, s: number, light: boolean) {
     fieldR.fog = Math.min(1, settings.depthFog + macro.fog);
     fieldR.pz = pz;
     fieldR.facing = facingOn ? facing : null;
+    fieldR.touch = (pointer.active || pointer.down) && pointer.x > -1e3 ? [pointer.x, pointer.y] : null;
     // Liquid, lava and ferrofluid surfaces take Light & material's light.
     if (settings.partMaterial !== 'off' && gpuFx.ok) {
       const lc = LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white;
