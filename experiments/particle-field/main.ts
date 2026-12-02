@@ -23813,7 +23813,7 @@ function uPaint(force = false) {
     // While the Stage button is still growing or shrinking, the buttons after
     // it aren't in their final place yet: aim for where they will be.
     const sb = ubar.querySelector<HTMLElement>('.u-seg button[data-v="stage"]')!;
-    const shift = sb.dataset.tw && on !== sb ? Number(sb.dataset.tw) - sb.offsetWidth : 0;
+    const shift = sb.dataset.tw && on !== sb && on.offsetLeft > sb.offsetLeft ? Number(sb.dataset.tw) - sb.offsetWidth : 0;
     thumb.style.width = `${Number(on.dataset.tw) || on.offsetWidth}px`;
     thumb.style.transform = `translateX(${on.offsetLeft + shift - 3}px)`;
   };
