@@ -263,6 +263,30 @@ void main(){
       float lining = pow(clamp(dot(normalize(g + 1e-5), -toL), 0., 1.), 2.) * (1. - exp(-D * 3.)) * thin;
       vec3 lc = uLampC;
       c = col * lift * (.3 + .95 * T) * lc + lc * lining * .9 * T + lc * T * .08;
+      // Each material gives the smoke its own character.
+      // A wider gradient for the material, so thin gaps read as soft folds, not grooves.
+      float e3 = e * 3.;
+      vec2 gw = vec2(field(css + vec2(e3, 0.)).r - field(css - vec2(e3, 0.)).r, field(css + vec2(0., e3)).r - field(css - vec2(0., e3)).r) / 3.;
+      vec3 n = normalize(vec3(-gw * 1.5, 1.));
+      float rimN = pow(clamp(1. - n.z, 0., 1.), 1.2);
+      float lum = max(col.r, max(col.g, col.b));
+      int mt = uMat;
+      if (mt == 10) {
+        vec3 q = col / max(lum, .02);
+        float hu = fract(atan(1.732 * (q.g - q.b), 2. * q.r - q.g - q.b) / 6.2832 + 1.);
+        mt = int[5](2, 3, 6, 7, 1)[int(hu * 5.) % 5];
+      }
+      if (mt == 1) { c = mix(c, vec3(dot(c, vec3(.33))), .4) * (.8 + .25 * T); a = min(1., a * 1.15); }
+      else if (mt == 2) { c = c * 1.08 + lc * T * (pow(lining, .5) * .35 + pow(max(dot(n, normalize(lightDir(css) + vec3(0., 0., 1.))), 0.), 40.) * .9); }
+      else if (mt == 3) c = mix(c, envAt(reflect(vec3(0., 0., -1.), n)) * mix(col, vec3(1.), .6) * (.9 + .8 * T) * lc + lc * (rimN * .6 + T * .25), .65);
+      else if (mt == 4) { a *= .55; c += max(hueTurn(vec3(1., .4, .4), n.x * 5. + n.y * 4. + uT * .2), 0.) * rimN * .7 + envAt(reflect(vec3(0., 0., -1.), n)) * rimN * .3; }
+      else if (mt == 5) c = max(hueTurn(c * 1.1, w * 4. + D * 2. + uT * .3), 0.);
+      else if (mt == 6) c = mix(c, vec3(lum) * lc, .35) + max(hueTurn(vec3(.9, .6, .75), w * 3. + D * 2. + uT * .15), 0.) * (.25 * T + .45 * rimN);
+      else if (mt == 7) c = c * .5 + mix(col, lc, .3) * (lining * 2.6 + thin * .9 + rimN * 1.2) * (.3 + T);
+      else if (mt == 8) { c = mix(c, vec3(.92, .9, .86) * (.4 + .7 * T) * lc, .45); a = min(1., a * 1.35); }
+      else if (mt == 9) { c = mix(c, vec3(.7, .88, 1.) * (.35 + .8 * T), .5) + vec3(.8, .95, 1.) * rimN * .3; a *= .8; }
+      // The second light, from behind: it outlines the edges facing away from the first.
+      if (uRim > 0.) c += uRimC * pow(clamp(dot(normalize(g + 1e-5), toL), 0., 1.), 2.) * (1. - exp(-D * 3.)) * uRim * 1.2;
       if (uAO > 0.) c *= 1. - uAO * .5 * smoothstep(.5, 2., D);
       c = min(c, 1.);
       a = min(1., a * (1. + .3 * T));
