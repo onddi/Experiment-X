@@ -15,7 +15,7 @@ export type GpuFxParams = {
   blur: 'off' | 'zoom' | 'spin' | 'motion'; blurAmt: number; blurAt: [number, number]; blurAngle: number; exposure: number; contrast: number; saturation: number;
   /** The world behind the particles (sky: 0 off, 1 gradient, 2 image), horizon haze, highlight burn. */
   /** Lit particles (material 0 off, 1 matte, 2 gloss, 3 metal, 4 glass, 5 soap film), the light's spot (0–1, y up), relief; shadows, mirror floor, mask (0 off, 1 inside, 2 outside). */
-  material: number; lightP: [number, number]; relief: number; lightC: [number, number, number]; rimC: [number, number, number]; rim: number; ao: number; shadow: number; floor: number; mask: number;
+  material: number; /** A light is on (even when the particles light themselves). */ lit?: boolean; lightP: [number, number]; relief: number; lightC: [number, number, number]; rimC: [number, number, number]; rim: number; ao: number; shadow: number; floor: number; mask: number;
   sky: number; skyA: [number, number, number]; skyB: [number, number, number]; bgC: [number, number, number]; horizon: number; burn: number;
   displace: number; haze: number; echo: number; echoDelay: number; echoSpread: number; glitch: number; glitchBlock: number; glitchSeed: number;
 };
@@ -109,7 +109,7 @@ uniform float uPoster, uHue, uInvert, uDisp, uHaze, uEchoSpread, uGlitch, uBlock
 uniform float uKick, uKickL, uKickS, uKickF;
 uniform int uBlurMode; uniform float uBlur, uExp, uCon, uSat; uniform vec2 uBlurC, uBlurDir;
 uniform vec3 uTint, uGA, uGB, uSkyA, uSkyB, uBgC;
-uniform int uSky, uMat, uMask; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT; uniform vec3 uLightC, uRimC; uniform float uRim, uAO;
+uniform int uSky, uMat, uMask, uLit; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT; uniform vec3 uLightC, uRimC; uniform float uRim, uAO;
 uniform vec2 uPtr; uniform vec2 uPtrs[4]; uniform vec3 uWave;
 vec4 px(vec2 uv){ return texture(uSrc, clamp(uv, .0005, .9995)); }
 float lumOf(vec3 c){ return max(c.r, max(c.g, c.b)); }
@@ -280,7 +280,7 @@ vec4 shade(vec2 uv, int lens){
   if (uRays > 0.) {
     // Light rays: bright spots smeared toward the light, fading as they go.
     // From the light when one is set (Light & material), else from your finger.
-    vec2 st = (q - (uMat > 0 || uShadow > 0. ? uLightP : uPtr)) * .022; vec2 s = q; vec3 acc = vec3(0.); float wt = 1.;
+    vec2 st = (q - (uMat > 0 || uLit == 1 || uShadow > 0. ? uLightP : uPtr)) * .022; vec2 s = q; vec3 acc = vec3(0.); float wt = 1.;
     for (int i = 0; i < 24; i++) { s -= st; acc += max(px(s).rgb - .3, 0.) * wt; wt *= .93; }
     vec3 add = acc * uRays * .12 * (1. + uKick * 1.5);
     c.rgb += add; c.a = max(c.a, min(1., lumOf(add)));
@@ -1053,6 +1053,7 @@ export class GpuFx {
     gl.uniform1f(u('main.uHorizon'), P.horizon);
     gl.uniform1f(u('main.uBurn'), P.burn);
     gl.uniform1i(u('main.uMat'), P.material);
+    gl.uniform1i(u('main.uLit'), P.lit ? 1 : 0);
     gl.uniform2f(u('main.uLightP'), P.lightP[0], P.lightP[1]);
     gl.uniform1f(u('main.uRelief'), P.relief);
     gl.uniform3f(u('main.uLightC'), P.lightC[0], P.lightC[1], P.lightC[2]);

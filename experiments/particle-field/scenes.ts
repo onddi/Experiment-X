@@ -437,6 +437,21 @@ const SURFACES: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...SURFACES);
 
+// --- Materials on surfaces: Light & material shapes the liquids themselves, and smoke takes the light ---
+const MATERIAL_SURFACES: [string, Partial<Settings>][] = [
+  ['Water glass', { ...CLEAN, count: 2200, size: 2.4, render: 'liquid', fieldSoft: 0.4, flow: 0.4, flowType: 'curl', flowScale: 0.0018, flowSpeed: 0.08, speed: 0.5, trail: 0, friction: 0.05, jitter: 0.01, palette: 'glacier', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 170, force: 0.7,
+    partMaterial: 'glass', lightFrom: 'circle', lightRelief: 0.6, causticsAmt: 0.5, skyMode: 'ocean' }],
+  ['Chrome ferro', { ...CLEAN, count: 2600, size: 2.4, render: 'ferro', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'mono', colorBy: 'palette', glow: false, pointerMode: 'attract', radius: 200, force: 0.6,
+    partMaterial: 'metal', lightFrom: 'finger', lightRelief: 0.5, skyMode: 'dusk' }],
+  ['Obsidian flow', { ...CLEAN, count: 2400, size: 2.4, render: 'lava', flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'magma', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 170, force: 0.6,
+    partMaterial: 'gloss', lightFrom: 'circle', lightRelief: 0.6, rimAmt: 0.4, rimTint: 'cool' }],
+  ['Backlit smoke', { ...CLEAN, count: 2400, size: 2, render: 'smoke', flow: 0.5, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.1, speed: 0.6, trail: 0, friction: 0.04, jitter: 0.02, palette: 'mono', colorBy: 'palette', glow: false, pointerMode: 'vortex', radius: 200, force: 0.5,
+    partMaterial: 'matte', lightFrom: 'circle', lightTint: 'warm', aoAmt: 0.4, gfxRays: 0.6, skyMode: 'night' }],
+  ['Milk swirl', { ...CLEAN, count: 2600, size: 2.4, render: 'liquid', fieldSoft: 0.5, flow: 0.6, flowType: 'curl', flowScale: 0.0018, flowSpeed: 0.1, speed: 0.6, trail: 0, friction: 0.05, jitter: 0.01, palette: 'sorbet', colorBy: 'palette', glow: false, pointerMode: 'vortex', radius: 190, force: 0.6,
+    partMaterial: 'pearl', lightFrom: 'topleft', lightRelief: 0.5, aoAmt: 0.5 }],
+];
+PRESETS.push(...MATERIAL_SURFACES);
+
 // Preset families: each built around one engine feature (see the proposal doc).
 export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world';
 export const FAMILIES: [Family, string][] = [
@@ -460,7 +475,7 @@ for (const [fam, names] of [
   ['symbols', 'ASCII, Compass, Digital rain, Runes, Weather map, Terminal, Sheet music, Hex dump, Equations'],
   ['shapes', 'Heartbeat, Spirograph, DNA, Globe, Equalizer, Spectrum floor, Peak ring, Sound line, Midnight clock, Oscilloscope, Hive, Shapeshift, Doodle, Triangle, Hexagram, Rose curve, Atom, Saturn, Snowflake, Möbius, Flower of life, Crystal, Torus knot, Jellyfish, Tornado, Klein bottle, Sound ring, Metronome'],
   ['growth', 'Seed, Sprout, Bud, Roots, Branches, Canopy, Blossom, Extravaganza'],
-  ['world', 'Chrome beads, Glass marbles, Soap film, Clay figures, Beach at dusk, Undersea, Forest light, Light through words, Cut-out heart, Riso poster, Ink sketchbook, Woodblock, Focus pull, Orbiting cloud, Lit by the beat, Lamp-lit spheres, Long exposure, Speed blur, Hexagon city lights, Sunbeams, Mercury pool, Ferro under a lamp, Caustic pool, Chrome at dusk, Prism glass'],
+  ['world', 'Chrome beads, Glass marbles, Soap film, Clay figures, Beach at dusk, Undersea, Forest light, Light through words, Cut-out heart, Riso poster, Ink sketchbook, Woodblock, Focus pull, Orbiting cloud, Lit by the beat, Lamp-lit spheres, Long exposure, Speed blur, Hexagon city lights, Sunbeams, Mercury pool, Ferro under a lamp, Caustic pool, Chrome at dusk, Prism glass, Water glass, Chrome ferro, Obsidian flow, Backlit smoke, Milk swirl'],
   ['lenses', 'Shattered glass, Time slices, Tunnel, Hall of mirrors, Fan dance, LED wall'],
   ['fx', 'Starburst bloom, Hyperspace, Liquid dream, Retro arcade, Green screen, Heat signature, Rose window, Mirror dimension, Candle melt, Pixel rain, Magnifiers, Peephole rave, Silent film, Pop art, Bass drop, VHS tape, Oil painting, Datamosh, Neon outline, Miniature city'],
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],
@@ -834,3 +849,4 @@ Object.assign(ADDED, {
 Object.assign(ADDED, Object.fromEntries(WORLD.map(([n]) => [n, '2026-11-29T12:00'])));
 Object.assign(ADDED, Object.fromEntries(SHOWCASE.map(([n]) => [n, '2026-12-01T12:00'])));
 Object.assign(ADDED, Object.fromEntries(SURFACES.map(([n]) => [n, '2026-12-02T23:00'])));
+Object.assign(ADDED, Object.fromEntries(MATERIAL_SURFACES.map(([n]) => [n, '2026-12-03T01:00'])));

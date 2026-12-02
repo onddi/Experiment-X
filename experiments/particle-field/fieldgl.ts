@@ -19,6 +19,16 @@ export type FieldGLParams = {
   caustics: number;
   /** Light & material's light (CSS px) and colour, or null for a lamp at the top left. */
   lamp: [number, number, number, number, number] | null;
+  /** Light & material: the material (its index, 0 none), how raised, the second light and contact shade. */
+  mat: number;
+  relief: number;
+  rim: number;
+  rimC: readonly number[];
+  ao: number;
+  /** What mirrors reflect: 1 with a sky (its top and bottom colours), else 0 for a studio sky. */
+  sky: number;
+  skyA: readonly number[];
+  skyB: readonly number[];
 };
 
 const VS = `#version 300 es
@@ -33,6 +43,9 @@ uniform int uMode, uLampOn, uLight;
 uniform vec2 uView, uGrid, uLamp;
 uniform vec3 uLampC;
 uniform float uCell, uT, uS, uSoft, uBass, uCaus;
+uniform int uMat, uSky;
+uniform float uRelief, uRim, uAO;
+uniform vec3 uRimC, uSkyA, uSkyB;
 
 // Cubic B-spline read in four bilinear taps: smooth, with smooth slopes, so
 // lit surfaces don't show the grid.
@@ -69,6 +82,63 @@ vec3 lightDir(vec2 css){
   float span = max(uView.x, uView.y) * .45;
   return normalize(vec3((uLamp - css) / span, .7));
 }
+vec3 hueTurn(vec3 c, float a){ const vec3 k = vec3(.57735); float co = cos(a); return c * co + cross(k, c) * sin(a) + k * dot(k, c) * (1. - co); }
+// What a mirror facing R sees (y down, as on screen): the sky when one is on,
+// else a pale studio sky over a dark floor, split by a crisp horizon.
+vec3 envAt(vec3 R){
+  float y = -R.y + .12 * R.x;
+  if (uSky == 1) {
+    vec3 skyc = mix(uSkyB * 1.3, uSkyA * 1.1, pow(clamp(y, 0., 1.), .6)) + smoothstep(.6, 1., y) * .2;
+    vec3 ground = mix(uSkyB, uSkyA, .4) * (.28 + .45 * exp(y * 6.));
+    return mix(ground, skyc, smoothstep(-.03, .03, y));
+  }
+  vec3 skyc = mix(vec3(.55, .62, .72), vec3(1.), smoothstep(.1, .8, y));
+  vec3 ground = vec3(.06, .055, .05) + vec3(.1) * smoothstep(-.6, -.05, y);
+  return mix(ground, skyc, smoothstep(-.02, .02, y));
+}
+// Light & material on a field surface: the chosen material, lit from the
+// light, with the second light and contact shade. rgb, and how solid it is
+// (glass, soap and ice let what's behind show through).
+vec4 matShade(vec3 col, vec3 n, vec3 L, vec2 css, float thick){
+  vec3 H = normalize(L + vec3(0., 0., 1.));
+  float dif = max(dot(n, L), 0.), nh = max(dot(n, H), 0.);
+  float rim = pow(clamp(1. - n.z, 0., 1.), 1.5);
+  vec3 env = envAt(reflect(vec3(0., 0., -1.), n));
+  float fr = .04 + .96 * pow(1. - n.z, 4.);
+  float lum = max(col.r, max(col.g, col.b));
+  int mt = uMat;
+  if (mt == 10) {
+    // Mixed: each colour picks its own material.
+    vec3 q = col / max(lum, .02);
+    float hu = fract(atan(1.732 * (q.g - q.b), 2. * q.r - q.g - q.b) / 6.2832 + 1.);
+    mt = int[5](2, 3, 6, 7, 1)[int(hu * 5.) % 5];
+  }
+  vec3 s; float a = 1.;
+  if (mt == 1) s = mix(col, vec3(lum), .3) * (.45 + .65 * dif);
+  else if (mt == 2) s = col * (.12 + 1.05 * dif) + pow(nh, 80.) * 1.2 + rim * col * .4 + env * fr * .3;
+  else if (mt == 3) s = env * mix(col, vec3(1.), .55) * (.75 + .35 * dif) + pow(nh, 120.) * 1.3;
+  else if (mt == 4) {
+    s = col * .2 + env * fr * 1.1 + pow(nh, 90.) * 1.2 + max(hueTurn(vec3(1., .35, .35), n.x * 6. + n.y * 4.), 0.) * rim * .35;
+    a = clamp(.25 + fr * .9 + .25 * (1. - exp(-thick)), 0., 1.);
+  }
+  else if (mt == 5) { s = max(hueTurn(col, n.x * 5. + n.y * 4. + uT * .3), 0.) * (.5 + .7 * dif) + pow(nh, 60.) * .8; a = .8; }
+  else if (mt == 6) s = mix(col, vec3(1.), .12) * (.3 + .5 * dif) + max(hueTurn(vec3(.9, .6, .75), (n.x + n.y) * 3.5), 0.) * (.05 + .45 * rim) + pow(nh, 40.) * .35;
+  else if (mt == 7) s = col * (.1 + .18 * dif) + col * rim * 1.7 + mix(col, vec3(1.), .4) * pow(rim, 3.) * .5;
+  else if (mt == 8) s = col * (.5 + .6 * dif) * (1. - .45 * rim) + pow(nh, 200.) * 1.5 + pow(nh, 30.) * .12;
+  else {
+    s = mix(col, vec3(.6, .8, 1.), .5) * (.12 + .25 * dif) + rim * vec3(.6, .85, 1.) * .55 + env * fr * .6 + pow(nh, 90.) * .8;
+    a = clamp(.35 + fr + rim * .5, 0., 1.);
+  }
+  s *= uLampOn == 1 ? uLampC : vec3(1.);
+  if (uRim > 0.) {
+    // The second light, from behind: it outlines the edges facing away from the first.
+    vec2 away = normalize(css - (uLampOn == 1 ? uLamp : vec2(0.)) + 1e-4);
+    s += uRimC * pow(rim, .9) * max(dot(normalize(n.xy + 1e-4), away), 0.) * uRim * 3.;
+  }
+  // Contact shade: deep, packed places are darker.
+  if (uAO > 0.) s *= 1. - uAO * .6 * smoothstep(.8, 2.5, thick);
+  return vec4(s, a);
+}
 // The edge: a pixel wide, softer with Softness.
 float edge(float D, float th){ float w = max(fwidth(D), 1e-4) * (.7 + uSoft * 2.); return clamp((D - th) / w + .5, 0., 1.); }
 vec3 tint(){ return uLampOn == 1 ? uLampC : vec3(1.); }
@@ -95,12 +165,20 @@ void main(){
     float cap = 1.6;
     float gx = (min(cap, field(css + vec2(e, 0.)).r) - min(cap, field(css - vec2(e, 0.)).r)) * .5;
     float gy = (min(cap, field(css + vec2(0., e)).r) - min(cap, field(css - vec2(0., e)).r)) * .5;
-    vec3 n = normalize(vec3(-gx * 3.2, -gy * 3.2, 1.));
+    float bump = uMat > 0 ? 3.2 * (.5 + uRelief) : 3.2;
+    vec3 n = normalize(vec3(-gx * bump, -gy * bump, 1.));
     vec3 L = lightDir(css), H = normalize(L + vec3(0., 0., 1.));
-    float on = float(uLampOn);
-    float diff = mix(.42, .22, on) + mix(.68, .95, on) * max(0., dot(n, L));
-    float spec = pow(max(0., dot(n, H)), 60.) * (uLight == 1 ? .6 : 1.) + pow(max(0., dot(n, H)), 12.) * .08;
-    vec3 c = (col * diff + spec) * tint();
+    vec3 c;
+    if (uMat > 0) {
+      vec4 m = matShade(col, n, L, css, D);
+      c = m.rgb;
+      a *= m.a;
+    } else {
+      float on = float(uLampOn);
+      float diff = mix(.42, .22, on) + mix(.68, .95, on) * max(0., dot(n, L));
+      float spec = pow(max(0., dot(n, H)), 60.) * (uLight == 1 ? .6 : 1.) + pow(max(0., dot(n, H)), 12.) * .08;
+      c = (col * diff + spec) * tint();
+    }
     if (uCaus > 0.) {
       // Caustics: brighter where the liquid is deep, carried along with it.
       vec2 cp = css / max(40., uS * 18.) + vec2(gx, gy) * 2.;
@@ -129,7 +207,12 @@ void main(){
     vec3 n = normalize(vec3(-gx * 2.5 + (vn(css * .3) - .5) * .25, -gy * 2.5 + (vn(css * .3 + 5.) - .5) * .25, 1.));
     vec3 L = lightDir(css), H = normalize(L + vec3(0., 0., 1.));
     float cool = 1. - clamp(heat * 1.6, 0., 1.);
-    if (uLampOn == 1) c += (max(0., dot(n, L)) * .1 + pow(max(0., dot(n, H)), 24.) * .45) * cool * uLampC;
+    if (uMat > 0) {
+      // The cooled crust takes the material; the heat still glows through it.
+      vec3 crust = texture(uRamp, vec2(.3, .5)).rgb * 1.6 + .04;
+      vec3 sh = matShade(crust, n, L, css, D).rgb;
+      c = mix(sh, c, clamp((heat - .12) * 3., 0., 1.));
+    } else if (uLampOn == 1) c += (max(0., dot(n, L)) * .1 + pow(max(0., dot(n, H)), 24.) * .45) * cool * uLampC;
     o = vec4(min(c, 1.) * a, a);
   } else if (uMode == 2) {
     // Ferrofluid: black and glossy; the spikes and their glints at full resolution.
@@ -151,6 +234,12 @@ void main(){
     float rimK = pow(1. - n.z, 1.5) * .9;
     float base = uLight == 1 ? 22. / 255. : 8. / 255.;
     vec3 c = vec3(base) + diff * vec3(14., 14., 16.) / 255. * tint() + col * rimK + spec * tint();
+    if (uMat > 0) {
+      // A material on ferrofluid: its dark body takes on the palette a little.
+      vec4 m = matShade(mix(vec3(base * 2.), col, .35), n, L, css, D);
+      c = m.rgb;
+      a *= m.a;
+    }
     o = vec4(min(c, 1.) * a, a);
   } else {
     // Smoke: the drifting field, with fine wisps carried up with it.
@@ -162,6 +251,22 @@ void main(){
     float a = (1. - exp(-Dd * 1.1)) * (235. / 255.);
     if (D < .002) { o = vec4(0.); return; }
     vec3 c = min(col * lift * (.85 + .3 * w), 1.);
+    if (uLampOn == 1) {
+      // Lit smoke: light comes through it from the lamp, so the side towards
+      // the light is bright and the far side sits in its own shade; edges
+      // with the light behind them glow (a silver lining), in the light's colour.
+      vec2 toL = normalize(uLamp - css + 1e-4);
+      float stp = max(10., uS * 5.), occ = 0.;
+      for (int i = 1; i <= 5; i++) occ += field(css + toL * stp * float(i)).r;
+      float T = exp(-occ * .3);
+      vec2 g = vec2(field(css + vec2(e, 0.)).r - field(css - vec2(e, 0.)).r, field(css + vec2(0., e)).r - field(css - vec2(0., e)).r);
+      float lining = pow(clamp(dot(normalize(g + 1e-5), -toL), 0., 1.), 2.) * (1. - exp(-D * 3.)) * thin;
+      vec3 lc = uLampC;
+      c = col * lift * (.3 + .95 * T) * lc + lc * lining * .9 * T + lc * T * .08;
+      if (uAO > 0.) c *= 1. - uAO * .5 * smoothstep(.5, 2., D);
+      c = min(c, 1.);
+      a = min(1., a * (1. + .3 * T));
+    }
     o = vec4(c * a, a);
   }
 }`;
@@ -204,7 +309,7 @@ export class FieldGL {
     }
     this.gl = gl;
     this.prog = p;
-    for (const n of ['uF', 'uRamp', 'uMode', 'uLampOn', 'uLight', 'uView', 'uGrid', 'uLamp', 'uLampC', 'uCell', 'uT', 'uS', 'uSoft', 'uBass', 'uCaus']) this.u.set(n, gl.getUniformLocation(p, n));
+    for (const n of ['uF', 'uRamp', 'uMode', 'uLampOn', 'uLight', 'uView', 'uGrid', 'uLamp', 'uLampC', 'uCell', 'uT', 'uS', 'uSoft', 'uBass', 'uCaus', 'uMat', 'uSky', 'uRelief', 'uRim', 'uAO', 'uRimC', 'uSkyA', 'uSkyB']) this.u.set(n, gl.getUniformLocation(p, n));
     const b = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -289,6 +394,14 @@ export class FieldGL {
     gl.uniform1f(u('uSoft'), P.soft);
     gl.uniform1f(u('uBass'), P.bass);
     gl.uniform1f(u('uCaus'), P.caustics);
+    gl.uniform1i(u('uMat'), P.mat);
+    gl.uniform1i(u('uSky'), P.sky);
+    gl.uniform1f(u('uRelief'), P.relief);
+    gl.uniform1f(u('uRim'), P.rim);
+    gl.uniform1f(u('uAO'), P.ao);
+    gl.uniform3f(u('uRimC'), P.rimC[0], P.rimC[1], P.rimC[2]);
+    gl.uniform3f(u('uSkyA'), P.skyA[0], P.skyA[1], P.skyA[2]);
+    gl.uniform3f(u('uSkyB'), P.skyB[0], P.skyB[1], P.skyB[2]);
     gl.disable(gl.BLEND);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);

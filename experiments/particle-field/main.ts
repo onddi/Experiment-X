@@ -8011,6 +8011,10 @@ const SUBSTANCES = new Set([...FIELD_STYLES, 'glass', 'sand']);
 const LIGHT_TINTS: Record<string, [number, number, number]> = { white: [1, 1, 1], warm: [1.08, 0.9, 0.7], cool: [0.72, 0.88, 1.12], rose: [1.1, 0.72, 0.86], mint: [0.7, 1.08, 0.88], gold: [1.12, 0.92, 0.5] };
 // Where Light & material's light was last frame (0..1, y up), for the lit spheres and surfaces.
 let lastLightP: [number, number] = [0.12, 0.92];
+// Liquid, Lava, Ferrofluid and Smoke drawn on the GPU light themselves with
+// the chosen material (the FX material pass stands aside for them).
+const FIELD_GPU = new Set(['liquid', 'lava', 'ferro', 'smoke']);
+const fieldLit = () => FIELD_GPU.has(settings.render) && !fieldGL.failed && !(settings.depth > 0);
 const fieldR = new FieldRender();
 const fieldGL = new FieldGL();
 let substWas = '';
@@ -8039,6 +8043,11 @@ function drawSubstance(style: string, s: number, light: boolean) {
       const lc = LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white;
       fieldR.lamp = [lastLightP[0] * w, (1 - lastLightP[1]) * h, lc[0], lc[1], lc[2]];
     } else fieldR.lamp = null;
+    {
+      const on = settings.partMaterial !== 'off' && gpuFx.ok;
+      const sp = skyParams();
+      fieldR.look = { mat: on ? Math.max(0, MATERIALS.indexOf(settings.partMaterial)) : 0, relief: settings.lightRelief, rim: on ? settings.rimAmt : 0, rimC: LIGHT_TINTS[settings.rimTint] ?? LIGHT_TINTS.cool, ao: on ? settings.aoAmt : 0, sky: sp.sky === 1 ? 1 : 0, skyA: sp.skyA, skyB: sp.skyB };
+    }
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
     for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
@@ -8377,7 +8386,7 @@ let lightNoteT = 0;
 let burnEnv = 0;
 let burnAt = 0;
 let lightNoteX = 0;
-function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lightP' | 'relief' | 'lightC' | 'rimC' | 'rim' | 'ao' | 'shadow' | 'floor' | 'mask'> {
+function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lit' | 'lightP' | 'relief' | 'lightC' | 'rimC' | 'rim' | 'ao' | 'shadow' | 'floor' | 'mask'> {
   const S = settings;
   let lp: [number, number] = S.lightFrom === 'finger' ? [fx, fy] : S.lightFrom === 'top' ? [0.5, 1.15] : S.lightFrom === 'circle' ? [0.5 + Math.cos(t * 0.4) * 0.6, 0.5 + Math.sin(t * 0.4) * 0.6] : [0.1, 1.05];
   // Your hand (index fingertip) or face (nose) holds the light; until the camera finds it, your finger does.
@@ -8398,8 +8407,8 @@ function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'mate
   lastLightP = lp;
   // Marbles on the GPU are real spheres, already shaded from this light; the
   // material pass would emboss them a second time, so it stands aside.
-  const ownLight = S.render === 'marbles' && !!glr;
-  return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+  const ownLight = (S.render === 'marbles' && !!glr) || fieldLit();
+  return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lit: S.partMaterial !== 'off', lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: fieldLit() ? 0 : S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
 }
 // The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
 function maskSync() {

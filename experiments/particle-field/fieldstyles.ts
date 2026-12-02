@@ -5,7 +5,7 @@
 // nearest each particle. The grid is drawn scaled up with smoothing, so
 // edges stay soft at a fraction of the cost of full resolution.
 
-import type { FieldGL, GpuFieldStyle } from './fieldgl.ts';
+import type { FieldGL, FieldGLParams, GpuFieldStyle } from './fieldgl.ts';
 type Rgb = readonly [number, number, number] | number[];
 /** What Frost draws its crystals with: the 2D context, or the GPU pen that acts like one. */
 export type FieldPen = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'arc' | 'stroke' | 'fill'> & {
@@ -99,6 +99,8 @@ export class FieldRender {
   dpr = 1;
   /** Liquid's caustics, 0..1 (GPU only). */
   causticAmt = 0;
+  /** Light & material for the GPU surfaces (see FieldGLParams). */
+  look: Pick<FieldGLParams, 'mat' | 'relief' | 'rim' | 'rimC' | 'ao' | 'sky' | 'skyA' | 'skyB'> = { mat: 0, relief: 0.5, rim: 0, rimC: [1, 1, 1], ao: 0, sky: 0, skyA: [0, 0, 0], skyB: [0, 0, 0] };
   private pack = new Float32Array(0);
   /** Light & material's light (CSS px, and its colour), or null for the usual lamp at the top left. */
   lamp: [number, number, number, number, number] | null = null;
@@ -1193,7 +1195,7 @@ export class FieldRender {
         this.gpu!.setRamp(stops, (v) => ramp(stops, v, [0, 0, 0]));
       }
     }
-    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp });
+    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp, ...this.look });
   }
 
   // Liquid: where the field passes a level it's a surface, lit from the top
