@@ -149,6 +149,22 @@ export function mountFeed(stage: HTMLElement, api: FeedApi) {
     e.preventDefault();
   }, true);
 
+  // The buttons fade after a few quiet seconds, never mid-gesture or while a
+  // caption shows. A touch, mouse move or key brings them back; while hidden
+  // they let touches through to the field.
+  const IDLE_MS = 3500;
+  let idleTimer = 0;
+  function wake() {
+    bar.classList.remove('idle');
+    clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(() => {
+      if (down || waitTimer || cap.classList.contains('on')) return wake();
+      bar.classList.add('idle');
+    }, IDLE_MS);
+  }
+  for (const ev of ['pointerdown', 'pointermove', 'keydown'] as const) window.addEventListener(ev, wake, { capture: true, passive: true });
+  wake();
+
   // First visit: the gestures, once.
   try {
     if (!localStorage.getItem('pf-feed-hint')) {
