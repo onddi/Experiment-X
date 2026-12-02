@@ -1,4 +1,5 @@
-import { TOP_LAYER, LAYER_ROLE } from './layerboot.ts';
+import { TOP_LAYER, LAYER_ROLE, FEED } from './layerboot.ts';
+import { mountFeed } from './feed.ts';
 import { fillPattern, FILL_PATTERNS, PATTERN_FORM, PATTERN_VARY, patternArms, isFillPattern } from './patterns.ts';
 import './style.css';
 import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
@@ -457,6 +458,8 @@ const SND_MEM_KEY = 'particle-field:sound-layer-levels';
 const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
 const SND_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 let sndOn = false;
+// Feed's Mute: the sound sleeps, so nothing plays and nothing moves the field.
+let feedQuiet = false;
 const sndHitQ: number[] = [];
 let sndThump = 0;
 let sndBorn = 0;
@@ -22087,7 +22090,7 @@ function toggleSong() {
   refresh();
 }
 function soundTick(dt: number) {
-  sndOn = settings.sndVol > 0;
+  sndOn = settings.sndVol > 0 && !feedQuiet;
   if (sndOn && snd && !document.hidden && !paused) {
     sndSlow = dt >= 0.2 ? sndSlow + dt : Math.max(0, sndSlow - dt * 2);
     if (sndSlow > 3) {
@@ -26903,3 +26906,26 @@ setTimeout(() => {
     idle(() => void import('./soundview.ts').catch(() => {}));
   });
 }, 1500);
+
+// Feed (experiments/particle-feed): only Shuffle and Mute. Every visit opens on
+// a new scene and a new song.
+if (FEED && !TOP_LAYER) {
+  mountFeed(document.querySelector<HTMLElement>('.stage')!, {
+    both: () => shuffleSound(true),
+    sound: () => shuffleSound(false),
+    visuals: () => shuffle(),
+    muted: () => feedQuiet || sndMuted(),
+    setMuted: (on) => {
+      feedQuiet = on;
+      if (!on && sndMute) {
+        sndMute = false;
+        try {
+          localStorage.removeItem(MUTE_KEY);
+        } catch {
+          // Fine without.
+        }
+      }
+    },
+  });
+  setTimeout(() => shuffleSound(true), 300);
+}
