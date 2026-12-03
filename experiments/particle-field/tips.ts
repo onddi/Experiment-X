@@ -178,7 +178,6 @@ export const TIPS: Record<string, string> = {
   emitOut: 'Particles shoot away from the emitter’s centre.',
   // Motion
   count: 'How many particles there are. More looks richer but costs speed.',
-  gpuSwarm: 'Adds up to a million more particles that move and draw on the graphics chip. They follow the flow, the music, your finger, waves and wells, but not shapes or obstacles. Up to a quarter million on a phone.',
   speed: 'How fast everything moves.',
   friction: 'How quickly particles slow down. High feels thick, low feels slippery.',
   jitter: 'A small random shake on every particle.',

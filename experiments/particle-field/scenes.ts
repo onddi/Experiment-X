@@ -465,13 +465,6 @@ const GPU_FIELDS: [string, Partial<Settings>][] = [
   ['Deep field', { ...CLEAN, count: 1600, size: 2.2, sizeVar: 0.5, render: 'glow', flow: 0.2, flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0, friction: 0.04, jitter: 0.02, palette: 'cosmic', colorBy: 'depth', glow: true, depth: 1, depthParallax: 0.6, depthSoft: 0.9, depthFocus: 0.6, depthOrbit: 0.25, gfxBloom: 0.9, gfxSpread: 0.6, pointerMode: 'repel', radius: 160, force: 0.4 }],
 ];
 PRESETS.push(...GPU_FIELDS);
-// GPU swarm: hundreds of thousands of extra particles moved on the graphics chip.
-const GPU_SWARMS: [string, Partial<Settings>][] = [
-  ['Million stars', { ...CLEAN, count: 600, size: 1.6, render: 'dots', flow: 1, flowType: 'vortex', flowScale: 0.004, flowSpeed: 0.1, speed: 0.6, trail: 0, friction: 0.03, jitter: 0.02, palette: 'cosmic', colorBy: 'palette', glow: true, gpuSwarm: 0.55, gfxBloom: 0.3, pointerMode: 'repel', radius: 160, force: 0.5 }],
-  ['Silk sea', { ...CLEAN, count: 1200, size: 1.6, render: 'dots', flow: 1, flowType: 'curl', flowScale: 0.0025, flowSpeed: 0.08, speed: 0.7, trail: 0.5, friction: 0.04, jitter: 0.01, palette: 'aurora', colorBy: 'speed', glow: true, gpuSwarm: 0.7, pointerMode: 'vortex', radius: 180, force: 0.5 }],
-  ['Dust storm', { ...CLEAN, count: 1000, size: 1.8, render: 'dots', flow: 1.2, flowType: 'wind', flowScale: 0.002, flowSpeed: 0.12, speed: 0.9, trail: 0.2, friction: 0.04, jitter: 0.05, palette: 'ocean', colorBy: 'palette', glow: true, gpuSwarm: 0.6, pointerMode: 'repel', radius: 200, force: 0.6 }],
-];
-PRESETS.push(...GPU_SWARMS);
 
 // Preset families: each built around one engine feature (see the proposal doc).
 export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world';
@@ -487,7 +480,7 @@ for (const [fam, names] of [
   ['words', 'Hello, Marquee, Neon sign, Typewriter, Smoke writing, Shatter, Glyph word, Dot matrix, Breathing word'],
   ['patterns', 'Sunflower, Lattice, Halo, Mandala, Pond, Portrait, Honeycomb, Spiral arms, Maze runner, Ripple tank, Checkerboard, Sunburst'],
   ['camera', 'Face mesh, Glow face, Live sketch, Two faces, Silhouette, Portrait colours, Deep face, Breath, Hand play, Hand swirl, Light painting, Smoke drawing, Neon graffiti, Finger sparks, Hand magnets, Force field, Gesture DJ, Stretch, Hand skeleton, Throw, Finger paint, Flame head, Crying rainbow, Laser eyes, Wizard beard, Angel halo, Crown, Singer, Eye contact, Dancer, Arm sweep, Rain on me, Twins'],
-  ['currents', 'Million stars, Silk sea, Dust storm, Drift, Silk, Dusk, Ink, Prism, Neon storm, Silk ribbons, Heat, Marbled paper, Northern lights, Sumi ink'],
+  ['currents', 'Drift, Silk, Dusk, Ink, Prism, Neon storm, Silk ribbons, Heat, Marbled paper, Northern lights, Sumi ink'],
   ['weather', 'Snowfall, Embers, Fireflies, Bubbles, Rainstorm, Sandstorm, Pollen'],
   ['swarms', 'Starlings, Marbles, School of fish, Midges, Crowd, Reef'],
   ['fountains', 'Campfire, Pulse rings, Waterfall, Sparkler, Confetti, Fireworks, Geyser, Fountain ring, Edge light'],
@@ -872,4 +865,3 @@ Object.assign(ADDED, Object.fromEntries(SHOWCASE.map(([n]) => [n, '2026-12-01T12
 Object.assign(ADDED, Object.fromEntries(SURFACES.map(([n]) => [n, '2026-12-02T23:00'])));
 Object.assign(ADDED, Object.fromEntries(MATERIAL_SURFACES.map(([n]) => [n, '2026-12-03T01:00'])));
 Object.assign(ADDED, Object.fromEntries(GPU_FIELDS.map(([n]) => [n, '2026-12-03T02:00'])));
-Object.assign(ADDED, Object.fromEntries(GPU_SWARMS.map(([n]) => [n, '2026-12-03T21:00'])));
