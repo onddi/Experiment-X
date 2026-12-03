@@ -31,6 +31,7 @@ import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, hslToRgb, type Rgb } from './palette.ts';
+import { GpuSwarm, FLOW_IDS } from './gpuswarm';
 
 // --- settings ----------------------------------------------------------------
 
@@ -234,6 +235,12 @@ let dpr = 1;
 // Most particles the Count slider offers: more with the WebGL renderer
 // (shuffles stay capped lower). The Density macro may go a little past it.
 const MAX_COUNT = new URLSearchParams(location.search).get('renderer') === '2d' ? 8000 : 500000;
+// GPU swarm: extra particles that live on the graphics chip. Phones get a
+// quarter of a desktop's million.
+const gpuSw = new GpuSwarm();
+const SWARM_MAX = matchMedia('(pointer: coarse)').matches || Math.min(screen.width, screen.height) < 600 ? 250000 : 1000000;
+const swarmCount = (v = settings.gpuSwarm) => Math.round((v * v * SWARM_MAX) / 1000) * 1000;
+const kfmt = (v: number) => (v >= 1e6 ? `${(v / 1e6).toFixed(v % 1e6 ? 1 : 0)}M` : `${Math.round(v / 1000)}k`);
 // The particle count with the Density macro applied.
 const countNow = () => {
   const c = settings.count * densityK;
@@ -1652,6 +1659,39 @@ function step(dt: number) {
       if (!dead[i] && span[i] <= 0) span[i] = age[i] + FADE_OUT;
     }
   }
+  const swN = swarmCount();
+  if (swN > 0) {
+    const wv: number[] = [];
+    for (const v of waves) {
+      if (v.kind === 'sweep' || wv.length >= 56) continue;
+      const kind = v.kind === 'ripple' ? 1 : v.kind === 'implode' ? 2 : v.kind === 'twist' ? 3 : 0;
+      wv.push(v.x, v.y, v.r, v.width, v.life * v.force, kind, v.dir);
+    }
+    const wl: number[] = [];
+    for (const p of wellsNow.slice(0, 4)) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
+    gpuSw.step(swN, {
+      w, h, dt,
+      flowType: FLOW_IDS[settings.flowType] ?? 2,
+      flow: flowNow,
+      flowScale: settings.flowScale,
+      tt: t * settings.flowSpeed,
+      fk: [fk.x1, fk.y1, fk.x2, fk.y2],
+      tick: tickNow,
+      speed: speedNow,
+      damp,
+      jitter: jitterNow,
+      windX, windY,
+      gravX: swayF,
+      gravY: gravNow * 0.05,
+      kick, swirl, tension,
+      ptr: [pointer.x, pointer.y, radius, force, usePointer ? (pointerMode === 'repel' ? 1 : pointerMode === 'attract' ? 2 : 3) : 0],
+      waves: wv,
+      wells: wl,
+      wellF, wellReach,
+      edges: settings.edges === 'bounce' ? 1 : settings.edges === 'enter' ? 2 : 0,
+      renew: (Math.max(0.15, settings.renew) * dt) / 1200,
+    }, t);
+  } else if (gpuSw.count) gpuSw.free();
   for (let i = 0; i < n; i++) {
     if (dead[i]) continue;
     age[i] += dt;
@@ -9718,6 +9758,23 @@ function draw() {
     }
   }
   ctx.globalAlpha = 1;
+  if (swarmCount() > 0) {
+    // The GPU swarm, drawn straight from its textures; laid on like the particles.
+    // Thinner as they crowd, so a million reads as fine dust rather than a wash.
+    const dens = gpuSw.count / Math.max(1, w * h);
+    const sw = gpuSw.draw(w, h, dpr, { size: Math.max(1, s * 0.45), alpha: Math.min(light ? 0.6 : 0.5, (0.18 / Math.max(0.01, dens)) * (1 - trailNow * 0.6)), add: !light, pal: shadeRgb, colorBy: settings.colorBy === 'speed' ? 1 : 0 });
+    if (sw) {
+      if (glOnly) {
+        glTake2d(glBlend());
+        glr!.layer(sw, light ? 'over' : 'add');
+      } else {
+        const op = ctx.globalCompositeOperation;
+        ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+        ctx.drawImage(sw, 0, 0, w, h);
+        ctx.globalCompositeOperation = op;
+      }
+    }
+  }
   if (glr?.pending) {
     glr.blend = glBlend();
     // Lit spheres take Light & material's light when it's on, else a lamp at the top left.
@@ -11749,11 +11806,12 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Hold 1–8 and scroll, swipe or move the mouse to turn knob A–H. Tap the key alone to open its slider.', show: () => settings.numberKeys === 'knobs' },
 
   { kind: 'section', id: 'look', label: 'Style', tab: 'look',
-    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+    lock: ['render', 'mixStyles', 'count', 'gpuSwarm', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
     summary: () => `${label(RENDERS, settings.render)}, ${settings.count.toLocaleString()}` },
   { kind: 'select', key: 'render', label: 'Style', options: RENDERS },
   { kind: 'multi', key: 'mixStyles', label: 'Mix of', options: MIXABLE, show: () => settings.render === 'mixed' },
   { kind: 'range', key: 'count', label: 'Count', min: 1, max: MAX_COUNT, step: 1 },
+  { kind: 'range', key: 'gpuSwarm', label: 'GPU swarm', min: 0, max: 1, step: 0.01, format: (v) => (v === 0 ? 'off' : `+${kfmt(swarmCount(v))}`), show: () => !gpuSw.failed },
   { kind: 'range', key: 'fieldSoft', label: 'Softness', min: 0, max: 1, step: 0.01, format: pct, show: () => SUBSTANCES.has(settings.render) && settings.render !== 'sand' },
   { kind: 'buttons', buttons: [['Choose a sprite, sheet or GIF…', () => spriteInput.click()], ['Use the butterfly', () => spriteUse(null)]], show: isSprite },
   { kind: 'range', key: 'spriteScale', label: 'Sprite size', min: 1, max: 12, step: 0.5, format: (v) => `${v.toFixed(1)}×`, show: isSprite },
@@ -15317,7 +15375,7 @@ const afterShow: (() => void)[] = [];
 // Fine-tune. Cards with 4 or fewer settings show everything.
 const ESSENTIALS: Record<string, (keyof Settings)[]> = {
   transitions: ['morph', 'beatSnap'],
-  look: ['render', 'mixStyles', 'count', 'size', 'trail', 'glow', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+  look: ['render', 'mixStyles', 'count', 'gpuSwarm', 'size', 'trail', 'glow', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
   colour: ['palette', 'colorBy', 'customColors', 'palSat', 'palLight', 'palBg'],
   shape: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'shapeSolid', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'drawOutline', 'shapeSpin', 'imageMode', 'imageRate', 'imageJump', 'shapeSize', 'homeStrength'],
   life: ['lifespan', 'emitter', 'launchSpeed'],

@@ -499,6 +499,8 @@ export interface Settings {
   trail: number;
   fieldSoft: number;
   glow: boolean;
+  /** Extra particles moved and drawn on the GPU (0 off, 1 the device's most). */
+  gpuSwarm: number;
   palette: Palette;
   colorBy: ColorBy;
   customColors: string;
@@ -1217,6 +1219,7 @@ export const DEFAULTS: Settings = {
   trail: 0.75,
   fieldSoft: 0.5,
   glow: false,
+  gpuSwarm: 0,
   palette: 'aurora',
   colorBy: 'palette',
   customColors: '#2b6cff,#9b5cff,#ff4fa3',
