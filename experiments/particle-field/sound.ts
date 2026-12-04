@@ -520,6 +520,8 @@ export interface SoundParams {
   bassSound: BassSound;
   bassTone: number; // -1 dark … 1 bright
   bassShape?: [snap: number, res: number, grit: number, decay: number, width: number]; // each -1 … 1, 0 = the sound as it comes
+  kitShape?: [kickTune: number, kickLen: number, snareTune: number, snap: number, hats: number, room: number]; // each -1 … 1, 0 = the kit as it comes
+  crunch?: number; // 0 … 1: the drums squashed and saturated together
   bassMove?: number; // 0 root only … 1 octave jumps, fifths and passing notes
   bassPattern?: 'beat' | 'hold' | 'pump' | 'walk' | 'arp' | 'offbeat';
   bassWalk?: number; // how often it steps into the next chord
@@ -633,6 +635,7 @@ const TICK_PATS: Record<string, (s: number, dens: number) => number> = {
 };
 const tickLevel = (p: string, s: number, dens: number) => (TICK_PATS[p] ?? TICK_PATS.eighths)(s, dens);
 // How loud each drum of a beat sits.
+const KIT_FLAT = [0, 0, 0, 0, 0, 0] as const;
 const ROW_GAIN: Record<DrumRow, number> = { k: 1, s: 0.85, c: 0.85, h: 0.5, o: 0.5, r: 0.7, p: 0.7, t: 0.8, y: 0.6 };
 const ROWS = 8;
 
@@ -788,6 +791,16 @@ export class ParticleSound {
   private ctx: AudioContext;
   private master: GainNode;
   private dry: GainNode;
+  // The drums' own bus (Crunch): straight into dry until Crunch is up.
+  private drumBus: GainNode;
+  private crunchAt = -1;
+  private crunchNodes: AudioNode[] = [];
+  // While a drum hit is being made: its row, and how hard it's hit (0 … ~1.2).
+  private hitRow: DrumRow | null = null;
+  private hitVel = 1;
+  private drumK = 1; // a full-strength hit's level right now (Drums, and quieter under music)
+  // The open hat still ringing, so a closed one can choke it.
+  private openHat: { g: GainNode; t: number; end: number } | null = null;
   private wet: GainNode;
   private noise: AudioBuffer;
   // Struck and bass voices still sounding, by the time each one ends. Counted from
@@ -1016,6 +1029,8 @@ export class ParticleSound {
     this.chainEnd = this.lowShelf;
     this.dry = ctx.createGain();
     this.dry.connect(this.master);
+    this.drumBus = ctx.createGain();
+    this.drumBus.connect(this.dry);
     const verb = (this.verb = ctx.createConvolver());
     verb.buffer = this.impulse(2.8);
     this.wet = ctx.createGain();
@@ -1110,6 +1125,7 @@ export class ParticleSound {
   set(p: SoundParams) {
     this.p = p;
     const t = this.ctx.currentTime;
+    this.crunchSet(p.crunch ?? 0);
     this.master.gain.setTargetAtTime(p.vol * 0.9, t, 0.08);
     this.wet.gain.setTargetAtTime(p.reverb * 0.8, t, 0.1);
     this.dry.gain.setTargetAtTime(1 - p.reverb * 0.35, t, 0.1);
@@ -2125,8 +2141,40 @@ export class ParticleSound {
     return b;
   }
 
+  // Crunch: the drums together through a fast compressor and saturation, the
+  // way a sampler or a hot drum bus squashes them. Rebuilt when it changes.
+  private crunchSet(c: number) {
+    c = Math.round(c * 20) / 20;
+    if (c === this.crunchAt) return;
+    this.crunchAt = c;
+    const ctx = this.ctx;
+    this.drumBus.disconnect();
+    for (const n of this.crunchNodes) n.disconnect();
+    this.crunchNodes = [];
+    if (c <= 0) {
+      this.drumBus.connect(this.dry);
+      return;
+    }
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -10 - c * 22;
+    comp.ratio.value = 3 + c * 9;
+    comp.attack.value = 0.003 + (1 - c) * 0.01;
+    comp.release.value = 0.08;
+    comp.knee.value = 6;
+    const ws = ctx.createWaveShaper();
+    ws.curve = satCurve(1 + Math.round(c * 30) / 10);
+    ws.oversample = '2x';
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 16000 - c * 7000;
+    const mk = ctx.createGain();
+    mk.gain.value = 1 + c * 0.35;
+    this.drumBus.connect(comp).connect(ws).connect(lp).connect(mk).connect(this.dry);
+    this.crunchNodes = [comp, ws, lp, mk];
+  }
+
   private send(node: AudioNode, wet = 1, echo = true) {
-    node.connect(this.dry);
+    node.connect(this.hitRow ? this.drumBus : this.dry);
     if (echo && this.echoIn && this.p.echo > 0) node.connect(this.echoIn);
     if (wet === 1) node.connect(this.wet);
     else {
@@ -3451,6 +3499,27 @@ export class ParticleSound {
       f1 *= p;
       decay *= 1 + (Math.random() - 0.5) * 0.2 * hum;
     }
+    const r = this.hitRow;
+    if (r) {
+      // A harder hit starts higher and rings a little longer; a ghost note is duller.
+      const v = this.hitVel;
+      f0 *= 1 + 0.1 * (v - 1);
+      decay *= 1 + 0.15 * (v - 1);
+      // Kit shape.
+      const [kt, kl, st, , hl, room] = this.p.kitShape ?? KIT_FLAT;
+      if (r === 'k') {
+        const p = 2 ** (kt * 0.5);
+        f0 *= p;
+        f1 *= p;
+        decay *= 2 ** (kl * 1.3);
+        drop *= 2 ** (kl * 0.5);
+      } else if (r === 's' || r === 'c') {
+        const p = 2 ** (st * 0.5);
+        f0 *= p;
+        f1 *= p;
+      } else if (r === 'h' || r === 'o') decay *= 2 ** (hl * 1.2);
+      wet = Math.min(1.5, wet * 2 ** (room * 1.6) + Math.max(0, room) * 0.05);
+    }
     const o = ctx.createOscillator();
     o.type = type;
     o.frequency.setValueAtTime(f0, t);
@@ -3477,6 +3546,24 @@ export class ParticleSound {
       decay *= 1 + (Math.random() - 0.5) * 0.25 * hum;
       amp *= 1 + (Math.random() - 0.5) * 0.2 * hum;
     }
+    const r = this.hitRow;
+    if (r) {
+      // A harder hit is brighter and fuller and rings longer; a ghost note is a soft, dull tap.
+      const v = this.hitVel;
+      f *= 1 + (type === 'highpass' ? 0.3 : 0.4) * (v - 1);
+      decay *= 1 + 0.2 * (v - 1);
+      // Kit shape.
+      const [, , st, snap, hl, room] = this.p.kitShape ?? KIT_FLAT;
+      if (r === 's' || r === 'c') {
+        f *= 2 ** (st * 0.3);
+        amp *= 2 ** (snap * 0.8);
+        decay *= 2 ** (snap * 0.6);
+      } else if (r === 'h' || r === 'o') {
+        decay *= 2 ** (hl * 1.2);
+        f *= 2 ** (hl * 0.4);
+      }
+      wet = Math.min(1.5, wet * 2 ** (room * 1.6) + Math.max(0, room) * 0.05);
+    }
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     const fl = ctx.createBiquadFilter();
@@ -3489,8 +3576,25 @@ export class ParticleSound {
     g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
     const pn = ctx.createStereoPanner();
     pn.pan.value = pan;
-    src.connect(fl).connect(g).connect(pn);
+    // A soft hit loses its top: a stick barely touching the head or the hats.
+    const soft = r && this.hitVel < 0.95 ? ctx.createBiquadFilter() : null;
+    if (soft) {
+      soft.type = 'lowpass';
+      soft.frequency.value = 2500 + 17500 * this.hitVel ** 1.5;
+      soft.Q.value = 0.5;
+      src.connect(fl).connect(soft).connect(g).connect(pn);
+    } else src.connect(fl).connect(g).connect(pn);
     this.send(pn, wet, false);
+    // Hat choke: a closed hat stops an open one, as on a real pair of hats.
+    if (r === 'o') this.openHat = { g, t, end: t + attack + decay };
+    else if (r === 'h' && this.openHat) {
+      const o = this.openHat;
+      if (t > o.t && t < o.end && 'cancelAndHoldAtTime' in o.g.gain) {
+        o.g.gain.cancelAndHoldAtTime(t);
+        o.g.gain.setTargetAtTime(0.0001, t, 0.012);
+      }
+      if (t > o.t) this.openHat = null;
+    }
     src.start(t, Math.random() * 0.7, attack + decay + 0.02);
     src.onended = () => pn.disconnect();
   }
@@ -3852,6 +3956,17 @@ export class ParticleSound {
   }
 
   private hit(r: DrumRow, k: number, when: number, down = 0) {
+    // How hard, against a full-strength hit on this row at this level (1: as
+    // before; a full hit sounds exactly as the kit always did).
+    this.hitVel = Math.max(0.2, Math.min(1.3, k / Math.max(0.02, this.drumK * ROW_GAIN[r])));
+    this.hitRow = r;
+    try {
+      this.hitNow(r, k, when, down);
+    } finally {
+      this.hitRow = null;
+    }
+  }
+  private hitNow(r: DrumRow, k: number, when: number, down: number) {
     switch (r) {
       case 'k': return this.kick(k, when);
       case 's': return this.snare(k, when);
@@ -4006,7 +4121,7 @@ export class ParticleSound {
     const bs = this.bs;
     if (this.p.drums > 0) {
       if (bs.crash) this.crash(1, 0);
-      this.kick(1, 0);
+      this.hit('k', 1, 0);
     }
     this.padSwell = 1;
     this.beatSwap = true;
@@ -4468,15 +4583,15 @@ export class ParticleSound {
           const v = (0.25 + 0.6 * bu) * P.drums;
           this.cur = 'drums';
           if (bs.roll === 'snare') {
-            this.snare(v, 0);
-            if (bu > 0.85 && bs.fast === 4) this.snare(v * 0.8, sd / 2);
+            this.hit('s', v, 0);
+            if (bu > 0.85 && bs.fast === 4) this.hit('s', v * 0.8, sd / 2);
           } else if (bs.roll === 'hat') {
             // A trap hat roll: sixteenths, then triplets at the end.
-            this.hat(v * 0.7, 0, false);
-            if (ru > 0.66) (this.hat(v * 0.5, sd / 3, false), this.hat(v * 0.55, (sd * 2) / 3, false));
+            this.hit('h', v * 0.7, 0);
+            if (ru > 0.66) (this.hit('h', v * 0.5, sd / 3), this.hit('h', v * 0.55, (sd * 2) / 3));
           } else if (bs.roll === 'kick') {
             this.rolling = true;
-            this.kick(v * 1.1, 0);
+            this.hit('k', v * 1.1, 0);
             this.rolling = false;
           } else this.tom(v * 1.2, 0, Math.min(5, this.rollTom++ >> 1));
         }
@@ -4637,6 +4752,7 @@ export class ParticleSound {
       }
 
       this.stepNow = s;
+      this.drumK = P.drums * (fit ? 0.4 : 1);
       if (P.drums > 0 && P.groove) this.liveDrums(P, P.groove, tick, s, stepDur, P.drums * (fit ? 0.4 : 1), ed);
       else if (P.drums > 0 && B) this.beatDrums(P, B, tick, s, sw, stepDur, P.drums * (fit ? 0.4 : 1), e, onKick, ed);
       // Drums: the beat comes from the field. Particles low in this column
@@ -4657,9 +4773,9 @@ export class ParticleSound {
         if (mv === 'sparse') (kick &&= s % 8 === 0), (snare &&= s === 12), (hat &&= s % 4 === 2);
         else if (mv === 'hats') (kick = snare = false), (hat ||= live && s % 4 === 2);
         else if (mv === 'busy') (hat ||= live), (kick ||= live && s === 14 && Math.random() < 0.5);
-        if (kick) (this.gridNow[s] = 1), this.kick(k * (s === 0 ? 1 : 0.8), sw);
-        if (snare) (this.gridNow[16 + s] = 1), this.snare(k * (0.6 + Math.min(0.4, mid / (m2 * 4))), sw + late(0.012));
-        if (hat) (this.gridNow[32 + s] = 1), this.hat(k * accent * (s % 4 === 0 ? 0.5 : 0.32) * (0.6 + e * 0.6), sw + late(0.012), s === 14 && e > 0.5);
+        if (kick) (this.gridNow[s] = 1), this.hit('k', k * (s === 0 ? 1 : 0.8), sw);
+        if (snare) (this.gridNow[16 + s] = 1), this.hit('s', k * (0.6 + Math.min(0.4, mid / (m2 * 4))), sw + late(0.012));
+        if (hat) (this.gridNow[32 + s] = 1), this.hit(s === 14 && e > 0.5 ? 'o' : 'h', k * accent * (s % 4 === 0 ? 0.5 : 0.32) * (0.6 + e * 0.6), sw + late(0.012));
       }
     }
 

@@ -433,6 +433,13 @@ Object.assign(TIPS, {
   sndNoteDrive: 'With no music coming in, the particle instruments’ notes drive your melody and voice reactions: mostly note colour and glow. The sound ignores motion its own instruments cause, so the two never chase each other.',
   // Sound: drums and pads
   sndKickPunch: 'Adds a deep, slightly driven thump under the kit’s kick, and ducks the bass and pad on it.',
+  sndKickTune: 'Tunes the kit’s kick down or up, up to half an octave. The middle is the kit as it comes.',
+  sndKickLen: 'How long the kick rings: left a tight knock, right a long boom.',
+  sndSnareTune: 'Tunes the snare (and clap) down for a fat thud or up for a tight crack.',
+  sndSnap: 'The snare’s rattle: left mostly drum, right a loud, long sizzle of snares.',
+  sndHats: 'Hi-hats: left short and dark, right long and bright. A closed hat always cuts off a ringing open one.',
+  sndRoom: 'How much room the drums sit in: left dry and close, right a big room.',
+  sndCrunch: 'Squashes and saturates the drums together, like a hot drum bus or an old sampler: punchier, dustier, louder ghost notes. Harder hits are always brighter and fuller than soft ones.',
   sndMove: 'With no music coming in, the particle drums play your Music reactions, so the field moves with the beat you hear.',
   sndPadPump: 'The pad ducks on each kick and swells back, the classic sidechain pump.',
   sndPadHold: 'Keeps the pad playing softly when the field is still, instead of fading to silence.',

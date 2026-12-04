@@ -257,6 +257,14 @@ export interface Settings {
   sndGlue: number;
   sndLowEnd: number;
   sndKickPunch: number;
+  /** Kit shape, each -1 … 1 (0: the kit as it comes), and Crunch 0 … 1. */
+  sndKickTune: number;
+  sndKickLen: number;
+  sndSnareTune: number;
+  sndSnap: number;
+  sndHats: number;
+  sndRoom: number;
+  sndCrunch: number;
   sndSub: number;
   sndTape: number;
   sndGrid: string;
@@ -974,6 +982,13 @@ export const DEFAULTS: Settings = {
   sndGlue: 0,
   sndLowEnd: 0,
   sndKickPunch: 0,
+  sndKickTune: 0,
+  sndKickLen: 0,
+  sndSnareTune: 0,
+  sndSnap: 0,
+  sndHats: 0,
+  sndRoom: 0,
+  sndCrunch: 0,
   sndSub: 0,
   sndTape: 0,
   sndGrid: '',
