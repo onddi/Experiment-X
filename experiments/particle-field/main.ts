@@ -24037,8 +24037,11 @@ function closeSceneSheet() {
 // Desktop: drag the sheet by its grip or its title to anywhere on the screen
 // (remembered); double-click the grip to put it back over the bar.
 const SHEET_POS_KEY = 'pf-scene-sheet-pos';
+// Smallest the sheet resizes to: the top row and a few rows of the list.
+const SHEET_MIN_W = 340;
+const SHEET_MIN_H = 260;
 function sheetDrag(el: HTMLElement) {
-  if (matchMedia('(max-width: 720px)').matches) return;
+  if (matchMedia('(max-width: 720px)').matches) return sheetPhoneHeight(el);
   const grip = document.createElement('div');
   grip.className = 'ss-grip';
   grip.title = 'Drag to move · double-click to put it back';
@@ -24053,7 +24056,12 @@ function sheetDrag(el: HTMLElement) {
   };
   try {
     const p = JSON.parse(localStorage.getItem(SHEET_POS_KEY) ?? 'null');
-    if (p) requestAnimationFrame(() => place(p.x, p.y));
+    // The kept width first, so a sheet at the right edge comes back where it was.
+    const z = JSON.parse(localStorage.getItem('pf-scene-sheet-size') ?? 'null');
+    if (p) requestAnimationFrame(() => {
+      if (z?.w) el.style.width = `${z.w}px`;
+      place(p.x, p.y);
+    });
   } catch {}
   let st: { dx: number; dy: number } | null = null;
   const down = (e: PointerEvent) => {
@@ -24092,50 +24100,106 @@ function sheetDrag(el: HTMLElement) {
     el.classList.remove('moved');
   };
   grip.addEventListener('dblclick', reset);
-  // Resize from the bottom-right corner (remembered); it pins the sheet where it is first.
+  // Resize from any edge or corner (remembered). The bottom-right corner shows
+  // a grip; the other edges show a resize cursor. Double-click an edge for the
+  // usual size. Resizing pins the sheet where it is first.
   const SIZE_KEY = 'pf-scene-sheet-size';
   const corner = document.createElement('div');
   corner.className = 'ss-size';
-  corner.title = 'Drag to resize · double-click for the usual size';
+  corner.title = 'Drag an edge or corner to resize · double-click for the usual size';
   el.append(corner);
   const size = (wd: number, ht: number) => {
     const r = el.getBoundingClientRect();
-    wd = Math.max(340, Math.min(innerWidth - r.left - 8, wd));
+    wd = Math.max(SHEET_MIN_W, Math.min(innerWidth - r.left - 8, wd));
     // Clear of the bar at the bottom.
-    ht = Math.max(260, Math.min(innerHeight - r.top - 84, ht));
-    Object.assign(el.style, { width: `${wd}px`, height: `${ht}px` });
-    el.classList.add('sized');
-    return { w: wd, h: ht };
+    el.style.width = `${wd}px`;
+    // Folded, a width alone was kept: the height stays the usual one.
+    if (ht) {
+      ht = Math.max(SHEET_MIN_H, Math.min(innerHeight - r.top - 84, ht));
+      el.style.height = `${ht}px`;
+      el.classList.add('sized');
+    }
   };
   try {
     const z = JSON.parse(localStorage.getItem(SIZE_KEY) ?? 'null');
     if (z) requestAnimationFrame(() => size(z.w, z.h));
   } catch {}
-  let rs: { x: number; y: number; w: number; h: number } | null = null;
-  corner.addEventListener('pointerdown', (e) => {
+  // Which edges the pointer is on: 'n', 'se', … or '' (inside). Folded to one
+  // row, only the sides resize.
+  const EDGE = 6;
+  const CORNER = 16;
+  const edgeAt = (x: number, y: number) => {
+    const r = el.getBoundingClientRect();
+    const dl = x - r.left, dr = r.right - x, dt = y - r.top, db = r.bottom - y;
+    if (Math.min(dl, dr, dt, db) < 0) return '';
+    const tall = !el.classList.contains('mini');
+    const sideX = dl < CORNER ? 'w' : dr < CORNER ? 'e' : '';
+    const sideY = !tall ? '' : dt < CORNER ? 'n' : db < CORNER ? 's' : '';
+    if (sideX && sideY) return sideY + sideX;
+    if (tall && dt < EDGE) return 'n';
+    if (tall && db < EDGE) return 's';
+    if (dl < EDGE) return 'w';
+    if (dr < EDGE) return 'e';
+    return '';
+  };
+  let rs: { dir: string; x: number; y: number; r: DOMRect } | null = null;
+  el.addEventListener('pointermove', (e) => {
+    if (rs) {
+      const { dir, r } = rs;
+      const dx = e.clientX - rs.x, dy = e.clientY - rs.y;
+      let { left, top, width: w, height: h } = r;
+      const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+      if (dir.includes('e')) w = clamp(r.width + dx, SHEET_MIN_W, innerWidth - 8 - r.left);
+      if (dir.includes('w')) (w = clamp(r.width - dx, SHEET_MIN_W, r.right - 8)), (left = r.right - w);
+      if (dir.includes('s')) h = clamp(r.height + dy, SHEET_MIN_H, innerHeight - 84 - r.top);
+      if (dir.includes('n')) (h = clamp(r.height - dy, SHEET_MIN_H, r.bottom - 8)), (top = r.bottom - h);
+      Object.assign(el.style, { left: `${left}px`, top: `${top}px`, bottom: 'auto', transform: 'none', width: `${w}px` });
+      el.classList.add('moved');
+      // Open, the height is pinned too (the list fills it); folded to one row,
+      // only the width changes and any kept height waits for unfolding.
+      if (!el.classList.contains('mini')) {
+        el.style.height = `${h}px`;
+        el.classList.add('sized');
+      }
+      try {
+        localStorage.setItem(SHEET_POS_KEY, JSON.stringify({ x: left, y: top }));
+        localStorage.setItem(SIZE_KEY, JSON.stringify({ w, h: parseFloat(el.style.height) || null }));
+      } catch {}
+      return;
+    }
+    if (e.pointerType !== 'mouse' || el.classList.contains('dragging')) return;
+    const d = edgeAt(e.clientX, e.clientY);
+    if (d) el.dataset.rz = d;
+    else delete el.dataset.rz;
+  });
+  el.addEventListener('pointerleave', () => !rs && delete el.dataset.rz);
+  // Capture: an edge wins over whatever sits under it (the sticky top row too).
+  el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    const r0 = el.getBoundingClientRect();
-    place(r0.left, r0.top);
-    try { localStorage.setItem(SHEET_POS_KEY, JSON.stringify({ x: r0.left, y: r0.top })); } catch {}
-    rs = { x: e.clientX, y: e.clientY, w: r0.width, h: r0.height };
-    corner.setPointerCapture(e.pointerId);
+    const dir = edgeAt(e.clientX, e.clientY);
+    if (!dir) return;
+    rs = { dir, x: e.clientX, y: e.clientY, r: el.getBoundingClientRect() };
+    el.dataset.rz = dir;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('resizing');
     e.preventDefault();
     e.stopPropagation();
-  });
-  corner.addEventListener('pointermove', (e) => {
+  }, true);
+  const stop = () => {
     if (!rs) return;
-    const z = size(rs.w + e.clientX - rs.x, rs.h + e.clientY - rs.y);
-    try { localStorage.setItem(SIZE_KEY, JSON.stringify(z)); } catch {}
-  });
-  const stop = () => (rs = null);
-  corner.addEventListener('pointerup', stop);
-  corner.addEventListener('pointercancel', stop);
-  corner.addEventListener('dblclick', (e) => {
+    rs = null;
+    el.classList.remove('resizing');
+    delete el.dataset.rz;
+  };
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('dblclick', (e) => {
+    if (!edgeAt(e.clientX, e.clientY)) return;
     e.stopPropagation();
     try { localStorage.removeItem(SIZE_KEY); } catch {}
     Object.assign(el.style, { width: '', height: '' });
     el.classList.remove('sized');
-  });
+  }, true);
   // The sheet's own top edge (its padding above the row) drags too.
   el.addEventListener('pointerdown', (e) => {
     if (e.target === el && e.clientY - el.getBoundingClientRect().top < 22) down(e);
@@ -24144,6 +24208,43 @@ function sheetDrag(el: HTMLElement) {
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
   head.addEventListener('dblclick', reset);
+}
+// Phones: the sheet spans the width, so its top edge sets the height. Drag the
+// grip up or down (remembered); double-tap it for the usual height.
+const SHEET_PHONE_H_KEY = 'pf-scene-sheet-phone-h';
+function sheetPhoneHeight(el: HTMLElement) {
+  const grip = document.createElement('div');
+  grip.className = 'ss-grip';
+  grip.setAttribute('aria-hidden', 'true');
+  el.prepend(grip);
+  const set = (h: number) => {
+    h = Math.round(Math.max(Math.min(320, innerHeight * 0.4), Math.min(innerHeight - 48, h)));
+    el.style.height = `${h}px`;
+    el.classList.add('psized');
+    return h;
+  };
+  const h0 = Number(localStorage.getItem(SHEET_PHONE_H_KEY));
+  if (h0) set(h0);
+  let st: { y: number; h: number } | null = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (el.classList.contains('mini')) return;
+    st = { y: e.clientY, h: el.getBoundingClientRect().height };
+    grip.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!st) return;
+    const h = set(st.h - (e.clientY - st.y));
+    try { localStorage.setItem(SHEET_PHONE_H_KEY, String(h)); } catch {}
+  });
+  const up = () => (st = null);
+  grip.addEventListener('pointerup', up);
+  grip.addEventListener('pointercancel', up);
+  grip.addEventListener('dblclick', () => {
+    try { localStorage.removeItem(SHEET_PHONE_H_KEY); } catch {}
+    el.style.height = '';
+    el.classList.remove('psized');
+  });
 }
 function toggleSceneSheet() {
   if (sceneSheetEl) return closeSceneSheet();
