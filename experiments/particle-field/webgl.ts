@@ -79,7 +79,7 @@ uniform vec3 bandL;
 uniform float camA;
 uniform float depth, fog, soft, focus, dof; // 3D depth: amount, fog, soft focus, its distance, real depth of field
 uniform vec3 par; // parallax: camera x, y, amount
-uniform vec4 orb; // orbit: on, angle, reach
+uniform vec3 orb; // orbit: on, angle, reach
 out vec2 uv;
 out float alpha;
 out vec3 tcol;

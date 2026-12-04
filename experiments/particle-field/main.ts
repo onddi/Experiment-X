@@ -322,7 +322,7 @@ function resEnter() {
   if (!gpuSim.reserve(n)) return false;
   const S = gpuSim.S, A = gpuSim.A, C = gpuSim.C, G = gpuSim.G;
   for (let i = 0, q = 0; i < n; i++, q += 4) {
-    if (free[i] || kid[i] || rest[i]) return false;
+    if (free[i] || kid[i] || rest[i] > 1) return false;
     S[q] = px[i];
     S[q + 1] = py[i];
     S[q + 2] = vx[i];
@@ -338,7 +338,7 @@ function resEnter() {
     G[q] = gl[i];
     G[q + 1] = gone[i];
     G[q + 2] = dead[i] ? 1 : 0;
-    G[q + 3] = 0;
+    G[q + 3] = rest[i] ? 1 : 0;
   }
   if (!gpuSim.enter(n)) return false;
   resN = n;
@@ -369,6 +369,7 @@ function simSync() {
   const S = gpuSim.S, C = gpuSim.C, G = gpuSim.G;
   for (let i = 0, q = 0; i < m; i++, q += 4) {
     dead[i] = G[q + 2] > 0.5 ? 1 : 0;
+    rest[i] = G[q + 3] > 0.5 ? 1 : 0;
     px[i] = ox[i] = S[q];
     py[i] = oy[i] = S[q + 1];
     vx[i] = S[q + 2];
@@ -1920,7 +1921,7 @@ function step(dt: number) {
   // Resident: nothing here needs the CPU to touch each particle, so they
   // stay on the GPU between frames and are drawn from there (no copy back).
   const resGo =
-    simElig && resWanted() && hitW === 'none' && !ob && !stones.length && !swarm && !sticky && !(kidTo > kidFrom) &&
+    simElig && resWanted() && !pile && !ob && !stones.length && !swarm && !(kidTo > kidFrom) && !hitKids &&
     !(deathKids && lifeOn) && !(sndOn && (settings.edges === 'bounce' || settings.sndHitFrom === 'edge'));
   if (resGo && (gpuSim.resident ? resN === n : resEnter())) {
     let renewP = 0;
@@ -1958,6 +1959,12 @@ function step(dt: number) {
       camA,
       ptrAt: [pointer.x, pointer.y, pointer.x > -1e3 ? 1 : 0],
       births,
+      hitW: hitW === 'floor' ? 1 : hitW === 'box' ? 2 : hitW === 'bowl' ? 3 : 0,
+      hitDo: S2.hitDo === 'slide' ? 1 : S2.hitDo === 'stick' ? 2 : S2.hitDo === 'bounce' ? 0 : 3,
+      floorY,
+      bowlD,
+      hitFric: S2.hitFriction,
+      hitBounce: S2.hitBounce,
     });
     return;
   }

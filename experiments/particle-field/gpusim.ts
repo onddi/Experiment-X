@@ -108,6 +108,12 @@ export type ResStep = {
   camA: number;
   ptrAt: [number, number, number];
   births: number;
+  hitW: number;
+  hitDo: number;
+  floorY: number;
+  bowlD: number;
+  hitFric: number;
+  hitBounce: number;
 };
 /** A resting particle that stayed put comes back with this speed (it's really 0). */
 export const SIM_STAYED = 1e30;
@@ -368,6 +374,19 @@ uniform vec2 uEmitP; // chance of being born: waiting, or (more births than wait
 uniform vec2 uEmitXY;
 uniform vec3 uLaunch; // speed, direction, spread (radians)
 uniform vec3 uPtrAt; // x, y, on (for the pointer emitter)
+uniform int uHitW, uHitDo; // walls: 0 none, 1 floor, 2 box, 3 bowl; 0 bounce, 1 slide, 2 stick
+uniform float uFloorY, uBowlD, uHitFric, uHitBounce;
+// hitResp(): off a wall with normal nn. Returns how hard it hit.
+float hitResp(inout vec2 v, vec2 nn, inout float rest){
+  float vn = dot(v, nn);
+  if (vn >= 0.) return 0.;
+  if (uHitDo == 2) { v = vec2(0.); rest = 1.; return -vn; }
+  vec2 tv = v - vn * nn;
+  float keep = 1. - uHitFric * (uHitDo == 1 ? .3 : 1.);
+  float b = uHitDo == 0 ? uHitBounce : 0.;
+  v = tv * keep - vn * nn * b;
+  return -vn;
+}
 // launch(): a gentle random drift, plus the Launch settings.
 vec2 launchV(inout uint st){
   vec2 v = (vec2(rnd(st), rnd(st)) - .5) * .4;
@@ -376,8 +395,10 @@ vec2 launchV(inout uint st){
   float sp = uLaunch.x * (.6 + rnd(st) * .8);
   return v + vec2(cos(a), sin(a)) * sp;
 }
+vec4 G; // gl, gone, waiting (dead), stuck
 // rebirth(): a new life.
 void rebirth(inout vec4 C, inout uint st){
+  G.w = 0.;
   C.x = 0.;
   C.w = rnd(st);
   C.y = uLife > 0. ? uLife * (.5 + rnd(st)) : 0.;
@@ -428,7 +449,7 @@ void main(){
   vec4 S = texelFetch(uS, ip, 0);
   vec4 A = texelFetch(uA, ip, 0);
   vec4 C = texelFetch(uC, ip, 0);
-  vec4 G = texelFetch(uG, ip, 0);
+  G = texelFetch(uG, ip, 0);
   o = S; o1 = C; o2 = G;
   int i = ip.y * uSide + ip.x;
   uint st = pcg(uint(i)) ^ (uFrame * 2654435761u);
@@ -464,7 +485,29 @@ void main(){
     rebirth(C, st);
     v = launchV(st);
   }
-  if (!simMove(i, p, v, A, vec4(0.), st, C)) v = vec2(0.);
+  // Stuck to a wall (G.w): stays unless pushed harder than it holds.
+  A.w = G.w > .5 ? 4. : 0.;
+  if (!simMove(i, p, v, A, vec4(0.), st, C)) { o = vec4(p, 0., 0.); o1 = C; o2 = G; return; }
+  G.w = 0.;
+  if (uHitW > 0) {
+    // The floor (a bowl curves up to the sides), a ceiling, and walls for a box.
+    float fy = uFloorY;
+    vec2 hn = vec2(0., -1.);
+    if (uHitW == 3) {
+      float u = p.x / uView.x * 2. - 1.;
+      fy = uFloorY - uBowlD * u * u;
+      float sl = (-uBowlD * 2. * u * 2.) / uView.x;
+      float l = length(vec2(sl, 1.));
+      hn = vec2(sl / l, -1. / l);
+    }
+    if (p.y > fy) { p.y = fy; hitResp(v, hn, G.w); }
+    if (p.y < 0. && uEmit == 0) { p.y = 0.; hitResp(v, vec2(0., 1.), G.w); }
+    if (uHitW == 2) {
+      if (p.x < 0.) { p.x = 0.; hitResp(v, vec2(1., 0.), G.w); }
+      else if (p.x >= uView.x) { p.x = uView.x - .5; hitResp(v, vec2(-1., 0.), G.w); }
+    }
+    if (G.w > .5) { o = vec4(p, v); o1 = C; o2 = G; return; }
+  }
   if (p.x < 0. || p.x >= uView.x || p.y < 0. || p.y >= uView.y) {
     if (uEmit > 0) {
       // Emitted ones leave for good and wait to be emitted again.
@@ -971,6 +1014,12 @@ export class GpuSim {
     gl.uniform1f(U('uEmitAng'), R.emitAng);
     gl.uniform1f(U('uCamA'), R.camA);
     gl.uniform3f(U('uPtrAt'), R.ptrAt[0], R.ptrAt[1], R.ptrAt[2]);
+    gl.uniform1i(U('uHitW'), R.hitW);
+    gl.uniform1i(U('uHitDo'), R.hitDo);
+    gl.uniform1f(U('uFloorY'), R.floorY);
+    gl.uniform1f(U('uBowlD'), R.bowlD);
+    gl.uniform1f(U('uHitFric'), R.hitFric);
+    gl.uniform1f(U('uHitBounce'), R.hitBounce);
     // Births: the CPU's count this frame, spread by chance over the waiting
     // (then, if there are more births than waiting, over the living).
     const D = Math.min(this.waiting, n);
