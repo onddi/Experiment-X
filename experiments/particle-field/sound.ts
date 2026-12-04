@@ -36,6 +36,7 @@ export type SndTimbre = Band | Voice;
 export type SndMusic = 'free' | 'room' | 'along';
 export type SndProg = 'still' | 'calm' | 'pop' | 'drift' | 'mystic' | 'custom';
 export type BassSound = 'synth' | 'sub' | 'round' | 'upright' | 'fingered' | 'picked' | 'slap' | 'fm' | 'moog' | 'pulse' | 'acid' | 'reese' | 'wobble' | 'fuzz' | 'house' | '808' | 'dist808' | 'growl' | 'rubber' | 'deep' | 'fretless' | 'brass' | 'psy' | 'chip' | 'hoover' | 'donk' | 'neuro' | 'square' | 'juno' | 'ebm' | 'metal' | 'siren';
+import { loadEngines, engineOsc, WORKLET_ENGINES, Ladder, type Engine, type Osc, type VoiceHint } from './engines.ts';
 import { bandsOf } from './audio.ts';
 import { KITS, GENRES, genreById, stepHit, DRUM_ROWS, type DrumKit, type DrumRow, type Body } from './drums.ts';
 export type { DrumKit };
@@ -232,16 +233,18 @@ interface BassDef {
   scoop?: number; // cents the note starts flat and rises from (a hoover's swoop)
   vib?: [perBeat: number, cents: number]; // pitch swings in time with the beat (a dub siren)
   sweep?: number; // filter drifts slowly up and down, Hz (a neuro reese moving)
+  cab?: number; // a speaker cabinet's tone after the dirt (set by Drive)
+  ks?: { bright: number; keep: number; pos: number; damp: number }; // a modelled string instead of the oscillators (pick brightness, how much each pass keeps, where it's plucked, how fast its highs die)
   gain: number;
 }
 const BASSES: Record<BassSound, BassDef> = {
   synth: { osc: [['sawtooth', 1, -7, 0.5], ['sawtooth', 1, 7, 0.5]], sub: 0.7, cut: 260, env: 6, fdec: 0.12, q: 2.5, poles: 4, open: 2.5, drive: 1.5, attack: 0.005, decay: 0.3, sustain: 0.6, release: 0.08, gain: 1.25 },
   sub: { osc: [['sine', 1, 0, 1]], sub: 0, cut: 1200, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, drive: 1.8, attack: 0.01, decay: 0.4, sustain: 0.9, release: 0.1, gain: 0.9 },
   round: { osc: [['triangle', 1, 0, 0.7], ['sine', 2, 0, 0.15]], sub: 0.6, cut: 600, env: 2, fdec: 0.2, q: 0.7, poles: 2, open: 1, attack: 0.015, decay: 0.5, sustain: 0.75, release: 0.12, gain: 1 },
-  upright: { osc: [['triangle', 1, 0, 0.6], ['sine', 2, 3, 0.2], ['sine', 3, -4, 0.06]], sub: 0.5, cut: 900, env: 3, fdec: 0.07, q: 1.2, poles: 2, open: 0.5, attack: 0.004, decay: 0.35, sustain: 0.35, release: 0.15, ring: 0.9, click: 900, drop: 30, gain: 1.7 },
-  fingered: { osc: [['triangle', 1, 0, 0.7], ['sawtooth', 1, 0, 0.12]], sub: 0.5, cut: 500, env: 2.5, fdec: 0.06, q: 0.9, poles: 2, open: 0.6, drive: 1.3, attack: 0.006, decay: 0.5, sustain: 0.4, release: 0.2, ring: 1.2, click: 700, drop: 15, gain: 1.7 },
-  picked: { osc: [['sawtooth', 1, 0, 0.45], ['triangle', 1, 3, 0.35]], sub: 0.5, cut: 700, env: 4, fdec: 0.08, q: 2, poles: 2, open: 1.5, drive: 1.5, attack: 0.002, decay: 0.25, sustain: 0.4, release: 0.1, ring: 1.4, click: 2500, gain: 1.6 },
-  slap: { osc: [['sine', 1, 0, 1]], fm: [2, 5, 0.03], sub: 0.3, cut: 5000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, attack: 0.001, decay: 0.18, sustain: 0.3, release: 0.08, ring: 0.8, click: 3200, drop: 40, gain: 1.9 },
+  upright: { ks: { bright: 0.12, keep: 0.995, pos: 0.27, damp: 0.9 }, osc: [['triangle', 1, 0, 0.6], ['sine', 2, 3, 0.2], ['sine', 3, -4, 0.06]], sub: 0.5, cut: 900, env: 3, fdec: 0.07, q: 1.2, poles: 2, open: 0.5, attack: 0.004, decay: 0.35, sustain: 0.35, release: 0.15, ring: 0.9, click: 900, drop: 30, gain: 1.7 },
+  fingered: { ks: { bright: 0.25, keep: 0.997, pos: 0.2, damp: 0.85 }, osc: [['triangle', 1, 0, 0.7], ['sawtooth', 1, 0, 0.12]], sub: 0.5, cut: 500, env: 2.5, fdec: 0.06, q: 0.9, poles: 2, open: 0.6, drive: 1.3, attack: 0.006, decay: 0.5, sustain: 0.4, release: 0.2, ring: 1.2, click: 700, drop: 15, gain: 1.7 },
+  picked: { ks: { bright: 0.7, keep: 0.997, pos: 0.11, damp: 0.6 }, osc: [['sawtooth', 1, 0, 0.45], ['triangle', 1, 3, 0.35]], sub: 0.5, cut: 700, env: 4, fdec: 0.08, q: 2, poles: 2, open: 1.5, drive: 1.5, attack: 0.002, decay: 0.25, sustain: 0.4, release: 0.1, ring: 1.4, click: 2500, gain: 1.6 },
+  slap: { ks: { bright: 0.95, keep: 0.995, pos: 0.07, damp: 0.35 }, osc: [['sine', 1, 0, 1]], fm: [2, 5, 0.03], sub: 0.3, cut: 5000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, attack: 0.001, decay: 0.18, sustain: 0.3, release: 0.08, ring: 0.8, click: 3200, drop: 40, gain: 1.9 },
   fm: { osc: [['sine', 1, 0, 1]], fm: [1, 3.5, 0.08], sub: 0.4, cut: 4000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, drive: 1.2, attack: 0.002, decay: 0.3, sustain: 0.45, release: 0.1, gain: 1.2 },
   moog: { osc: [['sawtooth', 1, -5, 0.45], ['sawtooth', 1, 5, 0.45], ['square', 0.5, 0, 0.3]], sub: 0.4, cut: 220, env: 8, fdec: 0.25, q: 4, poles: 4, open: 2, drive: 2.2, drift: 6, attack: 0.004, decay: 0.4, sustain: 0.55, release: 0.1, gain: 1.1 },
   pulse: { osc: [['square', 1, -4, 0.5], ['square', 1, 4, 0.4]], sub: 0.6, cut: 400, env: 5, fdec: 0.15, q: 3, poles: 4, open: 2, drift: 4, drive: 1.5, attack: 0.004, decay: 0.35, sustain: 0.6, release: 0.08, gain: 1.1 },
@@ -254,7 +257,7 @@ const BASSES: Record<BassSound, BassDef> = {
   growl: { osc: [['sawtooth', 1, 0, 0.8]], fm: [1.5, 4, 0.4], sub: 0.8, cut: 900, env: 2, fdec: 0.2, q: 6, poles: 4, open: 2, drive: 3, fuzz: 2, attack: 0.005, decay: 0.5, sustain: 0.8, release: 0.08, gain: 0.8 },
   rubber: { osc: [['square', 1, 0, 0.8]], sub: 0.6, cut: 300, env: 10, fdec: 0.06, q: 3, poles: 4, open: 1.5, drive: 1.4, attack: 0.002, decay: 0.15, sustain: 0.2, release: 0.06, gain: 1.35 },
   deep: { osc: [['sawtooth', 1, -4, 0.5], ['sawtooth', 1, 4, 0.5]], sub: 0.9, cut: 170, env: 2, fdec: 0.3, q: 1, poles: 4, open: 0.6, drive: 1.3, attack: 0.008, decay: 0.5, sustain: 0.8, release: 0.12, gain: 1.25 },
-  fretless: { osc: [['triangle', 1, 0, 0.7], ['sine', 2, 4, 0.25]], sub: 0.5, cut: 800, env: 2, fdec: 0.15, q: 1.4, poles: 2, open: 0.5, drive: 1.2, attack: 0.03, decay: 0.8, sustain: 0.6, release: 0.25, ring: 2, drop: 60, gain: 1.6 },
+  fretless: { ks: { bright: 0.15, keep: 0.998, pos: 0.24, damp: 0.88 }, osc: [['triangle', 1, 0, 0.7], ['sine', 2, 4, 0.25]], sub: 0.5, cut: 800, env: 2, fdec: 0.15, q: 1.4, poles: 2, open: 0.5, drive: 1.2, attack: 0.03, decay: 0.8, sustain: 0.6, release: 0.25, ring: 2, drop: 60, gain: 1.6 },
   brass: { osc: [['sawtooth', 1, -3, 0.5], ['sawtooth', 1, 3, 0.4]], sub: 0.4, cut: 380, env: 3, fdec: 0.12, q: 1.2, poles: 2, open: 1, drive: 1.4, attack: 0.025, decay: 0.4, sustain: 0.8, release: 0.1, gain: 1.1 },
   psy: { osc: [['sawtooth', 1, 0, 0.9]], sub: 0.6, cut: 350, env: 8, fdec: 0.05, q: 2, poles: 4, open: 1.5, drive: 1.6, attack: 0.001, decay: 0.12, sustain: 0.3, release: 0.03, click: 3000, gain: 1.3 },
   chip: { osc: [['square', 1, 0, 0.8]], sub: 0.3, cut: 5000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, attack: 0.001, decay: 0.2, sustain: 0.7, release: 0.04, gain: 0.7 },
@@ -268,6 +271,85 @@ const BASSES: Record<BassSound, BassDef> = {
   siren: { osc: [['sawtooth', 1, 0, 0.5], ['sine', 1, 0, 0.5]], sub: 0.7, cut: 700, env: 2, fdec: 0.2, q: 3, poles: 2, open: 1, vib: [2, 120], drive: 1.6, attack: 0.02, decay: 0.6, sustain: 0.85, release: 0.2, gain: 1 },
   '808': { osc: [['sine', 1, 0, 1]], sub: 0, cut: 2000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, drive: 3, punch: 2.2, attack: 0.002, decay: 1.2, sustain: 0.6, release: 0.2, gain: 1.0 },
 };
+
+// Analog-style waves for the bass (Wavetable motion). 128 overtones, so even
+// a low note keeps its top; rolled off softly (bright) or early (warm); each
+// overtone's phase a fixed touch off, which rounds the wave's sharp corners
+// the way a real oscillator's are; the square a hair off 50% (a few evens).
+type AnalogWave = 'asaw' | 'asq' | 'asawW' | 'asqW';
+function analogWaves(ctx: BaseAudioContext): Record<AnalogWave, PeriodicWave> {
+  const n = 128;
+  const make = (amp: (h: number) => number, roll: number) => {
+    const re = new Float32Array(n + 1), im = new Float32Array(n + 1);
+    for (let h = 1; h <= n; h++) {
+      const a = amp(h) / (1 + (h / roll) ** 2);
+      const ph = 0.35 * Math.sin(h * 2.39996); // the golden angle: spread, never random
+      re[h] = a * Math.sin(ph);
+      im[h] = a * Math.cos(ph);
+    }
+    return ctx.createPeriodicWave(re, im);
+  };
+  const saw = (h: number) => 1 / h;
+  const sq = (h: number) => (h % 2 ? 1 : 0.07) / h;
+  return { asaw: make(saw, 60), asq: make(sq, 60), asawW: make(saw, 7), asqW: make(sq, 7) };
+}
+
+// Bass shape (Snap, Resonance, Drive, Decay, Width): the sound's own patch,
+// pushed either way. All 0 is the patch exactly as it comes.
+const shaped = new Map<string, BassDef>();
+function shapeBass(B: BassDef, S?: [number, number, number, number, number]): BassDef {
+  if (!S || S.every((v) => !v)) return B;
+  const key = `${Object.keys(BASSES).find((k) => BASSES[k as BassSound] === B)}:${S.join(',')}`;
+  let o = shaped.get(key);
+  if (o) return o;
+  const [snap, res, grit, dec, wide] = S;
+  o = { ...B };
+  // Snap: the filter opens wider and closes faster on each note (or hardly moves).
+  o.env = Math.max(1, 1 + (B.env - 1) * 2 ** (snap * 1.5));
+  if (snap > 0) o.env = Math.max(o.env, 1 + 9 * snap);
+  o.fdec = B.fdec * 2 ** (-snap * 0.9);
+  // A filter that barely closes can't be heard to snap: pull its resting point down.
+  if (snap > 0 && B.cut > 1500) o.cut = B.cut * 2 ** (-snap * 2);
+  // Resonance: the filter's peak.
+  o.q = Math.min(20, Math.max(0.3, B.q * 2 ** (res * 2), res > 0 ? 1 + 10 * res : 0));
+  if (res > 0 && B.cut > 1500) o.cut = Math.min(o.cut, B.cut * 2 ** (-res * 1.5));
+  // Drive: dirt before the filter (and after it, when the patch has fuzz), a
+  // speaker cabinet with it; cleaner the other way. Louder dirt is evened out.
+  const d0 = B.drive ?? 1;
+  if (grit >= 0) {
+    o.drive = Math.max(1, d0) * 2 ** (grit * 2.5);
+    if (B.fuzz || grit > 0.5) o.fuzz = Math.max(1, B.fuzz ?? 1) * 2 ** (Math.max(0, grit - 0.3) * 1.5);
+    o.cab = grit;
+    o.gain = B.gain * (1 - grit * 0.3);
+  } else {
+    o.drive = d0 > 1 ? 1 + (d0 - 1) * (1 + grit) : undefined;
+    o.fuzz = B.fuzz ? 1 + (B.fuzz - 1) * (1 + grit) : undefined;
+  }
+  // Decay: how long a held note rings, and how much of it stays.
+  o.decay = B.decay * 2 ** (dec * 1.8);
+  o.sustain = dec > 0 ? B.sustain + (1 - B.sustain) * dec * 0.6 : B.sustain * (1 + dec * 0.8);
+  o.release = B.release * 2 ** (dec * 1.2);
+  if (B.ring) o.ring = B.ring * 2 ** (dec * 1.5);
+  // Width: the voices further apart in pitch and spread across the stereo
+  // field. A lone voice stays in the middle and gets a detuned pair either
+  // side (an octave up for a sine or triangle, so the deep note doesn't beat).
+  if (wide > 0 && B.osc.length === 1) {
+    const [type, r, c, gn] = B.osc[0];
+    const smooth = type === 'sine' || type === 'triangle';
+    const r2 = smooth ? r * 2 : r;
+    const g2 = gn * wide * (smooth ? 0.3 : 0.5);
+    o.osc = [B.osc[0], [type, r2, c - wide * 12, g2, -wide * 0.7], [type, r2, c + wide * 12, g2, wide * 0.7]];
+  } else {
+    const k = wide > 0 ? 1 + wide * 1.5 : 1 + wide;
+    o.osc = B.osc.map(([type, r, c, gn, pan]) => [type, r, c * k, gn, pan !== undefined ? Math.max(-1, Math.min(1, pan * k)) : wide > 0 && c ? Math.sign(c) * wide * 0.6 : undefined] as BassOsc);
+  }
+  // Rounded, so the saturation curves (cached per amount) stay few.
+  if (o.drive) o.drive = Math.round(o.drive * 10) / 10;
+  if (o.fuzz) o.fuzz = Math.round(o.fuzz * 10) / 10;
+  shaped.set(key, o);
+  if (shaped.size > 64) shaped.delete(shaped.keys().next().value!);
+  return o;
+}
 
 // The safety soft clip (after a ×0.5 gain): straight up to 0.7, then rounds
 // off towards 0.89 (about -1 dB); inputs up to twice full scale stay smooth.
@@ -438,6 +520,10 @@ export interface SoundParams {
   bass: number;
   bassSound: BassSound;
   bassTone: number; // -1 dark … 1 bright
+  bassShape?: [snap: number, res: number, grit: number, decay: number, width: number]; // each -1 … 1, 0 = the sound as it comes
+  kitShape?: [kickTune: number, kickLen: number, snareTune: number, snap: number, hats: number, room: number]; // each -1 … 1, 0 = the kit as it comes
+  crunch?: number; // 0 … 1: the drums squashed and saturated together
+  engine?: Engine; // the synth core (engines.ts): Web Audio's own oscillators, or another engine's
   bassMove?: number; // 0 root only … 1 octave jumps, fifths and passing notes
   bassPattern?: 'beat' | 'hold' | 'pump' | 'walk' | 'arp' | 'offbeat';
   bassWalk?: number; // how often it steps into the next chord
@@ -457,7 +543,7 @@ export interface SoundParams {
   padOct?: number; // -1, 0, 1
   // Sound quality (each 0 = off, exactly as before).
   polish?: number; // Mix polish: a better reverb, ducking under the kick, EQ, tape warmth, glue, width and a limiter
-  verb?: 'classic' | 'room' | 'hall' | 'plate'; // the reverb's kind (classic = the original)
+  verb?: 'classic' | 'room' | 'hall' | 'plate' | 'spring'; // the reverb's kind (classic = the original)
   unison?: number; // pads and leads (Steps, Strings) as a stack of detuned voices
   wave?: number; // wavetable motion: pads and leads morph between waveforms
   human?: number; // humanise: timing, accents, ghost notes, chord inversions
@@ -528,6 +614,56 @@ interface NoteOpts {
 /** The layers, in the order the sound studio lists them. */
 export const LAYERS = ['chords', 'bass', 'drums', 'strings', 'steps', 'pad', 'chimes', 'scan', 'grains', 'touch', 'accents'] as const;
 export type Layer = (typeof LAYERS)[number];
+// Where each layer stands in a modelled room (see ParticleSound.zones).
+type Zone = 'near' | 'mid' | 'far';
+const ZONE_OF: Partial<Record<Layer, Zone>> = { strings: 'mid', steps: 'mid', touch: 'mid', chimes: 'far', grains: 'far', scan: 'far', accents: 'far' };
+// The modelled spaces: length (s), RT60 (s) and each band's share of it (low,
+// mid, high), how bright the tail is, how fast it swells in, and for a room or
+// hall its size (m), how much each wall gives back and how loud the early
+// reflections are against the tail.
+const SPACES: Record<string, { sec: number; rt: number; bands: [number, number, number]; air: number; build: number; dims?: [number, number, number]; wall: number; er: number }> = {
+  room: { sec: 1.2, rt: 0.55, bands: [1, 1, 0.6], air: 0.35, build: 0.004, dims: [6, 4.5, 3], wall: 0.75, er: 2.2 },
+  hall: { sec: 3.4, rt: 2.4, bands: [1.35, 1, 0.5], air: 0.3, build: 0.02, dims: [30, 20, 12], wall: 0.8, er: 1.6 },
+  plate: { sec: 2.6, rt: 1.9, bands: [0.7, 1, 0.9], air: 0.6, build: 0.001, wall: 0, er: 0 },
+  spring: { sec: 2.4, rt: 1.6, bands: [1, 1, 1], air: 1, build: 0, wall: 0, er: 0 },
+};
+/** A second-order Butterworth low- or high-pass over a whole buffer (RBJ), into a new one. */
+function biquad(x: Float32Array, type: 'lp' | 'hp', fc: number, sr: number) {
+  const w = (2 * Math.PI * fc) / sr, cs = Math.cos(w), al = Math.sin(w) / Math.SQRT2;
+  const b1 = type === 'lp' ? 1 - cs : -(1 + cs), b0 = type === 'lp' ? b1 / 2 : -b1 / 2, a0 = 1 + al;
+  const B0 = b0 / a0, B1 = b1 / a0, B2 = b0 / a0, A1 = (-2 * cs) / a0, A2 = (1 - al) / a0;
+  const y = new Float32Array(x.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = B0 * x[i] + B1 * x1 + B2 * x2 - A1 * y1 - A2 * y2;
+    x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v;
+  }
+  return y;
+}
+/** A spring tank: a click round a loop of all-passes (the spring's dispersion: highs arrive first, a chirp), dulled and fed back. */
+function springIr(d: Float32Array, sr: number, c: number) {
+  const D = Math.round(sr * (c ? 0.0371 : 0.0333));
+  const line = new Float32Array(D);
+  const N = 36, a = c ? 0.62 : 0.58;
+  const ap = new Float32Array(N), apx = new Float32Array(N);
+  const lpA = 1 - Math.exp((-2 * Math.PI * 4200) / sr), hpA = 1 - Math.exp((-2 * Math.PI * 140) / sr);
+  let lp = 0, hp = 0, w = 0;
+  for (let i = 0; i < d.length; i++) {
+    let v = (i === 0 ? 1 : 0) + line[w] * 0.8;
+    for (let k = 0; k < N; k++) {
+      // First-order all-pass: y = -a·x + x[n-1] + a·y[n-1].
+      const y = -a * v + apx[k] + a * ap[k];
+      apx[k] = v;
+      ap[k] = y;
+      v = y;
+    }
+    lp += lpA * (v - lp);
+    line[w] = lp;
+    w = (w + 1) % D;
+    hp += hpA * (lp - hp);
+    d[i] = lp - hp;
+  }
+}
 const LI = Object.fromEntries(LAYERS.map((l, i) => [l, i])) as Record<Layer, number>;
 const LOG = 1024;
 
@@ -551,6 +687,7 @@ const TICK_PATS: Record<string, (s: number, dens: number) => number> = {
 };
 const tickLevel = (p: string, s: number, dens: number) => (TICK_PATS[p] ?? TICK_PATS.eighths)(s, dens);
 // How loud each drum of a beat sits.
+const KIT_FLAT = [0, 0, 0, 0, 0, 0] as const;
 const ROW_GAIN: Record<DrumRow, number> = { k: 1, s: 0.85, c: 0.85, h: 0.5, o: 0.5, r: 0.7, p: 0.7, t: 0.8, y: 0.6 };
 const ROWS = 8;
 
@@ -706,7 +843,52 @@ export class ParticleSound {
   private ctx: AudioContext;
   private master: GainNode;
   private dry: GainNode;
+  // The drums' own bus (Crunch): straight into dry until Crunch is up.
+  private drumBus: GainNode;
+  private crunchAt = -1;
+  private crunchNodes: AudioNode[] = [];
+  // While a drum hit is being made: its row, and how hard it's hit (0 … ~1.2).
+  private hitRow: DrumRow | null = null;
+  private hitVel = 1;
+  // The worklet engines (engines.ts): null until first asked for, then whether they loaded.
+  private analogOk: boolean | null = null;
+  /** Set when the engine couldn't keep up and the sound fell back to Classic. */
+  engineFellBack = false;
+  /** Called once when the engine falls back to Classic. */
+  onFellBack: (() => void) | null = null;
+  // The load watch: audio time against the wall clock (and the browser's own
+  // underrun count where it has one), over two-second windows.
+  private loadAt: [number, number, number] | null = null;
+  private loadStrikes = 0;
+  /** The engine playing now: the one picked, unless it couldn't load or keep up. */
+  private get engine(): Engine {
+    const e = this.p.engine ?? 'classic';
+    if (e === 'classic' || this.engineFellBack) return 'classic';
+    return WORKLET_ENGINES.has(e) && this.analogOk !== true ? 'classic' : e;
+  }
+  private get analog() {
+    return this.engine === 'analog';
+  }
+  /** This engine's source for one oscillator of a voice, or Web Audio's own. */
+  private osc(type: OscillatorType, h: VoiceHint): OscillatorNode | Osc {
+    const o = engineOsc(this.ctx, this.engine, type, { density: this.grainDensity, ...h });
+    if (o) return o;
+    const n = this.ctx.createOscillator();
+    n.type = type;
+    return n;
+  }
+  // Granular: grains a second, from the field (more particles, faster, denser).
+  private grainDensity = 40;
+  private engineWas: Engine = 'classic';
+  private drumK = 1; // a full-strength hit's level right now (Drums, and quieter under music)
+  // The open hat still ringing, so a closed one can choke it.
+  private openHat: { g: GainNode; t: number; end: number } | null = null;
   private wet: GainNode;
+  // Staging (with a modelled Reverb type): each instrument's place in the room.
+  // Its reverb send goes through its zone: near (drums, bass) with a long gap
+  // before the reflections and less of them; far (pad, chimes, grains) with
+  // almost no gap, more of them and duller. Classic: all three neutral.
+  private zones!: Record<Zone, { in: GainNode; pre: DelayNode; lp: BiquadFilterNode; out: GainNode }>;
   private noise: AudioBuffer;
   // Struck and bass voices still sounding, by the time each one ends. Counted from
   // the clock, not from onended: a source that isn't wired to the output (the
@@ -934,11 +1116,23 @@ export class ParticleSound {
     this.chainEnd = this.lowShelf;
     this.dry = ctx.createGain();
     this.dry.connect(this.master);
+    this.drumBus = ctx.createGain();
+    this.drumBus.connect(this.dry);
     const verb = (this.verb = ctx.createConvolver());
     verb.buffer = this.impulse(2.8);
     this.wet = ctx.createGain();
     this.wet.connect(verb);
     verb.connect(this.master);
+    const zone = () => {
+      const z = { in: ctx.createGain(), pre: ctx.createDelay(0.1), lp: ctx.createBiquadFilter(), out: ctx.createGain() };
+      z.pre.delayTime.value = 0;
+      z.lp.type = 'lowpass';
+      z.lp.frequency.value = ctx.sampleRate / 2;
+      z.lp.Q.value = 0.5;
+      z.in.connect(z.pre).connect(z.lp).connect(z.out).connect(this.wet);
+      return z;
+    };
+    this.zones = { near: zone(), mid: zone(), far: zone() };
     // The bass goes through one gain, so the kick can duck it (Low end), then
     // Mix polish's sidechain (a plain 1 unless that's on).
     this.bassDuck = ctx.createGain();
@@ -946,7 +1140,7 @@ export class ParticleSound {
     this.bassDuck.connect(this.scBass).connect(this.dry);
     const bw = ctx.createGain();
     bw.gain.value = 0.12;
-    this.scBass.connect(bw).connect(this.wet);
+    this.scBass.connect(bw).connect(this.zones.near.in);
 
     this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const nd = this.noise.getChannelData(0);
@@ -977,7 +1171,7 @@ export class ParticleSound {
     // Mix polish's sidechain (a plain 1 unless that's on).
     this.scPad = ctx.createGain();
     this.padDuck.connect(this.scPad);
-    this.send(this.scPad, 0.9);
+    this.send(this.scPad, 0.9, true, 'far');
     for (let k = 0; k < 8; k++) {
       const o = ctx.createOscillator();
       o.type = k % 2 ? 'triangle' : 'sine';
@@ -1026,8 +1220,18 @@ export class ParticleSound {
   }
 
   set(p: SoundParams) {
+    // Picking an engine again after a fallback gives it another try.
+    if ((p.engine ?? 'classic') !== this.engineWas) {
+      this.engineWas = p.engine ?? 'classic';
+      this.engineFellBack = false;
+    }
     this.p = p;
     const t = this.ctx.currentTime;
+    if (p.engine && WORKLET_ENGINES.has(p.engine) && this.analogOk === null) {
+      this.analogOk = false;
+      void loadEngines(this.ctx).then((ok) => (this.analogOk = ok));
+    }
+    this.crunchSet(p.crunch ?? 0, p.engine === 'chip');
     this.master.gain.setTargetAtTime(p.vol * 0.9, t, 0.08);
     this.wet.gain.setTargetAtTime(p.reverb * 0.8, t, 0.1);
     this.dry.gain.setTargetAtTime(1 - p.reverb * 0.35, t, 0.1);
@@ -1795,6 +1999,7 @@ export class ParticleSound {
     const t = ctx.currentTime;
     const cur = this.verb2?.kind ?? 'classic';
     if (kind === cur) return;
+    this.stage(kind !== 'classic', t);
     if (!this.verb2) {
       const pre = ctx.createDelay(0.2);
       const verb = ctx.createConvolver();
@@ -1807,7 +2012,9 @@ export class ParticleSound {
     V.kind = kind;
     if (kind === 'classic') return void this.wet.connect(this.verb);
     V.verb.buffer = this.impulse2(kind);
-    V.pre.delayTime.setTargetAtTime(kind === 'room' ? 0.008 : kind === 'plate' ? 0.012 : 0.03, t, 0.05);
+    // The modelled spaces carry their own early reflections; the pre-delay is
+    // the gap before them (a plate and a spring have none of their own).
+    V.pre.delayTime.setTargetAtTime(kind === 'plate' ? 0.012 : kind === 'spring' ? 0.006 : 0.002, t, 0.05);
     this.wet.connect(V.pre);
   }
   // Mix polish: pad, bass and the leads duck under the kick; low cuts on the pad
@@ -1842,7 +2049,7 @@ export class ParticleSound {
       leadHp.Q.value = 0.6;
       const leadWet = ctx.createGain();
       lead.connect(leadHp).connect(this.dry);
-      leadHp.connect(leadWet).connect(this.wet);
+      leadHp.connect(leadWet).connect(this.zones.mid.in);
       const eq = ctx.createBiquadFilter();
       eq.type = 'peaking';
       eq.frequency.value = 3400;
@@ -1918,12 +2125,27 @@ export class ParticleSound {
     duck(this.scBass, 0.55 * a);
     duck(this.pol.lead, 0.3 * a);
   }
-  /** A generated reverb: early reflections, then a tail whose highs die first. */
+  /** Staging on or off: each zone's gap before the reflections, its share and its dullness. */
+  private stage(on: boolean, t: number) {
+    const S: Record<Zone, [number, number, number]> = on
+      ? { near: [0.024, 0.6, 9000], mid: [0.012, 1, 7000], far: [0.002, 1.45, 4200] }
+      : { near: [0, 1, this.ctx.sampleRate / 2], mid: [0, 1, this.ctx.sampleRate / 2], far: [0, 1, this.ctx.sampleRate / 2] };
+    for (const k of ['near', 'mid', 'far'] as Zone[]) {
+      const z = this.zones[k], [pre, g, lp] = S[k];
+      z.pre.delayTime.setTargetAtTime(pre, t, 0.03);
+      z.out.gain.setTargetAtTime(g, t, 0.05);
+      z.lp.frequency.setTargetAtTime(lp, t, 0.05);
+    }
+  }
+  /**
+   * A modelled space. Room and hall: a shoebox's early reflections (image
+   * sources, both ears), then a tail whose lows, mids and highs die away at
+   * their own rates. Plate: no walls, dense and bright from the start. Spring:
+   * a click sent round a dispersive loop, so each echo comes back as a chirp.
+   */
   private impulse2(kind: string) {
     const sr = this.ctx.sampleRate;
-    const K = kind === 'room' ? { sec: 1.1, damp: 0.6, bright: 0.45, er: [0.011, 0.017, 0.023, 0.031, 0.043], build: 0.01 }
-      : kind === 'plate' ? { sec: 2.3, damp: 0.2, bright: 0.85, er: [] as number[], build: 0.002 }
-      : { sec: 3.2, damp: 0.4, bright: 0.6, er: [0.019, 0.029, 0.043, 0.061, 0.083], build: 0.03 };
+    const K = SPACES[kind] ?? SPACES.hall;
     const len = Math.floor(sr * K.sec);
     const b = this.ctx.createBuffer(2, len, sr);
     // Match the loudness of the plain reverb, so the Reverb amount means the same.
@@ -1932,16 +2154,43 @@ export class ParticleSound {
     if (ref) for (let i = 0; i < ref.length; i++) refE += ref[i] * ref[i];
     for (let c = 0; c < 2; c++) {
       const d = b.getChannelData(c);
-      let lp = 0;
-      for (let i = 0; i < len; i++) {
-        const x = i / len;
-        const a = 0.06 + 0.94 * K.bright * Math.pow(1 - x, 1 + K.damp * 4);
-        lp += a * (Math.random() * 2 - 1 - lp);
-        d[i] = lp * Math.exp(-6.9 * x) * Math.min(1, i / (K.build * sr + 1));
-      }
-      for (const er of K.er) {
-        const i = Math.floor((er + c * 0.0013) * sr);
-        if (i < len) d[i] += (Math.random() < 0.5 ? -1 : 1) * 0.6 * Math.exp(-er * 10);
+      if (kind === 'spring') springIr(d, sr, c);
+      else {
+        // The tail: three bands of noise (split steeply), each dying at its own rate.
+        const n = new Float32Array(len);
+        for (let i = 0; i < len; i++) n[i] = Math.random() * 2 - 1;
+        const lo = biquad(biquad(n, 'lp', 450, sr), 'lp', 450, sr);
+        const hi = biquad(biquad(n, 'hp', 4000, sr), 'hp', 4000, sr);
+        const mid = biquad(biquad(biquad(biquad(n, 'hp', 450, sr), 'hp', 450, sr), 'lp', 4000, sr), 'lp', 4000, sr);
+        const start = K.dims ? (0.6 * Math.cbrt(K.dims[0] * K.dims[1] * K.dims[2])) / 343 : 0;
+        const kL = -6.9 / (K.rt * K.bands[0]), kM = -6.9 / (K.rt * K.bands[1]), kH = -6.9 / (K.rt * K.bands[2]);
+        for (let i = 0; i < len; i++) {
+          const x = i / sr;
+          const v = lo[i] * Math.exp(kL * x) + mid[i] * Math.exp(kM * x) + hi[i] * K.air * Math.exp(kH * x);
+          // It swells in as the reflections thicken.
+          d[i] = v * Math.min(1, Math.max(0, (x - start * 0.5) / (start * 0.5 + K.build)));
+        }
+        if (K.dims) {
+          // Early reflections: the walls, floor and ceiling (and their second
+          // bounces), each ear hearing them at its own time.
+          const [X, Y, Z] = K.dims;
+          const src = [X * 0.5, Y * 0.35, 1.5], ear = [X * 0.5 + (c ? 0.09 : -0.09), Y * 0.7, 1.4];
+          const direct = Math.hypot(src[0] - ear[0], src[1] - ear[1], src[2] - ear[2]);
+          for (let nx = -2; nx <= 2; nx++) for (let ny = -2; ny <= 2; ny++) for (let nz = -1; nz <= 1; nz++) {
+            const ord = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
+            if (ord === 0 || ord > 3) continue;
+            const ix = nx % 2 ? (nx + 1) * X - src[0] : nx * X + src[0];
+            const iy = ny % 2 ? (ny + 1) * Y - src[1] : ny * Y + src[1];
+            const iz = nz % 2 ? (nz + 1) * Z - src[2] : nz * Z + src[2];
+            const dist = Math.hypot(ix - ear[0], iy - ear[1], iz - ear[2]);
+            const at = Math.floor(((dist - direct) / 343) * sr);
+            if (at <= 0 || at + 8 >= len) continue;
+            const g = (Math.pow(K.wall, ord) * direct) / dist * (Math.random() < 0.5 ? -1 : 1);
+            // Each bounce a little duller: a short smear, wider for later ones.
+            const w = 1 + ord * 2;
+            for (let k = 0; k < w; k++) d[at + k] += (g * K.er) / w;
+          }
+        }
       }
       let e = 0;
       for (let i = 0; i < len; i++) e += d[i] * d[i];
@@ -1951,7 +2200,7 @@ export class ParticleSound {
     return b;
   }
   // Single-cycle waves made in code, for Unison and Wavetable motion.
-  private tbl: Record<'saw' | 'bright' | 'warm' | 'vocal', PeriodicWave> | null = null;
+  private tbl: Record<'saw' | 'bright' | 'warm' | 'vocal' | AnalogWave, PeriodicWave> | null = null;
   private get tables() {
     if (this.tbl) return this.tbl;
     const make = (n: number, amp: (h: number) => number) => {
@@ -1965,6 +2214,10 @@ export class ParticleSound {
       bright: make(32, (h) => (h % 2 ? 1 : 0.6) / Math.pow(h, 0.65)),
       warm: make(10, (h) => 1 / (h * h)),
       vocal: make(24, (h) => 0.35 / h + bump(h, 4, 2.5) + 0.6 * bump(h, 11, 6)),
+      // Analog-style bass waves (Wavetable motion): the top softly rolled off
+      // and each overtone a little out of line, as a real oscillator's are; a
+      // bright and a warm one for each, crossfaded through the note.
+      ...analogWaves(this.ctx),
     };
     return this.tbl;
   }
@@ -2039,14 +2292,60 @@ export class ParticleSound {
     return b;
   }
 
-  private send(node: AudioNode, wet = 1, echo = true) {
-    node.connect(this.dry);
+  // Crunch: the drums together through a fast compressor and saturation, the
+  // way a sampler or a hot drum bus squashes them. Rebuilt when it changes.
+  private crunchSet(c: number, chip = false) {
+    c = Math.round(c * 20) / 20;
+    // The Chip engine crushes the drums too: a console's few bits, and some crunch.
+    if (chip) c = Math.max(c, 0.4);
+    const at = c + (chip ? 10 : 0);
+    if (at === this.crunchAt) return;
+    this.crunchAt = at;
+    const ctx = this.ctx;
+    this.drumBus.disconnect();
+    for (const n of this.crunchNodes) n.disconnect();
+    this.crunchNodes = [];
+    if (c <= 0) {
+      this.drumBus.connect(this.dry);
+      return;
+    }
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -10 - c * 22;
+    comp.ratio.value = 3 + c * 9;
+    comp.attack.value = 0.003 + (1 - c) * 0.01;
+    comp.release.value = 0.08;
+    comp.knee.value = 6;
+    const ws = ctx.createWaveShaper();
+    ws.curve = satCurve(1 + Math.round(c * 30) / 10);
+    ws.oversample = '2x';
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 16000 - c * 7000;
+    const mk = ctx.createGain();
+    mk.gain.value = 1 + c * 0.35;
+    let into: AudioNode = this.drumBus.connect(comp).connect(ws);
+    this.crunchNodes = [comp, ws, lp, mk];
+    if (chip) {
+      const steps = 24;
+      const bits = new Float32Array(1025);
+      for (let i = 0; i < 1025; i++) bits[i] = Math.round(((i / 512 - 1) * steps) / 2) / (steps / 2);
+      const cr = ctx.createWaveShaper();
+      cr.curve = bits;
+      into = into.connect(cr);
+      this.crunchNodes.push(cr);
+    }
+    into.connect(lp).connect(mk).connect(this.dry);
+  }
+
+  private send(node: AudioNode, wet = 1, echo = true, zone?: Zone) {
+    node.connect(this.hitRow ? this.drumBus : this.dry);
     if (echo && this.echoIn && this.p.echo > 0) node.connect(this.echoIn);
-    if (wet === 1) node.connect(this.wet);
+    const into = this.zones[zone ?? (this.hitRow ? 'near' : ZONE_OF[this.cur] ?? 'mid')].in;
+    if (wet === 1) node.connect(into);
     else {
       const g = this.ctx.createGain();
       g.gain.value = wet;
-      node.connect(g).connect(this.wet);
+      node.connect(g).connect(into);
     }
   }
 
@@ -2125,16 +2424,28 @@ export class ParticleSound {
     const V = VOICES[voice];
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
-    const f = this.freq(deg) * 2 ** ((V.octave ?? 0) + so);
+    // Humanise: each note a little different, as a player's are: a touch
+    // louder or softer, a few cents off, brighter when played harder.
+    const hum = P.human ?? 0;
+    if (hum > 0) vel *= 1 + (Math.random() - 0.5) * 0.2 * hum;
+    const f = this.freq(deg) * 2 ** ((V.octave ?? 0) + so + ((1.5 + hum * 5) * (Math.random() * 2 - 1)) / 1200);
     // Low notes ring longer, like real bars and strings.
     const decay = V.decay * (1.3 - Math.min(1, f / 1600) * 0.6) * P.length * this.lenK;
     const end = t + decay + 0.05;
     this.addVoice(end);
-    const o1 = ctx.createOscillator();
-    const o2 = ctx.createOscillator();
-    o1.type = V.type;
+    // The engine's own sources (engines.ts) for the body and its overtone; a
+    // modelled string keeps its silent pair. The heavier engines (a modelled
+    // instrument, a grain cloud) make only the body: the overtone stays plain.
+    const t2: OscillatorType = V.type === 'sawtooth' ? 'square' : 'sine';
+    const hint: VoiceHint = { role: 'lead', t, dur: decay, vel, sustained: (V.attack ?? 0) >= 0.02 || (V.fade >= 1 && V.decay >= 0.9) };
+    const own = !V.ks;
+    const light = this.engine !== 'acoustic' && this.engine !== 'granular';
+    const o1 = (own ? this.osc(V.type, hint) : ctx.createOscillator()) as OscillatorNode;
+    const o2 = (own && light ? this.osc(t2, hint) : ctx.createOscillator()) as OscillatorNode;
+    if (!own) o1.type = V.type;
+    if (!(own && light)) o2.type = t2;
+    const an = own && this.analog && !(o1 instanceof OscillatorNode);
     o1.frequency.value = f;
-    o2.type = V.type === 'sawtooth' ? 'square' : 'sine';
     o2.frequency.value = f * V.ratio;
     const bend = (V.bend ?? 0) + (o?.bend ?? 0);
     if (bend) {
@@ -2146,6 +2457,7 @@ export class ParticleSound {
       }
     }
     const g = ctx.createGain();
+    g.gain.value = 0;
     const g2 = ctx.createGain();
     const peak = vel * 0.22 * (V.gain ?? 1);
     // Attack: from struck to bowed, notes swelling in.
@@ -2161,8 +2473,10 @@ export class ParticleSound {
       g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
     }
     // The overtone dies first, so the strike is bright and the tail pure.
-    g2.gain.setValueAtTime(V.level, t);
-    g2.gain.exponentialRampToValueAtTime(0.001, t + Math.max(0.02, decay * V.fade));
+    // Played harder, the overtone rings out more (always; Humanise exaggerates it).
+    const lv = V.level * Math.max(0.3, 1 + (0.5 + 0.5 * hum) * (vel - 0.6));
+    g2.gain.setValueAtTime(lv, t);
+    if (lv > 0.001) g2.gain.exponentialRampToValueAtTime(0.001, t + Math.max(0.02, decay * V.fade));
     const nodes: AudioScheduledSourceNode[] = [o1, o2];
     let fmDepth: GainNode | null = null;
     let ksSrc: [AudioBuffer, number] | null = null;
@@ -2172,8 +2486,10 @@ export class ParticleSound {
       const m = ctx.createOscillator();
       m.frequency.value = f * V.fm[0];
       const mg = ctx.createGain();
-      mg.gain.setValueAtTime(f * V.fm[1], t);
-      mg.gain.exponentialRampToValueAtTime(f * V.fm[1] * 0.05 + 0.01, t + decay * 0.35);
+      // Struck harder, the metal in the strike bites more (an e-piano's bark).
+      const ix = V.fm[1] * (0.4 + 0.6 * Math.min(1.3, vel));
+      mg.gain.setValueAtTime(f * ix, t);
+      mg.gain.exponentialRampToValueAtTime(f * ix * 0.05 + 0.01, t + decay * 0.35);
       m.connect(mg).connect(o1.frequency);
       fmDepth = mg;
       nodes.push(m);
@@ -2222,13 +2538,16 @@ export class ParticleSound {
       out = out.connect(ws);
     }
     if (V.sweep) {
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
+      const ld = an ? new Ladder(ctx, 2, 1, 0.75) : null;
+      const lp = ld ?? ctx.createBiquadFilter();
+      if (!ld) (lp as BiquadFilterNode).type = 'lowpass';
       lp.Q.value = 1.2;
       lp.frequency.setValueAtTime(V.sweep[0], t);
       lp.frequency.exponentialRampToValueAtTime(V.sweep[1], t + decay * 0.6);
-      out.connect(lp);
-      out = lp;
+      ld?.stop(end + 0.1);
+      const node = ld ? ld.node : (lp as BiquadFilterNode);
+      out.connect(node);
+      out = node;
     }
     if (V.formant) {
       // A body: some of the sound through a resonant band (a vowel, a horn).
@@ -2307,6 +2626,14 @@ export class ParticleSound {
       lp.connect(pk);
       return pk;
     };
+    if (vel < 0.8 && !V.rev) {
+      // A soft note is darker as well as quieter, as on any real instrument.
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 0.5;
+      lp.frequency.value = Math.min(18000, f * (1.5 + 30 * vel * vel));
+      out = out.connect(lp);
+    }
     motion(out).connect(pn);
     const pol = lead && this.pol?.on && !wetMore ? this.pol : null;
     const route = (nd: AudioNode) => {
@@ -2321,6 +2648,7 @@ export class ParticleSound {
       // Unison: more copies of the note, detuned and spread across the stereo field.
       const n = this.voices > 18 ? 2 : this.voices > 10 ? 4 : 6;
       const gu = ctx.createGain();
+      gu.gain.value = 0;
       gu.gain.setValueAtTime(0, t);
       gu.gain.linearRampToValueAtTime((peak * uni * 1.1) / Math.sqrt(n), t + atk);
       gu.gain.exponentialRampToValueAtTime(0.0001, t + decay);
@@ -2373,7 +2701,8 @@ export class ParticleSound {
       extra.push(gu);
     }
     for (const nd of nodes) {
-      nd.start(t);
+      // Oscillators start somewhere in their cycle, not always at zero.
+      nd.start(nd instanceof OscillatorNode ? t - Math.random() / f : t);
       nd.stop(end);
     }
     o1.onended = () => {
@@ -2386,13 +2715,19 @@ export class ParticleSound {
   // softer for a thumb) in a loop one period long, smoothed a little each
   // pass. Kept per pitch; played back at the exact rate for the note.
   private ksCache = new Map<string, AudioBuffer>();
-  private ksBuf(f: number, ks: { bright: number; keep: number }, dur: number): [AudioBuffer, number] {
+  private ksBuf(f: number, ks: { bright: number; keep: number; pos?: number; damp?: number }, dur: number, take = 0): [AudioBuffer, number] {
     const sr = this.ctx.sampleRate;
-    // Averaging with the next sample shortens the loop by half a sample.
-    const N = Math.max(2, Math.round(sr / f + 0.5));
-    const rate = (f * (N - 0.5)) / sr;
+    // Averaging with the next sample shortens the loop by half a sample. Damp:
+    // a low-pass in the loop too, so the highs die fast even on a low string
+    // (it passes the loop only ~50 times a second); its delay at the note is
+    // taken off the loop so it stays in tune.
+    const c = 1 - (ks.damp ?? 0) * 0.97;
+    const w = (2 * Math.PI * f) / sr;
+    const D = 0.5 + (c < 1 ? Math.atan2((1 - c) * Math.sin(w), 1 - (1 - c) * Math.cos(w)) / w : 0);
+    const N = Math.max(2, Math.round(sr / f + D));
+    const rate = (f * (N - D)) / sr;
     const secs = Math.min(4, Math.max(0.3, Math.ceil(dur * 2) / 2));
-    const key = `${ks.bright}|${ks.keep}|${N}|${secs}`;
+    const key = `${ks.bright}|${ks.keep}|${ks.pos ?? 0}|${ks.damp ?? 0}|${N}|${secs}|${take}`;
     let b = this.ksCache.get(key);
     if (!b) {
       if (this.ksCache.size > 160) this.ksCache.clear();
@@ -2407,16 +2742,28 @@ export class ParticleSound {
         line[i] = lp;
         mean += lp;
       }
+      if (ks.pos) {
+        // Where it's plucked: the string can't move at that point's mirror, so
+        // those overtones drop out (near the bridge thin and bright, further in round).
+        const d = Math.max(1, Math.round(N * ks.pos));
+        const src = line.slice();
+        for (let i = 0; i < N; i++) line[i] = src[i] - src[(i + N - d) % N];
+        mean = 0;
+        for (let i = 0; i < N; i++) mean += line[i];
+      }
       mean /= N;
       // Higher notes pass the loop more often, so they keep a little more each pass.
       const keep = 1 - (1 - ks.keep) * Math.min(1, 220 / f);
       let peak = 0;
+      let st = mean;
       for (let i = 0, j = 0; i < len; i++) {
         const v = line[j] - mean;
         out[i] = v;
         if (Math.abs(v) > peak) peak = Math.abs(v);
         const n = j + 1 === N ? 0 : j + 1;
-        line[j] = keep * 0.5 * (line[j] + line[n]) + (1 - keep) * mean;
+        let a = 0.5 * (line[j] + line[n]);
+        if (c < 1) a = st += (a - st) * c;
+        line[j] = keep * a + (1 - keep) * mean;
         j = n;
       }
       const k = peak > 0 ? 0.9 / peak : 1;
@@ -3105,9 +3452,13 @@ export class ParticleSound {
     if (!this.audible('bass')) return;
     // The bass note too, for the field's bass reactions (Bass moves the field).
     if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'bass', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len });
-    const B = BASSES[this.p.bassSound] ?? BASSES.synth;
+    const B = shapeBass(BASSES[this.p.bassSound] ?? BASSES.synth, this.p.bassShape);
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
+    // Humanise: each note a little different, as a player's are: a touch
+    // louder or softer, slightly off pitch, brighter when played harder.
+    const hum = this.p.human ?? 0;
+    if (hum > 0) vel *= 1 + (Math.random() - 0.5) * 0.2 * hum;
     let f = this.freq(deg, 36);
     while (f < 38) f *= 2;
     while (f > 200) f /= 2;
@@ -3129,12 +3480,9 @@ export class ParticleSound {
     };
     const nodes: AudioScheduledSourceNode[] = [];
     const mix = ctx.createGain();
-    const drift = (B.drift ?? 0) * (Math.random() * 2 - 1);
-    const voices: OscillatorNode[] = [];
-    for (const [type, ratio, cents, gain, pan] of B.osc) {
-      const o = ctx.createOscillator();
-      o.type = type;
-      pitch(o.frequency, ratio);
+    const drift = ((B.drift ?? 0) + 1.5 + hum * 4) * (Math.random() * 2 - 1);
+    const voices: (OscillatorNode | AudioBufferSourceNode)[] = [];
+    const wire = (o: OscillatorNode | AudioBufferSourceNode, cents: number, gain: number, pan?: number) => {
       o.detune.setValueAtTime(cents + drift + (B.drop ?? 0) - (B.scoop ?? 0), t);
       if (B.drop) o.detune.linearRampToValueAtTime(cents + drift, t + 0.05);
       if (B.scoop) o.detune.setTargetAtTime(cents + drift, t, 0.05);
@@ -3149,7 +3497,54 @@ export class ParticleSound {
       } else og.connect(mix);
       voices.push(o);
       nodes.push(o);
-    }
+      return og;
+    };
+    if (B.ks) {
+      // A modelled string: one plucked string (a different take each note when
+      // humanised), and with Width a pair either side, detuned and panned.
+      const w = Math.max(0, this.p.bassShape?.[4] ?? 0);
+      const take = hum > 0 ? Math.floor(Math.random() * 3) : 0;
+      const strings: [number, number, number?][] = [[0, 2.2], ...(w > 0 ? ([[-w * 8, 1.3 * w, -w * 0.6], [w * 8, 1.3 * w, w * 0.6]] as [number, number, number][]) : [])];
+      strings.forEach(([c, gn, pn], k) => {
+        const [buf, rate] = this.ksBuf(f, B.ks!, len + B.release * 3, (take + k) % 3);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        pitch(src.playbackRate, rate / f);
+        wire(src, c, gn, pn);
+      });
+    } else
+      for (const [type, ratio, cents, gain, pan] of B.osc) {
+        const eo = this.engine === 'classic' ? null : this.osc(type, { role: 'bass', t, dur: len, vel, drift: 2 + (B.drift ?? 0) * 0.5 });
+        if (eo && !(eo instanceof OscillatorNode)) {
+          // Another engine's source (engines.ts) instead.
+          pitch(eo.frequency, ratio);
+          wire(eo as unknown as OscillatorNode, cents, gain, pan);
+          continue;
+        }
+        const o = ctx.createOscillator();
+        o.type = type;
+        pitch(o.frequency, ratio);
+        const og = wire(o, cents, gain, pan);
+        const wv = this.p.wave ?? 0;
+        if (wv > 0 && (type === 'sawtooth' || type === 'square')) {
+          // Wavetable motion: an analog-style wave, bright at the strike and
+          // melting into its warm twin through the note.
+          const T = this.tables;
+          const sq = type === 'square';
+          o.setPeriodicWave(sq ? T.asq : T.asaw);
+          const o2 = ctx.createOscillator();
+          o2.setPeriodicWave(sq ? T.asqW : T.asawW);
+          pitch(o2.frequency, ratio);
+          const og2 = wire(o2, cents, 0, pan);
+          const melt = Math.max(0.05, B.decay * (1.6 - wv)) / 3;
+          // The rounder waves are fuller at the same peak: evened out.
+          const gk = gain * (1 - wv * 0.2);
+          og.gain.setValueAtTime(gk, t);
+          og.gain.setTargetAtTime(gk * (1 - wv * 0.85), t + 0.02, melt);
+          og2.gain.setValueAtTime(0, t);
+          og2.gain.setTargetAtTime(gk * wv * 1.1, t + 0.02, melt);
+        }
+      }
     if (B.vib) {
       // Siren: the pitch swings up and down with the beat.
       const lfo = ctx.createOscillator();
@@ -3170,7 +3565,7 @@ export class ParticleSound {
       mg.gain.setValueAtTime(f * idx * (0.6 + vel * 0.6), t);
       mg.gain.setTargetAtTime(f * idx * 0.12, t, dec);
       m.connect(mg);
-      for (const o of voices) mg.connect(o.frequency);
+      for (const o of voices) if (!(o instanceof AudioBufferSourceNode)) mg.connect((o as OscillatorNode).frequency);
       nodes.push(m);
     }
     let pre: AudioNode = mix;
@@ -3181,11 +3576,20 @@ export class ParticleSound {
       pre = mix.connect(ws);
     }
     // The filter: snaps open with the note (harder when played harder) and closes.
-    const cut = Math.min(12000, B.cut * Math.sqrt(f / 55) * (1 + this.energy * B.open) * 2 ** (this.p.bassTone * 1.5));
+    const cut = Math.min(12000, B.cut * Math.sqrt(f / 55) * (1 + this.energy * B.open) * 2 ** (this.p.bassTone * 1.5) * (1 + (0.4 + 0.4 * hum) * (vel - 0.7)));
     const top = Math.min(16000, cut * (1 + (B.env - 1) * (0.5 + vel * 0.6)));
-    const filters: BiquadFilterNode[] = [];
+    const filters: { frequency: AudioParam }[] = [];
     let out: AudioNode = pre;
-    for (let k = 0; k < (B.poles === 4 ? 2 : 1); k++) {
+    if (this.analog) {
+      // Analog engine: one transistor ladder, saturating as it's pushed.
+      const ld = new Ladder(ctx, B.poles, 1 + Math.max(0, (B.drive ?? 1) - 1) * 0.3, 1.9);
+      ld.Q.value = B.q;
+      ld.frequency.setValueAtTime(top, t);
+      ld.frequency.setTargetAtTime(cut, t + 0.003, B.fdec);
+      ld.stop(end + 0.2);
+      out = out.connect(ld.node);
+      filters.push(ld);
+    } else for (let k = 0; k < (B.poles === 4 ? 2 : 1); k++) {
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.Q.value = k === 0 ? B.q : 0.7;
@@ -3220,11 +3624,26 @@ export class ParticleSound {
       ws.curve = satCurve(B.fuzz);
       out = out.connect(ws);
     }
+    if (B.cab) {
+      // Drive's speaker cabinet: a growl in the low mids, the fizz rolled off.
+      const pk = ctx.createBiquadFilter();
+      pk.type = 'peaking';
+      pk.frequency.value = 750;
+      pk.Q.value = 1;
+      pk.gain.value = B.cab * 5;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 5500 - B.cab * 2000;
+      lp.Q.value = 0.5;
+      out = out.connect(pk).connect(lp);
+    }
     const g = ctx.createGain();
     const lvl = vel * B.gain * 0.24;
+    g.gain.value = 0;
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(lvl, t + B.attack);
-    g.gain.setTargetAtTime(lvl * B.sustain, t + B.attack, B.decay / 3);
+    // A modelled string dies away by itself: the envelope only shapes it a little.
+    g.gain.setTargetAtTime(lvl * (B.ks ? Math.min(1, B.sustain + 0.45) : B.sustain), t + B.attack, B.decay / 3);
     g.gain.setTargetAtTime(0.0001, t + len, B.release / 3);
     out.connect(g);
     if (B.sub > 0) {
@@ -3261,7 +3680,8 @@ export class ParticleSound {
     }
     g.connect(this.bassDuck);
     for (const nd of nodes) {
-      nd.start(t);
+      // Each oscillator starts somewhere in its cycle, not always at zero.
+      nd.start(nd instanceof OscillatorNode ? t - Math.random() / f : t);
       nd.stop(end);
     }
     nodes[0].onended = () => {
@@ -3274,6 +3694,35 @@ export class ParticleSound {
   private body(when: number, f0: number, f1: number, drop: number, decay: number, amp: number, type: OscillatorType = 'sine', wet = 0.1) {
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
+    // Humanise: no two hits quite alike (pitch, length).
+    const hum = this.p.human ?? 0;
+    if (hum > 0) {
+      const p = 1 + (Math.random() - 0.5) * 0.05 * hum;
+      f0 *= p;
+      f1 *= p;
+      decay *= 1 + (Math.random() - 0.5) * 0.2 * hum;
+    }
+    const r = this.hitRow;
+    if (r) {
+      // A harder hit starts higher and rings a little longer; a ghost note is duller.
+      const v = this.hitVel;
+      f0 *= 1 + 0.1 * (v - 1);
+      decay *= 1 + 0.15 * (v - 1);
+      // Kit shape.
+      const [kt, kl, st, , hl, room] = this.p.kitShape ?? KIT_FLAT;
+      if (r === 'k') {
+        const p = 2 ** (kt * 0.5);
+        f0 *= p;
+        f1 *= p;
+        decay *= 2 ** (kl * 1.3);
+        drop *= 2 ** (kl * 0.5);
+      } else if (r === 's' || r === 'c') {
+        const p = 2 ** (st * 0.5);
+        f0 *= p;
+        f1 *= p;
+      } else if (r === 'h' || r === 'o') decay *= 2 ** (hl * 1.2);
+      wet = Math.min(1.5, wet * 2 ** (room * 1.6) + Math.max(0, room) * 0.05);
+    }
     const o = ctx.createOscillator();
     o.type = type;
     o.frequency.setValueAtTime(f0, t);
@@ -3293,6 +3742,31 @@ export class ParticleSound {
   private hiss(when: number, type: BiquadFilterType, f: number, q: number, attack: number, decay: number, amp: number, pan = 0, wet = 0.2) {
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
+    // Humanise: no two hits quite alike (colour, length, level).
+    const hum = this.p.human ?? 0;
+    if (hum > 0) {
+      f *= 1 + (Math.random() - 0.5) * 0.16 * hum;
+      decay *= 1 + (Math.random() - 0.5) * 0.25 * hum;
+      amp *= 1 + (Math.random() - 0.5) * 0.2 * hum;
+    }
+    const r = this.hitRow;
+    if (r) {
+      // A harder hit is brighter and fuller and rings longer; a ghost note is a soft, dull tap.
+      const v = this.hitVel;
+      f *= 1 + (type === 'highpass' ? 0.3 : 0.4) * (v - 1);
+      decay *= 1 + 0.2 * (v - 1);
+      // Kit shape.
+      const [, , st, snap, hl, room] = this.p.kitShape ?? KIT_FLAT;
+      if (r === 's' || r === 'c') {
+        f *= 2 ** (st * 0.3);
+        amp *= 2 ** (snap * 0.8);
+        decay *= 2 ** (snap * 0.6);
+      } else if (r === 'h' || r === 'o') {
+        decay *= 2 ** (hl * 1.2);
+        f *= 2 ** (hl * 0.4);
+      }
+      wet = Math.min(1.5, wet * 2 ** (room * 1.6) + Math.max(0, room) * 0.05);
+    }
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     const fl = ctx.createBiquadFilter();
@@ -3305,8 +3779,25 @@ export class ParticleSound {
     g.gain.exponentialRampToValueAtTime(0.0001, t + attack + decay);
     const pn = ctx.createStereoPanner();
     pn.pan.value = pan;
-    src.connect(fl).connect(g).connect(pn);
+    // A soft hit loses its top: a stick barely touching the head or the hats.
+    const soft = r && this.hitVel < 0.95 ? ctx.createBiquadFilter() : null;
+    if (soft) {
+      soft.type = 'lowpass';
+      soft.frequency.value = 2500 + 17500 * this.hitVel ** 1.5;
+      soft.Q.value = 0.5;
+      src.connect(fl).connect(soft).connect(g).connect(pn);
+    } else src.connect(fl).connect(g).connect(pn);
     this.send(pn, wet, false);
+    // Hat choke: a closed hat stops an open one, as on a real pair of hats.
+    if (r === 'o') this.openHat = { g, t, end: t + attack + decay };
+    else if (r === 'h' && this.openHat) {
+      const o = this.openHat;
+      if (t > o.t && t < o.end && 'cancelAndHoldAtTime' in o.g.gain) {
+        o.g.gain.cancelAndHoldAtTime(t);
+        o.g.gain.setTargetAtTime(0.0001, t, 0.012);
+      }
+      if (t > o.t) this.openHat = null;
+    }
     src.start(t, Math.random() * 0.7, attack + decay + 0.02);
     src.onended = () => pn.disconnect();
   }
@@ -3668,6 +4159,17 @@ export class ParticleSound {
   }
 
   private hit(r: DrumRow, k: number, when: number, down = 0) {
+    // How hard, against a full-strength hit on this row at this level (1: as
+    // before; a full hit sounds exactly as the kit always did).
+    this.hitVel = Math.max(0.2, Math.min(1.3, k / Math.max(0.02, this.drumK * ROW_GAIN[r])));
+    this.hitRow = r;
+    try {
+      this.hitNow(r, k, when, down);
+    } finally {
+      this.hitRow = null;
+    }
+  }
+  private hitNow(r: DrumRow, k: number, when: number, down: number) {
     switch (r) {
       case 'k': return this.kick(k, when);
       case 's': return this.snare(k, when);
@@ -3822,7 +4324,7 @@ export class ParticleSound {
     const bs = this.bs;
     if (this.p.drums > 0) {
       if (bs.crash) this.crash(1, 0);
-      this.kick(1, 0);
+      this.hit('k', 1, 0);
     }
     this.padSwell = 1;
     this.beatSwap = true;
@@ -3971,12 +4473,37 @@ export class ParticleSound {
     return { ...P, drums: P.drums * k('drums'), bass: P.bass * k('bass'), seq: P.seq * k('seq'), pad: P.pad * k('pad'), strings: P.strings * k('strings') };
   }
 
+  /** The engines cost more than Classic: if the audio keeps falling behind, go back to Classic. */
+  private watchLoad(t: number, now: number) {
+    const under = (this.ctx as unknown as { playbackStats?: { underrunDuration?: number } }).playbackStats?.underrunDuration ?? 0;
+    const a = this.loadAt;
+    if (!a) {
+      this.loadAt = [t, now, under];
+      return;
+    }
+    const wall = (now - a[1]) / 1000;
+    if (wall < 2) return;
+    this.loadAt = [t, now, under];
+    // A long gap is a hidden tab or a paused page, not load.
+    if (wall > 4) return;
+    const behind = (t - a[0]) / wall < 0.9 || under - a[2] > 0.04;
+    this.loadStrikes = behind ? this.loadStrikes + 1 : Math.max(0, this.loadStrikes - 1);
+    if (this.loadStrikes >= 3) {
+      this.engineFellBack = true;
+      this.loadAt = null;
+      this.loadStrikes = 0;
+      this.onFellBack?.();
+    }
+  }
+
   frame(F: SoundFrame) {
     // Song mode: this section's mix of the layers.
     const P = this.songFrom >= 0 ? this.songMix(this.p) : this.p;
     if (this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
     const now = performance.now();
+    if (this.engine !== 'classic') this.watchLoad(t, now);
+    else this.loadAt = null;
     this.tokens = Math.min(NOTE_RATE, this.tokens + F.dt * NOTE_RATE);
     const { w, h } = F;
     // With music: leave room for the kick (notes duck under it).
@@ -3984,6 +4511,8 @@ export class ParticleSound {
     const room = fit ? 1 - Math.min(1, F.pulse * 1.3) : 1;
     const onKick = fit && F.pulse > 0.55;
     this.energy += (F.speed - this.energy) * Math.min(1, F.dt * 1.5);
+    // Granular: sparse grains in a calm, thin field; a dense swarm in a busy one.
+    this.grainDensity = Math.round(15 + 70 * Math.min(1, this.energy * 1.4) + 25 * Math.min(1, F.n / 6000));
     // Field drive: count sets density, speed pushes the filter, hats and
     // echo, clumping moves the voicing. At 0 none of it; speed only pushes
     // past the middle (0.5).
@@ -4284,15 +4813,15 @@ export class ParticleSound {
           const v = (0.25 + 0.6 * bu) * P.drums;
           this.cur = 'drums';
           if (bs.roll === 'snare') {
-            this.snare(v, 0);
-            if (bu > 0.85 && bs.fast === 4) this.snare(v * 0.8, sd / 2);
+            this.hit('s', v, 0);
+            if (bu > 0.85 && bs.fast === 4) this.hit('s', v * 0.8, sd / 2);
           } else if (bs.roll === 'hat') {
             // A trap hat roll: sixteenths, then triplets at the end.
-            this.hat(v * 0.7, 0, false);
-            if (ru > 0.66) (this.hat(v * 0.5, sd / 3, false), this.hat(v * 0.55, (sd * 2) / 3, false));
+            this.hit('h', v * 0.7, 0);
+            if (ru > 0.66) (this.hit('h', v * 0.5, sd / 3), this.hit('h', v * 0.55, (sd * 2) / 3));
           } else if (bs.roll === 'kick') {
             this.rolling = true;
-            this.kick(v * 1.1, 0);
+            this.hit('k', v * 1.1, 0);
             this.rolling = false;
           } else this.tom(v * 1.2, 0, Math.min(5, this.rollTom++ >> 1));
         }
@@ -4453,6 +4982,7 @@ export class ParticleSound {
       }
 
       this.stepNow = s;
+      this.drumK = P.drums * (fit ? 0.4 : 1);
       if (P.drums > 0 && P.groove) this.liveDrums(P, P.groove, tick, s, stepDur, P.drums * (fit ? 0.4 : 1), ed);
       else if (P.drums > 0 && B) this.beatDrums(P, B, tick, s, sw, stepDur, P.drums * (fit ? 0.4 : 1), e, onKick, ed);
       // Drums: the beat comes from the field. Particles low in this column
@@ -4473,9 +5003,9 @@ export class ParticleSound {
         if (mv === 'sparse') (kick &&= s % 8 === 0), (snare &&= s === 12), (hat &&= s % 4 === 2);
         else if (mv === 'hats') (kick = snare = false), (hat ||= live && s % 4 === 2);
         else if (mv === 'busy') (hat ||= live), (kick ||= live && s === 14 && Math.random() < 0.5);
-        if (kick) (this.gridNow[s] = 1), this.kick(k * (s === 0 ? 1 : 0.8), sw);
-        if (snare) (this.gridNow[16 + s] = 1), this.snare(k * (0.6 + Math.min(0.4, mid / (m2 * 4))), sw + late(0.012));
-        if (hat) (this.gridNow[32 + s] = 1), this.hat(k * accent * (s % 4 === 0 ? 0.5 : 0.32) * (0.6 + e * 0.6), sw + late(0.012), s === 14 && e > 0.5);
+        if (kick) (this.gridNow[s] = 1), this.hit('k', k * (s === 0 ? 1 : 0.8), sw);
+        if (snare) (this.gridNow[16 + s] = 1), this.hit('s', k * (0.6 + Math.min(0.4, mid / (m2 * 4))), sw + late(0.012));
+        if (hat) (this.gridNow[32 + s] = 1), this.hit(s === 14 && e > 0.5 ? 'o' : 'h', k * accent * (s % 4 === 0 ? 0.5 : 0.32) * (0.6 + e * 0.6), sw + late(0.012));
       }
     }
 
