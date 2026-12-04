@@ -307,7 +307,7 @@ export interface Settings {
   sndWaveAmt: number;
   sndHumanAmt: number;
   sndEngine: import('./engines.ts').Engine; // the synth core (engines.ts)
-  sndVerb: 'classic' | 'room' | 'hall' | 'plate'; // the reverb's kind (Reverb sets how much)
+  sndVerb: 'classic' | 'room' | 'hall' | 'plate' | 'spring'; // the reverb's kind (Reverb sets how much)
   sndSongVary: number; // Song mode: how much each section changes the beat and the picture (0 = only the mix)
   sndSeqStyle: 'chord' | 'strum' | 'up' | 'down' | 'bounce' | 'random';
   sndSeqVary: number;
