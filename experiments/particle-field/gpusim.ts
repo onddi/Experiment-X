@@ -125,7 +125,11 @@ export type ResStep = {
   /** Round stones (the thumb and its wall): x, y, r each. */
   stones: { x: number; y: number; r: number }[];
   stoneM: number;
+  /** Flocking and personal space (no hunters), worked out on the GPU. */
+  swarm: ResSwarm | null;
 };
+/** The swarm's settings: as swarmForces() uses them. */
+export type ResSwarm = { range: number; cols: number; rows: number; fl: number; sp: number; fr: number; sd: number; align: number; coh: number; sep: number };
 /** Most stones a resident step can take. */
 export const RES_MAX_STONES = 128;
 /** A resting particle that stayed put comes back with this speed (it's really 0). */
@@ -503,7 +507,7 @@ void main(){
   }
   // Stuck to a wall (G.w): stays unless pushed harder than it holds.
   A.w = G.w > .5 ? 4. : 0.;
-  if (!simMove(i, p, v, A, vec4(0.), st, C)) { o = vec4(p, 0., 0.); o1 = C; o2 = G; return; }
+  if (!simMove(i, p, v, A, uSwarm == 1 ? texelFetch(uB, ip, 0) : vec4(0.), st, C)) { o = vec4(p, 0., 0.); o1 = C; o2 = G; return; }
   G.w = 0.;
   if (uHitW > 0) {
     // The floor (a bowl curves up to the sides), a ceiling, and walls for a box.
@@ -602,6 +606,116 @@ void main(){
 #endif
 `;
 
+// Flocking, as swarmForces() does it: the living sorted by grid cell (then
+// highest number first, the order the CPU's cell lists keep), each cell's
+// span found in the sorted list, then each particle looks through its own
+// and the eight cells round it, at most 14 flockmates.
+const FLOCK_HEAD = `#version 300 es
+precision highp float;
+precision highp int;
+out vec4 o;
+uniform sampler2D uS, uG, uK;
+uniform int uSide, uKW, uN;
+uniform float uRange;
+uniform int uCols, uRows;
+const float NONE = 1e9;
+vec4 sAt(int i){ return texelFetch(uS, ivec2(i % uSide, i / uSide), 0); }
+vec2 kAt(int s){ return texelFetch(uK, ivec2(s % uKW, s / uKW), 0).xy; }
+`;
+// The keys: (cell, number), the waiting ones last.
+const KEY_FS = FLOCK_HEAD + `
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int s = ip.y * uKW + ip.x;
+  o = vec4(NONE, float(s), 0., 0.);
+  if (s >= uN) return;
+  ivec2 q = ivec2(s % uSide, s / uSide);
+  if (texelFetch(uG, q, 0).z > .5) return;
+  vec2 p = texelFetch(uS, q, 0).xy;
+  int cx = min(uCols - 1, max(0, int(p.x / uRange)));
+  int cy = min(uRows - 1, max(0, int(p.y / uRange)));
+  o.x = float(cy * uCols + cx);
+}`;
+// One step of a bitonic sort.
+const SORT_FS = FLOCK_HEAD + `
+uniform int uKs, uJs;
+bool before(vec2 a, vec2 b){ return a.x < b.x || (a.x == b.x && a.y > b.y); }
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int s = ip.y * uKW + ip.x;
+  int l = s ^ uJs;
+  vec2 a = kAt(s), b = kAt(l);
+  bool up = (s & uKs) == 0;
+  bool lo = l > s;
+  bool take = lo == up ? before(b, a) : before(a, b);
+  o = vec4(take ? b : a, 0., 0.);
+}`;
+// Each cell's span in the sorted list: [start, end).
+const SPAN_FS = FLOCK_HEAD + `
+uniform int uT, uSW;
+int lower(float c){
+  int lo = 0, hi = uT;
+  while (lo < hi) { int m = (lo + hi) >> 1; if (kAt(m).x < c) lo = m + 1; else hi = m; }
+  return lo;
+}
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int c = ip.y * uSW + ip.x;
+  o = vec4(float(lower(float(c))), float(lower(float(c + 1))), 0., 0.);
+}`;
+// The push on each particle.
+const SWARM_FS = FLOCK_HEAD + `
+uniform sampler2D uSpan;
+uniform int uSW;
+uniform float uFl, uSp, uFr2, uSd, uAlign, uCoh, uSep;
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int i = ip.y * uSide + ip.x;
+  o = vec4(0.);
+  if (i >= uN || texelFetch(uG, ip, 0).z > .5) return;
+  vec4 P = texelFetch(uS, ip, 0);
+  int cx = min(uCols - 1, max(0, int(P.x / uRange)));
+  int cy = min(uRows - 1, max(0, int(P.y / uRange)));
+  float sd2 = uSd * uSd, sepD2 = uFr2 * .12;
+  int cnt = 0;
+  vec2 av = vec2(0.), m = vec2(0.), sp = vec2(0.), r = vec2(0.);
+  for (int oy = -1; oy <= 1 && cnt < 14; oy++) {
+    int yy = cy + oy;
+    if (yy < 0 || yy >= uRows) continue;
+    for (int ox = -1; ox <= 1 && cnt < 14; ox++) {
+      int xx = cx + ox;
+      if (xx < 0 || xx >= uCols) continue;
+      int c = yy * uCols + xx;
+      vec2 se = texelFetch(uSpan, ivec2(c % uSW, c / uSW), 0).xy;
+      for (int k = int(se.x); k < int(se.y) && cnt < 14; k++) {
+        int j = int(kAt(k).y);
+        if (j == i) continue;
+        vec4 Q = sAt(j);
+        vec2 d = Q.xy - P.xy;
+        float d2 = d.x * d.x + d.y * d.y;
+        if (uSp > 0. && d2 < sd2 && d2 > .01) {
+          float dd = sqrt(d2);
+          r -= d * ((1. - dd / uSd) / dd);
+        }
+        if (uFl > 0. && d2 < uFr2) {
+          cnt++;
+          av += Q.zw;
+          m += d;
+          if (d2 < sepD2 && d2 > .01) sp -= d / d2;
+        }
+      }
+    }
+  }
+  vec2 a = r * uSp * .3;
+  if (uFl > 0.) {
+    if (cnt > 0) a += ((av / float(cnt) - P.zw) * .05 * uAlign + (m / float(cnt)) * .0015 * uCoh + sp * 1.5 * uSep) * uFl;
+    // Boids keep cruising: ease every bird towards a steady speed.
+    float v = length(P.zw) + 1e-6;
+    a += P.zw * (((1.6 - v) / v) * .03 * uFl);
+  }
+  o = vec4(a, 0., 0.);
+}`;
+
 // Counting the waiting (dead) particles: each lands as a point on one of
 // 1024 pixels and they add up there; the row is read back a frame later.
 const CNT_W = 1024;
@@ -674,6 +788,13 @@ export class GpuSim {
   private stBuf = new Float32Array(RES_MAX_STONES * 4);
   private rCur = 0;
   private rSide = 0;
+  // Flocking: programs, the sort keys (two, taking turns), the cells' spans and the pushes.
+  private fProg: Record<string, { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> }> | null = null;
+  private fKey: { t: WebGLTexture; f: WebGLFramebuffer }[] = [];
+  private fKW = 0;
+  private fKH = 0;
+  private fSpan: { t: WebGLTexture; f: WebGLFramebuffer; w: number; h: number } | null = null;
+  private fOut: { t: WebGLTexture; f: WebGLFramebuffer; side: number } | null = null;
   /** Resident particles are on the GPU (until pull()). */
   resident = false;
 
@@ -1053,8 +1174,11 @@ export class GpuSim {
     gl.bindTexture(gl.TEXTURE_2D, this.rC[a]);
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, this.rG[a]);
+    if (R.swarm && !this.flock(n, R.swarm, a)) R = { ...R, swarm: null };
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, R.swarm ? this.fOut!.t : this.texB);
     gl.useProgram(this.rprog);
-    this.forces(this.ru, F, side);
+    this.forces(this.ru, { ...F, swarm: !!R.swarm }, side);
     const U = (k: string) => this.ru.get(k) ?? null;
     gl.uniform1i(U('uEdge'), R.edge);
     gl.uniform1i(U('uLifeOn'), R.lifeOn ? 1 : 0);
@@ -1101,6 +1225,132 @@ export class GpuSim {
     this.rCur = b;
     if (R.emit) this.count(n);
     done();
+    return true;
+  }
+
+  private fTarget(w: number, h: number, fmt: number) {
+    const gl = this.gl!;
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, h);
+    const f = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    return { t, f };
+  }
+
+  // Flocking's pushes for the resident particles (state a), into fOut.
+  private flock(n: number, W: ResSwarm, a: number) {
+    const gl = this.gl!;
+    if (!this.fProg) {
+      const sh = (type: number, src: string) => {
+        const o = gl.createShader(type)!;
+        gl.shaderSource(o, src);
+        gl.compileShader(o);
+        return o;
+      };
+      const P: Record<string, { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> }> = {};
+      for (const [k, fs] of Object.entries({ key: KEY_FS, sort: SORT_FS, span: SPAN_FS, swarm: SWARM_FS })) {
+        const p = gl.createProgram()!;
+        gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
+        gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+        gl.bindAttribLocation(p, 0, 'p');
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return false;
+        const u = new Map<string, WebGLUniformLocation | null>();
+        const nU = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number;
+        for (let q = 0; q < nU; q++) {
+          const nm = gl.getActiveUniform(p, q)!.name;
+          u.set(nm, gl.getUniformLocation(p, nm));
+        }
+        P[k] = { p, u };
+      }
+      this.fProg = P;
+    }
+    // Sort slots: a power of two, laid out 2^a × 2^b.
+    const m = Math.max(1, Math.ceil(Math.log2(Math.max(2, n))));
+    const KW = 1 << Math.ceil(m / 2);
+    const KH = (1 << m) / KW;
+    if (KW !== this.fKW || KH !== this.fKH) {
+      for (const k of this.fKey) (gl.deleteTexture(k.t), gl.deleteFramebuffer(k.f));
+      this.fKey = [this.fTarget(KW, KH, gl.RG32F), this.fTarget(KW, KH, gl.RG32F)];
+      this.fKW = KW;
+      this.fKH = KH;
+    }
+    const NC = W.cols * W.rows;
+    const SW = Math.min(NC, 2048);
+    const SH = Math.ceil(NC / SW);
+    if (!this.fSpan || this.fSpan.w !== SW || this.fSpan.h < SH) {
+      if (this.fSpan) (gl.deleteTexture(this.fSpan.t), gl.deleteFramebuffer(this.fSpan.f));
+      this.fSpan = { ...this.fTarget(SW, SH, gl.RG32F), w: SW, h: SH };
+    }
+    if (!this.fOut || this.fOut.side !== this.side) {
+      if (this.fOut) (gl.deleteTexture(this.fOut.t), gl.deleteFramebuffer(this.fOut.f));
+      this.fOut = { ...this.fTarget(this.side, this.side, gl.RGBA32F), side: this.side };
+    }
+    const T = 1 << m;
+    const use = (k: string) => {
+      const P = this.fProg![k];
+      gl.useProgram(P.p);
+      const U = (q: string) => P.u.get(q) ?? null;
+      gl.uniform1i(U('uS'), 0);
+      gl.uniform1i(U('uG'), 4);
+      gl.uniform1i(U('uK'), 5);
+      gl.uniform1i(U('uSide'), this.side);
+      gl.uniform1i(U('uKW'), KW);
+      gl.uniform1i(U('uN'), n);
+      gl.uniform1f(U('uRange'), W.range);
+      gl.uniform1i(U('uCols'), W.cols);
+      gl.uniform1i(U('uRows'), W.rows);
+      return U;
+    };
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.rS[a]);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.rG[a]);
+    gl.bindVertexArray(this.quad);
+    const pass = (f: WebGLFramebuffer, w: number, h: number) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.viewport(0, 0, w, h);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    };
+    const bindK = (k: number) => {
+      gl.activeTexture(gl.TEXTURE5);
+      gl.bindTexture(gl.TEXTURE_2D, this.fKey[k].t);
+    };
+    bindK(1);
+    use('key');
+    pass(this.fKey[0].f, KW, KH);
+    let cur = 0;
+    let U = use('sort');
+    for (let ks = 2; ks <= T; ks <<= 1)
+      for (let js = ks >> 1; js > 0; js >>= 1) {
+        bindK(cur);
+        gl.uniform1i(U('uKs'), ks);
+        gl.uniform1i(U('uJs'), js);
+        pass(this.fKey[1 - cur].f, KW, KH);
+        cur = 1 - cur;
+      }
+    bindK(cur);
+    U = use('span');
+    gl.uniform1i(U('uT'), T);
+    gl.uniform1i(U('uSW'), SW);
+    pass(this.fSpan.f, SW, SH);
+    U = use('swarm');
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.fSpan.t);
+    gl.uniform1i(U('uSpan'), 6);
+    gl.uniform1i(U('uSW'), SW);
+    gl.uniform1f(U('uFl'), W.fl);
+    gl.uniform1f(U('uSp'), W.sp);
+    gl.uniform1f(U('uFr2'), W.fr * W.fr);
+    gl.uniform1f(U('uSd'), W.sd);
+    gl.uniform1f(U('uAlign'), W.align);
+    gl.uniform1f(U('uCoh'), W.coh);
+    gl.uniform1f(U('uSep'), W.sep);
+    pass(this.fOut.f, this.side, Math.ceil(n / this.side));
     return true;
   }
 

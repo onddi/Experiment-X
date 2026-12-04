@@ -1895,7 +1895,11 @@ function step(dt: number) {
   const bowlD = hitW === 'bowl' ? h * 0.3 : 0;
   if (pile) pileBuild(floorY, bowlD);
   const restHold = (0.3 + jitterNow * 0.6) ** 2;
-  const swarm = swarmForces();
+  // Flocking and personal space: on the GPU for resident particles, else here (below).
+  const swFl = S.flock * macro.flock;
+  const hunters = huntersNow();
+  const swarmWant = swFl > 0 || S.space > 0 || hunters > 0;
+  let swarm = false;
   const depthOn = settings.depth > 0;
   // The forces and the move run on the GPU when they can (gpusim.ts), the
   // bookkeeping before and the edges after stay here. Anything the GPU step
@@ -1949,7 +1953,7 @@ function step(dt: number) {
   // Resident: nothing here needs the CPU to touch each particle, so they
   // stay on the GPU between frames and are drawn from there (no copy back).
   const resGo =
-    simElig && resWanted() && !pile && stones.length <= RES_MAX_STONES && !(sndOn && (ob || stones.length)) && !swarm && !(kidTo > kidFrom) && !hitKids &&
+    simElig && resWanted() && !pile && stones.length <= RES_MAX_STONES && !(sndOn && (ob || stones.length)) && !(swarmWant && hunters > 0) && !(kidTo > kidFrom) && !hitKids &&
     !(deathKids && lifeOn) && !(sndOn && (settings.edges === 'bounce' || settings.sndHitFrom === 'edge'));
   if (resGo && (gpuSim.resident ? resN === n : resEnter())) {
     let renewP = 0;
@@ -1971,6 +1975,8 @@ function step(dt: number) {
       gpuSim.homes(n);
     }
     const S2 = settings;
+    swarm = swarmWant;
+    const swR = Math.max(swFl > 0 ? S2.flockRange : 0, S2.space > 0 ? S2.spaceDist : 0);
     gpuSim.step(n, { ...simF(), life: S2.lifespan * 60, swallow: S2.shape === 'none' && !emitting, coast }, {
       edge: S2.edges === 'bounce' ? 1 : 0,
       enter: S2.edges === 'enter' && flow > 0,
@@ -2001,10 +2007,12 @@ function step(dt: number) {
       obIn: settings.obsInside ? 1.8 : 1,
       stones,
       stoneM: OB_MARGIN,
+      swarm: swarmWant ? { range: swR, cols: Math.ceil(w / swR) + 1, rows: Math.ceil(h / swR) + 1, fl: swFl, sp: S2.space, fr: S2.flockRange, sd: S2.spaceDist, align: S2.flockAlign * macro.align, coh: S2.flockCohesion, sep: S2.flockSep } : null,
     });
     return;
   }
   simSync();
+  swarm = swarmWant && swarmForces();
   if (births) emitMany(births);
   // Keep fresh: mark a trickle of particles to fade out and start over, so
   // flows and forces can't pull the whole field into a few lines for good.
