@@ -32,6 +32,7 @@ import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, hslToRgb, type Rgb } from './palette.ts';
+import { GpuSim, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -235,6 +236,37 @@ let dpr = 1;
 // Most particles the Count slider offers: more with the WebGL renderer
 // (shuffles stay capped lower). The Density macro may go a little past it.
 const MAX_COUNT = new URLSearchParams(location.search).get('renderer') === '2d' ? 8000 : 500000;
+// The particles move on the GPU where it can (gpusim.ts); ?sim=cpu keeps them
+// on the CPU (for comparing). Small counts stay on the CPU, where it's quicker.
+const gpuSim = new GpuSim();
+const simParam = new URLSearchParams(location.search).get('sim');
+let gpuSimOn = simParam !== 'cpu';
+gpuSim.force = simParam === 'gpu';
+const GPU_SIM_MIN = simParam === 'gpu' ? 1 : 1500;
+// GPUs range from far quicker than the CPU to slower, so each device is timed:
+// 20 steps on the CPU, then 20 on the GPU (given up at once if it's much
+// slower), and the quicker one is kept. Timed again when the count changes a lot.
+const simPick = { phase: 'cpu' as 'cpu' | 'gpu' | 'done', n: 0, k: 0, msC: 0, msG: 0, gpu: false };
+let simElig = false;
+function simWantGpu() {
+  const P = simPick;
+  if (simParam === 'gpu') return true;
+  if (!P.n || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msG: 0 });
+  return P.phase === 'gpu' || (P.phase === 'done' && P.gpu);
+}
+function simNote(ms: number) {
+  const P = simPick;
+  if (!simElig || P.phase === 'done' || simParam === 'gpu') return;
+  P.k++;
+  if (P.phase === 'cpu') {
+    if (P.k > 3) P.msC += ms;
+    if (P.k >= 23) Object.assign(P, { phase: 'gpu', k: 0, msC: P.msC / 20 });
+  } else {
+    if (P.k > 3) P.msG += ms;
+    if (P.k > 2 && ms > P.msC * 2 + 8) Object.assign(P, { phase: 'done', gpu: false });
+    else if (P.k >= 23) Object.assign(P, { phase: 'done', msG: P.msG / 20, gpu: P.msG / 20 < P.msC * 0.9 });
+  }
+}
 // The particle count with the Density macro applied.
 const countNow = () => {
   const c = settings.count * densityK;
@@ -1409,6 +1441,7 @@ function pileBuild(floorY: number, bowlD: number) {
 }
 
 function step(dt: number) {
+  simLand();
   updateFlowFreqs();
   recordHistory();
   t += dt / 60;
@@ -1655,6 +1688,481 @@ function step(dt: number) {
       if (!dead[i] && span[i] <= 0) span[i] = age[i] + FADE_OUT;
     }
   }
+  // The forces and the move run on the GPU when they can (gpusim.ts), the
+  // bookkeeping before and the edges after stay here. Anything the GPU step
+  // can't take (more waves, wells or camera points than it has room for)
+  // keeps the whole step on the CPU, so a scene never changes with the path.
+  simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
+  const gpuGo = simElig && simWantGpu() && gpuSim.reserve(n);
+  const gS = gpuSim.S;
+  const gA = gpuSim.A;
+  const gB = gpuSim.B;
+  const gAux = gpuGo && (!!swarm || coast);
+  if (gpuGo) for (let q = 3; q < n * 4; q += 4) gA[q] = 2;
+  const gSwallow = gpuGo && settings.shape === 'none' && !emitting && wellsNow.some((p) => p.kind === 'attract');
+  // After the move: floors, edges, obstacles and stones (the CPU and GPU paths share it).
+  const afterMove = (i: number) => {
+
+      if (hitW !== 'none') {
+        let hit = 0;
+        let hnx = 0;
+        let hny = -1;
+        // The floor (a bowl curves up to the sides), with piles on top.
+        let fy = floorY;
+        if (bowlD) {
+          const u = (px[i] / w) * 2 - 1;
+          fy = floorY - bowlD * u * u;
+          const sl = (-bowlD * 2 * u * 2) / w;
+          const l = Math.hypot(sl, 1);
+          hnx = sl / l;
+          hny = -1 / l;
+        }
+        if (pile) {
+          const c = Math.min(pileN - 1, Math.max(0, (px[i] / pileCell) | 0));
+          const top = pileTop[c];
+          if (py[i] >= top && oy[i] <= top + pileGrain * 2) {
+            const lo = c > 0 ? pileTop[c - 1] : -1e9;
+            const ro = c < pileN - 1 ? pileTop[c + 1] : -1e9;
+            const right = ro > lo || (ro === lo && Math.random() < 0.5);
+            if (Math.max(lo, ro) - top > pileGrain * 1.5) {
+              // Rolls down the side of the heap.
+              px[i] += (right ? 1 : -1) * pileCell;
+              py[i] = top;
+              vx[i] = (right ? 1 : -1) * 0.4;
+              vy[i] = 0.3;
+            } else {
+              py[i] = oy[i] = top;
+              hit = Math.max(0, vy[i]);
+              vx[i] = vy[i] = 0;
+              rest[i] = 2;
+              pileTop[c] -= pileGrain;
+            }
+          } else if (py[i] > fy) {
+            py[i] = fy;
+            hit = hitResp(i, hnx, hny);
+          }
+        } else if (py[i] > fy) {
+          py[i] = fy;
+          hit = hitResp(i, hnx, hny);
+        }
+        // A ceiling, so nothing wraps round to below the floor.
+        if (py[i] < 0 && !emitting) {
+          py[i] = 0;
+          hit = Math.max(hit, hitResp(i, 0, 1));
+        }
+        if (hitW === 'box') {
+          if (px[i] < 0) {
+            px[i] = 0;
+            hit = Math.max(hit, hitResp(i, 1, 0));
+            hnx = 1;
+            hny = 0;
+          } else if (px[i] >= w) {
+            px[i] = w - 0.5;
+            hit = Math.max(hit, hitResp(i, -1, 0));
+            hnx = -1;
+            hny = 0;
+          }
+        }
+        if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, hnx, hny, Math.min(1.5, 0.4 + hit / 2.5));
+        if (rest[i]) return;
+      }
+
+      if (px[i] < 0 || px[i] >= w || py[i] < 0 || py[i] >= h) {
+        const edges = settings.edges;
+        if (kid[i] && kid[i] < 3 && i >= kidFrom && i < kidTo) {
+          // Children that leave the screen are done (no wrapping back in).
+          kidDied(i);
+          return;
+        } else if (emitting) {
+          // Emitted particles leave for good and wait to be emitted again.
+          dead[i] = 1;
+          px[i] = ox[i] = Math.min(w - 1, Math.max(0, px[i]));
+          py[i] = oy[i] = Math.min(h - 1, Math.max(0, py[i]));
+        } else if (edges === 'bounce') {
+          if (sndOn) sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
+          if (px[i] < 0 || px[i] >= w) vx[i] = -vx[i];
+          if (py[i] < 0 || py[i] >= h) vy[i] = -vy[i];
+          px[i] = Math.min(w - 0.5, Math.max(0, px[i]));
+          py[i] = Math.min(h - 0.5, Math.max(0, py[i]));
+        } else if (edges === 'enter' && flow > 0) {
+          // Come back in at an edge where the current flows inwards.
+          enterFromEdge(i);
+        } else {
+          if (sndOn && settings.sndHitFrom === 'edge') sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
+          // Wrap. The flow field tiles the screen in this mode, so there's no
+          // seam where opposing currents could trap particles.
+          px[i] = ox[i] = ((px[i] % w) + w) % w;
+          py[i] = oy[i] = ((py[i] % h) + h) % h;
+        }
+      }
+
+      if (ob) {
+        const gx = (px[i] / OB_CELL) | 0;
+        const gy = (py[i] / OB_CELL) | 0;
+        if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
+          const c = gy * ob.W + gx;
+          const d = ob.sd[c];
+          if (hitOb) {
+            // Solid: bounce, slide or stick on the edge.
+            if (d < 1.5) {
+              const nx = ob.nx[c];
+              const ny = ob.ny[c];
+              px[i] += nx * (1.5 - d);
+              py[i] += ny * (1.5 - d);
+              const hit = hitResp(i, nx, ny);
+              if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, nx, ny, Math.min(1.5, 0.4 + hit / 2.5));
+            }
+          } else if (d < obMargin) {
+            const nx = ob.nx[c];
+            const ny = ob.ny[c];
+            const near = 1 - Math.max(0, d) / obMargin;
+            // Slide: drop the part of the velocity that heads into the edge.
+            const vn = vx[i] * nx + vy[i] * ny;
+            if (vn < 0) {
+              if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
+              // Inside: bounce off the edge (k up to 2) so they keep moving round the room.
+              const k = Math.min(1, near * obF) * (settings.obsInside ? 1.8 : 1);
+              vx[i] -= vn * nx * k;
+              vy[i] -= vn * ny * k;
+            }
+            vx[i] += nx * near * near * 0.3 * obF * dt;
+            vy[i] += ny * near * near * 0.3 * obF * dt;
+            if (d < 0) {
+              const out = Math.min(-d + 1, 6 * dt);
+              px[i] += nx * out;
+              py[i] += ny * out;
+            }
+          }
+        }
+      }
+      for (let si = 0; si < stones.length; si++) {
+        const st = stones[si];
+        const dx = px[i] - st.x;
+        const dy = py[i] - st.y;
+        if (dx > st.r + OB_MARGIN || dx < -st.r - OB_MARGIN || dy > st.r + OB_MARGIN || dy < -st.r - OB_MARGIN) continue;
+        const thumbRad = st.r;
+        const thumbReach = st.r + OB_MARGIN;
+        const dd = dx * dx + dy * dy;
+        if (dd < thumbReach * thumbReach) {
+          const dist = Math.sqrt(dd) || 1;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const d = dist - thumbRad;
+          const near = 1 - Math.max(0, d) / OB_MARGIN;
+          const vn = vx[i] * nx + vy[i] * ny;
+          if (vn < 0) {
+            if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
+            const k = Math.min(1, near);
+            vx[i] -= vn * nx * k;
+            vy[i] -= vn * ny * k;
+          }
+          vx[i] += nx * near * near * 0.3 * dt;
+          vy[i] += ny * near * near * 0.3 * dt;
+          // Anything under the thumb when it lands is pushed out, not trapped.
+          if (d < 0) {
+            const out = Math.min(-d + 1, 10 * dt);
+            px[i] += nx * out;
+            py[i] += ny * out;
+          }
+        }
+      }
+  };
+  // The forces and the move for one particle, on the CPU. False: it stayed put (resting).
+  const cpuMove = (i: number) => {
+      let ax = (Math.random() - 0.5) * jitterNow;
+      let ay = (Math.random() - 0.5) * jitterNow + gravNow * 0.05;
+      ax += swayF;
+
+      if (flowNow > 0) {
+        flowVec(px[i], py[i]);
+        if (tickNow !== 0) {
+          const c = Math.cos(tickNow);
+          const sn = Math.sin(tickNow);
+          const fx = fvx;
+          fvx = fx * c - fvy * sn;
+          fvy = fx * sn + fvy * c;
+        }
+        if (settings.flowType !== 'waves') {
+          // Steer the velocity towards the field (advection) rather than pushing:
+          // inertia would fling particles out of the swirls and into streams.
+          ax += (fvx * flowNow * 0.9 - vx[i]) * 0.06;
+          ay += (fvy * flowNow * 0.9 - vy[i]) * 0.06;
+        } else {
+          ax += fvx * flowNow * 0.05;
+          ay += fvy * flowNow * 0.05;
+        }
+      }
+
+      if (swarm) {
+        ax += swx[i];
+        ay += swy[i];
+      }
+      if (homeK > 0 && !free[i] && !kid[i]) {
+        // Spring towards the home position, with a little extra damping so it
+        // settles instead of wobbling forever.
+        // Word pulse scales the target about the centre with the kick.
+        let tx = wordScale === 1 ? hx[i] : cxW + (hx[i] - cxW) * wordScale;
+        let ty = wordScale === 1 ? hy[i] : cyH + (hy[i] - cyH) * wordScale;
+        if (place.on) [tx, ty] = placed(tx, ty);
+        ax += (tx - px[i]) * homeK - vx[i] * homeDamp;
+        ay += (ty - py[i]) * homeK - vy[i] * homeDamp;
+        // Letter hop: one letter (a slice of the shape) jumps on each kick.
+        if (hopKick > 0.02 && hopMax > hopMin) {
+          const li = Math.min(hopLetters - 1, (((hx[i] - hopMin) / (hopMax - hopMin + 0.01)) * hopLetters) | 0);
+          if (li === hopIdx) ay -= hopKick * hopAmt * 1.2;
+        }
+        // Build-up scatter: the shape shivers apart as the tension rises.
+        if (wordShiver > 0) {
+          ax += (Math.random() - 0.5) * wordShiver;
+          ay += (Math.random() - 0.5) * wordShiver;
+        }
+      }
+      if (entK > 0) {
+        const [ex, ey] = place.on ? placed(hx[i], hy[i]) : [hx[i], hy[i]];
+        ax += ((ex - px[i]) * 0.06 - vx[i] * 0.4) * entK;
+        ay += ((ey - py[i]) * 0.06 - vy[i] * 0.4) * entK;
+      }
+      if (windX !== 0 || windY !== 0) {
+        ax += windX;
+        ay += windY;
+      }
+      // Hands: each fingertip is a small force; a pinch grabs what's near.
+      for (const hp of handPts) {
+        const dx = px[i] - hp.x;
+        const dy = py[i] - hp.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > handR2) continue;
+        const d = Math.sqrt(d2) + 0.001;
+        const f = handF * (1 - d / handR) * Math.min(1, d / 10);
+        const nx = dx / d;
+        const ny = dy / d;
+        if (settings.camHands === 'attract') {
+          ax -= nx * f;
+          ay -= ny * f;
+        } else if (settings.camHands === 'repel') {
+          ax += nx * f;
+          ay += ny * f;
+        } else {
+          ax += (-ny - nx * 0.2) * f;
+          ay += (nx - ny * 0.2) * f;
+        }
+      }
+      // Body: wrists sweep particles along with them. Eyes and gaze pull.
+      for (const sp of sweepPts) {
+        const dx = px[i] - sp.x;
+        const dy = py[i] - sp.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > sp.r * sp.r) continue;
+        const k = (1 - Math.sqrt(d2) / sp.r) * 0.12 * settings.poseSweep;
+        ax += (sp.vx - vx[i]) * k;
+        ay += (sp.vy - vy[i]) * k;
+      }
+      for (const pl of pullPts) {
+        const dx = pl.x - px[i];
+        const dy = pl.y - py[i];
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d > pl.r) continue;
+        const f = pl.f * Math.min(1, d / 12) * (1 - (d / pl.r) * 0.5);
+        ax += (dx / d) * f;
+        ay += (dy / d) * f;
+      }
+      for (const pp of pinchPts) {
+        const dx = pp.x - px[i];
+        const dy = pp.y - py[i];
+        const d2 = dx * dx + dy * dy;
+        if (d2 > handR2 * 4) continue;
+        ax += dx * 0.02 - vx[i] * 0.15;
+        ay += dy * 0.02 - vy[i] * 0.15;
+      }
+      for (const wl of wellsNow) {
+        const dx = px[i] - wl.x;
+        const dy = py[i] - wl.y;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d > wellReach * 3) continue;
+        // Smooth falloff over the reach, softened at the core so nothing
+        // collapses to a single point.
+        const f = wellF * Math.exp(-d / wellReach) * Math.min(1, d / 18);
+        const nx = dx / d;
+        const ny = dy / d;
+        if (wl.kind === 'attract') {
+          ax -= nx * f;
+          ay -= ny * f;
+          // Swallowed at the core: comes back in from a random edge, so an
+          // attractor keeps feeding instead of ending as one tight ring.
+          if (d < 28 && settings.shape === 'none' && !emitting) {
+            const e = Math.random() * 4;
+            const u = Math.random();
+            px[i] = ox[i] = e < 1 ? u * w : e < 2 ? u * w : e < 3 ? 1 : w - 1;
+            py[i] = oy[i] = e < 1 ? 1 : e < 2 ? h - 1 : u * h;
+            vx[i] = vy[i] = 0;
+            rebirth(i);
+          }
+        } else if (wl.kind === 'repel') {
+          ax += nx * f;
+          ay += ny * f;
+        } else {
+          // Vortex: mostly spin, with a little pull so particles orbit.
+          ax += (-ny - nx * 0.25) * f;
+          ay += (nx - ny * 0.25) * f;
+        }
+      }
+
+      if (tension > 0) {
+        ax += (cx - px[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
+        ay += (cy - py[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
+      }
+
+      if (kick !== 0) {
+        const dx = px[i] - cx;
+        const dy = py[i] - cy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        // Outer particles move more, so it reads as the whole field expanding.
+        const k = kick * kickBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.5));
+        ax += (dx / d) * k;
+        ay += (dy / d) * k;
+      }
+
+      if (swirl !== 0) {
+        const dx = px[i] - cx;
+        const dy = py[i] - cy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        const k = swirl * swirlBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.4));
+        ax += (-dy / d) * k;
+        ay += (dx / d) * k;
+      }
+
+      if (usePointer) {
+        const dx = px[i] - pointer.x;
+        const dy = py[i] - pointer.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < r2) {
+          const d = Math.sqrt(d2) + 0.001;
+          const f = (1 - d / radius) * force * (depthOn ? Math.max(0.1, 1 + (pz[i] * 1.5 - 0.75) * settings.depth) : 1);
+          const nx = dx / d;
+          const ny = dy / d;
+          if (pointerMode === 'repel') {
+            ax += nx * f;
+            ay += ny * f;
+          } else if (pointerMode === 'attract') {
+            ax -= nx * f * 0.6;
+            ay -= ny * f * 0.6;
+          } else {
+            // Swirl around the pointer with a slight pull inward.
+            ax += (-ny - nx * 0.25) * f;
+            ay += (nx - ny * 0.25) * f;
+          }
+        }
+      }
+
+      if (whirlK > 0) {
+        // Whirl transition: everything spins round the centre for a moment.
+        const dx = px[i] - w / 2;
+        const dy = py[i] - h / 2;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        ax += (-dy / d - (dx / d) * 0.2) * whirlK;
+        ay += (dx / d - (dy / d) * 0.2) * whirlK;
+      }
+
+      if (gathering) {
+        // Pull into a spinning orb: a spring towards the pointer plus a
+        // tangential push, so particles orbit instead of collapsing to a dot.
+        const dx = px[i] - gx;
+        const dy = py[i] - gy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d < gatherR || gatherMin > 0) {
+          const f = Math.max(gatherMin, 1 - d / gatherR) * cf * (holdImplode ? 0.55 : 1);
+          const nx = dx / d;
+          const ny = dy / d;
+          // Hold: ease off at the core. Full-field: each particle settles at its
+          // own radius (spread evenly over a disc), so the orb fills in.
+          const rest = holdGather ? 0 : gatherCore * Math.sqrt((i * 0.618034) % 1);
+          const pull = holdGather ? Math.min(1, d / gatherCore) : Math.max(-1, Math.min(1, (d - rest) / 40));
+          // Extra drag inside the well keeps the orb dense instead of a ring.
+          const spin = holdGather ? 0.3 : 0.25 * Math.min(1, rest / gatherCore + 0.2);
+          const drag = holdGather ? 0.08 : 0.12;
+          ax += (-nx * 1.2 * pull - ny * spin) * f - vx[i] * drag * f;
+          ay += (-ny * 1.2 * pull + nx * spin) * f - vy[i] * drag * f;
+        }
+      }
+
+      for (const wv of waves) {
+        const band = wv.width;
+        if (wv.kind === 'sweep') {
+          // A line across the screen pushing particles along its travel.
+          const along = wv.angle === 0 ? px[i] : py[i];
+          const off = along - wv.r;
+          if (Math.abs(off) < band) {
+            const prof = wv.soft ? Math.sin((off / band) * Math.PI) * 0.7 : 1 - Math.abs(off) / band;
+            const f = prof * wv.life * 1.6 * wv.force * wv.dir;
+            if (wv.angle === 0) ax += f;
+            else ay += f;
+          }
+          continue;
+        }
+        const dx = px[i] - wv.x;
+        const dy = py[i] - wv.y;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        const off = d - wv.r;
+        if (Math.abs(off) < band) {
+          const nx = dx / d;
+          const ny = dy / d;
+          const edge = 1 - Math.abs(off) / band;
+          let f: number;
+          // Smooth push-then-pull profile used by ripples and soft waves.
+          const wobble = Math.sin((off / band) * Math.PI);
+          if (wv.soft && wv.kind !== 'twist') {
+            let m = 1;
+            if (wv.kind === 'star') m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle))) ** 6 * 2.5;
+            f = wobble * wv.life * 0.7 * m * (wv.kind === 'implode' ? -1 : 1);
+          } else if (wv.kind === 'ripple') {
+            // Push ahead of the ring, pull behind it: particles bob as it
+            // passes and settle back near where they were.
+            f = wobble * wv.life * 0.9;
+          } else if (wv.kind === 'implode') {
+            f = -edge * wv.life * 1.4;
+          } else if (wv.kind === 'twist') {
+            const t2 = edge * wv.life * 1.6 * wv.force * wv.dir;
+            ax += -ny * t2;
+            ay += nx * t2;
+            continue;
+          } else if (wv.kind === 'star') {
+            // Six spokes: only push where the angle lines up with one.
+            const m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle)));
+            f = edge * wv.life * 3 * m ** 6;
+          } else {
+            f = edge * wv.life * 2.2;
+          }
+          f *= wv.force;
+          ax += nx * f;
+          ay += ny * f;
+        }
+      }
+
+      if (rest[i]) {
+        // Stuck or resting on a pile: stays put until something pushes harder
+        // than gravity (a blast, a wave, the pointer).
+        const ey = ay - gravNow * 0.05;
+        if (sticky && blastK === 0 && ax * ax + ey * ey < restHold) {
+          vx[i] = vy[i] = 0;
+          ox[i] = px[i];
+          oy[i] = py[i];
+          return false;
+        }
+        rest[i] = 0;
+      }
+      // Launched particles coast: friction eases in over their first second,
+      // so Launch speed carries them visibly before the field takes over.
+      let dmp = damp;
+      if (coast && age[i] < 62) dmp = 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30));
+      vx[i] = (vx[i] + ax * dt) * Math.pow(dmp, dt);
+      vy[i] = (vy[i] + ay * dt) * Math.pow(dmp, dt);
+      ox[i] = px[i];
+      oy[i] = py[i];
+      const zs = depthOn ? depthK(0.35 + pz[i], settings.depth) : 1;
+      px[i] += vx[i] * speedNow * zs * dt;
+      py[i] += vy[i] * speedNow * zs * dt;
+    return true;
+  };
   for (let i = 0; i < n; i++) {
     if (dead[i]) continue;
     age[i] += dt;
@@ -1697,463 +2205,136 @@ function step(dt: number) {
       rebirth(i);
       launch(i);
     }
-    let ax = (Math.random() - 0.5) * jitterNow;
-    let ay = (Math.random() - 0.5) * jitterNow + gravNow * 0.05;
-    ax += swayF;
-
-    if (flowNow > 0) {
-      flowVec(px[i], py[i]);
-      if (tickNow !== 0) {
-        const c = Math.cos(tickNow);
-        const sn = Math.sin(tickNow);
-        const fx = fvx;
-        fvx = fx * c - fvy * sn;
-        fvy = fx * sn + fvy * c;
+    // A particle an attractor is about to swallow takes the CPU path this
+    // frame, so its forces land in the same order as they always have.
+    if (gpuGo && !(gSwallow && wellsNow.some((wl) => wl.kind === 'attract' && Math.hypot(px[i] - wl.x, py[i] - wl.y) + 0.001 < Math.min(28, wellReach * 3 + 1e-9)))) {
+      const q = i * 4;
+      gS[q] = px[i];
+      gS[q + 1] = py[i];
+      gS[q + 2] = vx[i];
+      gS[q + 3] = vy[i];
+      gA[q] = hx[i];
+      gA[q + 1] = hy[i];
+      gA[q + 2] = pz[i];
+      gA[q + 3] = (free[i] || kid[i] ? 1 : 0) + (rest[i] ? 4 : 0);
+      if (gAux) {
+        gB[q] = swarm ? swx[i] : 0;
+        gB[q + 1] = swarm ? swy[i] : 0;
+        gB[q + 2] = coast && age[i] < 62 ? 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30)) : 0;
       }
-      if (settings.flowType !== 'waves') {
-        // Steer the velocity towards the field (advection) rather than pushing:
-        // inertia would fling particles out of the swirls and into streams.
-        ax += (fvx * flowNow * 0.9 - vx[i]) * 0.06;
-        ay += (fvy * flowNow * 0.9 - vy[i]) * 0.06;
-      } else {
-        ax += fvx * flowNow * 0.05;
-        ay += fvy * flowNow * 0.05;
-      }
+      continue;
     }
-
-    if (swarm) {
-      ax += swx[i];
-      ay += swy[i];
-    }
-    if (homeK > 0 && !free[i] && !kid[i]) {
-      // Spring towards the home position, with a little extra damping so it
-      // settles instead of wobbling forever.
-      // Word pulse scales the target about the centre with the kick.
-      let tx = wordScale === 1 ? hx[i] : cxW + (hx[i] - cxW) * wordScale;
-      let ty = wordScale === 1 ? hy[i] : cyH + (hy[i] - cyH) * wordScale;
-      if (place.on) [tx, ty] = placed(tx, ty);
-      ax += (tx - px[i]) * homeK - vx[i] * homeDamp;
-      ay += (ty - py[i]) * homeK - vy[i] * homeDamp;
-      // Letter hop: one letter (a slice of the shape) jumps on each kick.
-      if (hopKick > 0.02 && hopMax > hopMin) {
-        const li = Math.min(hopLetters - 1, (((hx[i] - hopMin) / (hopMax - hopMin + 0.01)) * hopLetters) | 0);
-        if (li === hopIdx) ay -= hopKick * hopAmt * 1.2;
-      }
-      // Build-up scatter: the shape shivers apart as the tension rises.
-      if (wordShiver > 0) {
-        ax += (Math.random() - 0.5) * wordShiver;
-        ay += (Math.random() - 0.5) * wordShiver;
-      }
-    }
-    if (entK > 0) {
-      const [ex, ey] = place.on ? placed(hx[i], hy[i]) : [hx[i], hy[i]];
-      ax += ((ex - px[i]) * 0.06 - vx[i] * 0.4) * entK;
-      ay += ((ey - py[i]) * 0.06 - vy[i] * 0.4) * entK;
-    }
-    if (windX !== 0 || windY !== 0) {
-      ax += windX;
-      ay += windY;
-    }
-    // Hands: each fingertip is a small force; a pinch grabs what's near.
-    for (const hp of handPts) {
-      const dx = px[i] - hp.x;
-      const dy = py[i] - hp.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 > handR2) continue;
-      const d = Math.sqrt(d2) + 0.001;
-      const f = handF * (1 - d / handR) * Math.min(1, d / 10);
-      const nx = dx / d;
-      const ny = dy / d;
-      if (settings.camHands === 'attract') {
-        ax -= nx * f;
-        ay -= ny * f;
-      } else if (settings.camHands === 'repel') {
-        ax += nx * f;
-        ay += ny * f;
-      } else {
-        ax += (-ny - nx * 0.2) * f;
-        ay += (nx - ny * 0.2) * f;
-      }
-    }
-    // Body: wrists sweep particles along with them. Eyes and gaze pull.
-    for (const sp of sweepPts) {
-      const dx = px[i] - sp.x;
-      const dy = py[i] - sp.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 > sp.r * sp.r) continue;
-      const k = (1 - Math.sqrt(d2) / sp.r) * 0.12 * settings.poseSweep;
-      ax += (sp.vx - vx[i]) * k;
-      ay += (sp.vy - vy[i]) * k;
-    }
-    for (const pl of pullPts) {
-      const dx = pl.x - px[i];
-      const dy = pl.y - py[i];
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d > pl.r) continue;
-      const f = pl.f * Math.min(1, d / 12) * (1 - (d / pl.r) * 0.5);
-      ax += (dx / d) * f;
-      ay += (dy / d) * f;
-    }
-    for (const pp of pinchPts) {
-      const dx = pp.x - px[i];
-      const dy = pp.y - py[i];
-      const d2 = dx * dx + dy * dy;
-      if (d2 > handR2 * 4) continue;
-      ax += dx * 0.02 - vx[i] * 0.15;
-      ay += dy * 0.02 - vy[i] * 0.15;
-    }
-    for (const wl of wellsNow) {
-      const dx = px[i] - wl.x;
-      const dy = py[i] - wl.y;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d > wellReach * 3) continue;
-      // Smooth falloff over the reach, softened at the core so nothing
-      // collapses to a single point.
-      const f = wellF * Math.exp(-d / wellReach) * Math.min(1, d / 18);
-      const nx = dx / d;
-      const ny = dy / d;
-      if (wl.kind === 'attract') {
-        ax -= nx * f;
-        ay -= ny * f;
-        // Swallowed at the core: comes back in from a random edge, so an
-        // attractor keeps feeding instead of ending as one tight ring.
-        if (d < 28 && settings.shape === 'none' && !emitting) {
-          const e = Math.random() * 4;
-          const u = Math.random();
-          px[i] = ox[i] = e < 1 ? u * w : e < 2 ? u * w : e < 3 ? 1 : w - 1;
-          py[i] = oy[i] = e < 1 ? 1 : e < 2 ? h - 1 : u * h;
-          vx[i] = vy[i] = 0;
-          rebirth(i);
-        }
-      } else if (wl.kind === 'repel') {
-        ax += nx * f;
-        ay += ny * f;
-      } else {
-        // Vortex: mostly spin, with a little pull so particles orbit.
-        ax += (-ny - nx * 0.25) * f;
-        ay += (nx - ny * 0.25) * f;
-      }
-    }
-
-    if (tension > 0) {
-      ax += (cx - px[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
-      ay += (cy - py[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
-    }
-
-    if (kick !== 0) {
-      const dx = px[i] - cx;
-      const dy = py[i] - cy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      // Outer particles move more, so it reads as the whole field expanding.
-      const k = kick * kickBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.5));
-      ax += (dx / d) * k;
-      ay += (dy / d) * k;
-    }
-
-    if (swirl !== 0) {
-      const dx = px[i] - cx;
-      const dy = py[i] - cy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      const k = swirl * swirlBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.4));
-      ax += (-dy / d) * k;
-      ay += (dx / d) * k;
-    }
-
-    if (usePointer) {
-      const dx = px[i] - pointer.x;
-      const dy = py[i] - pointer.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < r2) {
-        const d = Math.sqrt(d2) + 0.001;
-        const f = (1 - d / radius) * force * (depthOn ? Math.max(0.1, 1 + (pz[i] * 1.5 - 0.75) * settings.depth) : 1);
-        const nx = dx / d;
-        const ny = dy / d;
-        if (pointerMode === 'repel') {
-          ax += nx * f;
-          ay += ny * f;
-        } else if (pointerMode === 'attract') {
-          ax -= nx * f * 0.6;
-          ay -= ny * f * 0.6;
-        } else {
-          // Swirl around the pointer with a slight pull inward.
-          ax += (-ny - nx * 0.25) * f;
-          ay += (nx - ny * 0.25) * f;
-        }
-      }
-    }
-
-    if (whirlK > 0) {
-      // Whirl transition: everything spins round the centre for a moment.
-      const dx = px[i] - w / 2;
-      const dy = py[i] - h / 2;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      ax += (-dy / d - (dx / d) * 0.2) * whirlK;
-      ay += (dx / d - (dy / d) * 0.2) * whirlK;
-    }
-
-    if (gathering) {
-      // Pull into a spinning orb: a spring towards the pointer plus a
-      // tangential push, so particles orbit instead of collapsing to a dot.
-      const dx = px[i] - gx;
-      const dy = py[i] - gy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d < gatherR || gatherMin > 0) {
-        const f = Math.max(gatherMin, 1 - d / gatherR) * cf * (holdImplode ? 0.55 : 1);
-        const nx = dx / d;
-        const ny = dy / d;
-        // Hold: ease off at the core. Full-field: each particle settles at its
-        // own radius (spread evenly over a disc), so the orb fills in.
-        const rest = holdGather ? 0 : gatherCore * Math.sqrt((i * 0.618034) % 1);
-        const pull = holdGather ? Math.min(1, d / gatherCore) : Math.max(-1, Math.min(1, (d - rest) / 40));
-        // Extra drag inside the well keeps the orb dense instead of a ring.
-        const spin = holdGather ? 0.3 : 0.25 * Math.min(1, rest / gatherCore + 0.2);
-        const drag = holdGather ? 0.08 : 0.12;
-        ax += (-nx * 1.2 * pull - ny * spin) * f - vx[i] * drag * f;
-        ay += (-ny * 1.2 * pull + nx * spin) * f - vy[i] * drag * f;
-      }
-    }
-
-    for (const wv of waves) {
-      const band = wv.width;
-      if (wv.kind === 'sweep') {
-        // A line across the screen pushing particles along its travel.
-        const along = wv.angle === 0 ? px[i] : py[i];
-        const off = along - wv.r;
-        if (Math.abs(off) < band) {
-          const prof = wv.soft ? Math.sin((off / band) * Math.PI) * 0.7 : 1 - Math.abs(off) / band;
-          const f = prof * wv.life * 1.6 * wv.force * wv.dir;
-          if (wv.angle === 0) ax += f;
-          else ay += f;
-        }
-        continue;
-      }
-      const dx = px[i] - wv.x;
-      const dy = py[i] - wv.y;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      const off = d - wv.r;
-      if (Math.abs(off) < band) {
-        const nx = dx / d;
-        const ny = dy / d;
-        const edge = 1 - Math.abs(off) / band;
-        let f: number;
-        // Smooth push-then-pull profile used by ripples and soft waves.
-        const wobble = Math.sin((off / band) * Math.PI);
-        if (wv.soft && wv.kind !== 'twist') {
-          let m = 1;
-          if (wv.kind === 'star') m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle))) ** 6 * 2.5;
-          f = wobble * wv.life * 0.7 * m * (wv.kind === 'implode' ? -1 : 1);
-        } else if (wv.kind === 'ripple') {
-          // Push ahead of the ring, pull behind it: particles bob as it
-          // passes and settle back near where they were.
-          f = wobble * wv.life * 0.9;
-        } else if (wv.kind === 'implode') {
-          f = -edge * wv.life * 1.4;
-        } else if (wv.kind === 'twist') {
-          const t2 = edge * wv.life * 1.6 * wv.force * wv.dir;
-          ax += -ny * t2;
-          ay += nx * t2;
-          continue;
-        } else if (wv.kind === 'star') {
-          // Six spokes: only push where the angle lines up with one.
-          const m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle)));
-          f = edge * wv.life * 3 * m ** 6;
-        } else {
-          f = edge * wv.life * 2.2;
-        }
-        f *= wv.force;
-        ax += nx * f;
-        ay += ny * f;
-      }
-    }
-
-    if (rest[i]) {
-      // Stuck or resting on a pile: stays put until something pushes harder
-      // than gravity (a blast, a wave, the pointer).
-      const ey = ay - gravNow * 0.05;
-      if (sticky && blastK === 0 && ax * ax + ey * ey < restHold) {
-        vx[i] = vy[i] = 0;
-        ox[i] = px[i];
-        oy[i] = py[i];
-        continue;
-      }
-      rest[i] = 0;
-    }
-    // Launched particles coast: friction eases in over their first second,
-    // so Launch speed carries them visibly before the field takes over.
-    let dmp = damp;
-    if (coast && age[i] < 62) dmp = 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30));
-    vx[i] = (vx[i] + ax * dt) * Math.pow(dmp, dt);
-    vy[i] = (vy[i] + ay * dt) * Math.pow(dmp, dt);
-    ox[i] = px[i];
-    oy[i] = py[i];
-    const zs = depthOn ? depthK(0.35 + pz[i], settings.depth) : 1;
-    px[i] += vx[i] * speedNow * zs * dt;
-    py[i] += vy[i] * speedNow * zs * dt;
-
-    if (hitW !== 'none') {
-      let hit = 0;
-      let hnx = 0;
-      let hny = -1;
-      // The floor (a bowl curves up to the sides), with piles on top.
-      let fy = floorY;
-      if (bowlD) {
-        const u = (px[i] / w) * 2 - 1;
-        fy = floorY - bowlD * u * u;
-        const sl = (-bowlD * 2 * u * 2) / w;
-        const l = Math.hypot(sl, 1);
-        hnx = sl / l;
-        hny = -1 / l;
-      }
-      if (pile) {
-        const c = Math.min(pileN - 1, Math.max(0, (px[i] / pileCell) | 0));
-        const top = pileTop[c];
-        if (py[i] >= top && oy[i] <= top + pileGrain * 2) {
-          const lo = c > 0 ? pileTop[c - 1] : -1e9;
-          const ro = c < pileN - 1 ? pileTop[c + 1] : -1e9;
-          const right = ro > lo || (ro === lo && Math.random() < 0.5);
-          if (Math.max(lo, ro) - top > pileGrain * 1.5) {
-            // Rolls down the side of the heap.
-            px[i] += (right ? 1 : -1) * pileCell;
-            py[i] = top;
-            vx[i] = (right ? 1 : -1) * 0.4;
-            vy[i] = 0.3;
-          } else {
-            py[i] = oy[i] = top;
-            hit = Math.max(0, vy[i]);
-            vx[i] = vy[i] = 0;
-            rest[i] = 2;
-            pileTop[c] -= pileGrain;
-          }
-        } else if (py[i] > fy) {
-          py[i] = fy;
-          hit = hitResp(i, hnx, hny);
-        }
-      } else if (py[i] > fy) {
-        py[i] = fy;
-        hit = hitResp(i, hnx, hny);
-      }
-      // A ceiling, so nothing wraps round to below the floor.
-      if (py[i] < 0 && !emitting) {
-        py[i] = 0;
-        hit = Math.max(hit, hitResp(i, 0, 1));
-      }
-      if (hitW === 'box') {
-        if (px[i] < 0) {
-          px[i] = 0;
-          hit = Math.max(hit, hitResp(i, 1, 0));
-          hnx = 1;
-          hny = 0;
-        } else if (px[i] >= w) {
-          px[i] = w - 0.5;
-          hit = Math.max(hit, hitResp(i, -1, 0));
-          hnx = -1;
-          hny = 0;
-        }
-      }
-      if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, hnx, hny, Math.min(1.5, 0.4 + hit / 2.5));
-      if (rest[i]) continue;
-    }
-
-    if (px[i] < 0 || px[i] >= w || py[i] < 0 || py[i] >= h) {
-      const edges = settings.edges;
-      if (kid[i] && kid[i] < 3 && i >= kidFrom && i < kidTo) {
-        // Children that leave the screen are done (no wrapping back in).
-        kidDied(i);
-        continue;
-      } else if (emitting) {
-        // Emitted particles leave for good and wait to be emitted again.
-        dead[i] = 1;
-        px[i] = ox[i] = Math.min(w - 1, Math.max(0, px[i]));
-        py[i] = oy[i] = Math.min(h - 1, Math.max(0, py[i]));
-      } else if (edges === 'bounce') {
-        if (sndOn) sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
-        if (px[i] < 0 || px[i] >= w) vx[i] = -vx[i];
-        if (py[i] < 0 || py[i] >= h) vy[i] = -vy[i];
-        px[i] = Math.min(w - 0.5, Math.max(0, px[i]));
-        py[i] = Math.min(h - 0.5, Math.max(0, py[i]));
-      } else if (edges === 'enter' && flow > 0) {
-        // Come back in at an edge where the current flows inwards.
-        enterFromEdge(i);
-      } else {
-        if (sndOn && settings.sndHitFrom === 'edge') sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
-        // Wrap. The flow field tiles the screen in this mode, so there's no
-        // seam where opposing currents could trap particles.
-        px[i] = ox[i] = ((px[i] % w) + w) % w;
-        py[i] = oy[i] = ((py[i] % h) + h) % h;
-      }
-    }
-
-    if (ob) {
-      const gx = (px[i] / OB_CELL) | 0;
-      const gy = (py[i] / OB_CELL) | 0;
-      if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
-        const c = gy * ob.W + gx;
-        const d = ob.sd[c];
-        if (hitOb) {
-          // Solid: bounce, slide or stick on the edge.
-          if (d < 1.5) {
-            const nx = ob.nx[c];
-            const ny = ob.ny[c];
-            px[i] += nx * (1.5 - d);
-            py[i] += ny * (1.5 - d);
-            const hit = hitResp(i, nx, ny);
-            if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, nx, ny, Math.min(1.5, 0.4 + hit / 2.5));
-          }
-        } else if (d < obMargin) {
-          const nx = ob.nx[c];
-          const ny = ob.ny[c];
-          const near = 1 - Math.max(0, d) / obMargin;
-          // Slide: drop the part of the velocity that heads into the edge.
-          const vn = vx[i] * nx + vy[i] * ny;
-          if (vn < 0) {
-            if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
-            // Inside: bounce off the edge (k up to 2) so they keep moving round the room.
-            const k = Math.min(1, near * obF) * (settings.obsInside ? 1.8 : 1);
-            vx[i] -= vn * nx * k;
-            vy[i] -= vn * ny * k;
-          }
-          vx[i] += nx * near * near * 0.3 * obF * dt;
-          vy[i] += ny * near * near * 0.3 * obF * dt;
-          if (d < 0) {
-            const out = Math.min(-d + 1, 6 * dt);
-            px[i] += nx * out;
-            py[i] += ny * out;
-          }
-        }
-      }
-    }
-    for (let si = 0; si < stones.length; si++) {
-      const st = stones[si];
-      const dx = px[i] - st.x;
-      const dy = py[i] - st.y;
-      if (dx > st.r + OB_MARGIN || dx < -st.r - OB_MARGIN || dy > st.r + OB_MARGIN || dy < -st.r - OB_MARGIN) continue;
-      const thumbRad = st.r;
-      const thumbReach = st.r + OB_MARGIN;
-      const dd = dx * dx + dy * dy;
-      if (dd < thumbReach * thumbReach) {
-        const dist = Math.sqrt(dd) || 1;
-        const nx = dx / dist;
-        const ny = dy / dist;
-        const d = dist - thumbRad;
-        const near = 1 - Math.max(0, d) / OB_MARGIN;
-        const vn = vx[i] * nx + vy[i] * ny;
-        if (vn < 0) {
-          if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
-          const k = Math.min(1, near);
-          vx[i] -= vn * nx * k;
-          vy[i] -= vn * ny * k;
-        }
-        vx[i] += nx * near * near * 0.3 * dt;
-        vy[i] += ny * near * near * 0.3 * dt;
-        // Anything under the thumb when it lands is pushed out, not trapped.
-        if (d < 0) {
-          const out = Math.min(-d + 1, 10 * dt);
-          px[i] += nx * out;
-          py[i] += ny * out;
-        }
-      }
-    }
+    if (!cpuMove(i)) continue;
+    afterMove(i);
   }
+  if (gpuGo) {
+    const wv: number[] = [];
+    for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
+    const wl: number[] = [];
+    for (const p of wellsNow) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
+    const hop = hopKick > 0.02 && hopMax > hopMin ? hopKick * hopAmt * 1.2 : 0;
+    const moved = gpuSim.send(n, {
+      w, h, dt, t,
+      jitter: jitterNow,
+      gravX: swayF,
+      gravY: gravNow * 0.05,
+      windX, windY,
+      flowType: SIM_FLOWS[settings.flowType] ?? 2,
+      flow: flowNow,
+      flowScale: settings.flowScale,
+      tt: t * settings.flowSpeed,
+      fk: [fk.x1, fk.y1, fk.x2, fk.y2],
+      tick: tickNow,
+      homeK, homeDamp, wordScale, hop, hopMin, hopMax, hopLetters, hopIdx,
+      shiver: homeK > 0 ? wordShiver : 0,
+      ent: entK,
+      wells: wl, wellF, wellReach,
+      tension, kick, kickBand: kickBand as [number, number, number], swirl, swirlBand: swirlBand as [number, number, number],
+      ptr: [pointer.x, pointer.y, radius, force, usePointer ? (pointerMode === 'repel' ? 1 : pointerMode === 'attract' ? 2 : 3) : 0],
+      whirl: whirlK,
+      gather: [gathering ? 1 : 0, gx, gy, gatherR, gatherMin, gatherCore, holdGather ? 1 : 0, holdImplode ? 1 : 0, cf],
+      waves: wv,
+      damp,
+      speed: speedNow,
+      depth: depthOn ? settings.depth : 0,
+      place: [place.on ? 1 : 0, place.cx, place.cy, place.ox, place.oy, place.c, place.s],
+      hands: handPts.flatMap((q) => [q.x, q.y]),
+      handR, handF,
+      handMode: settings.camHands === 'attract' ? 1 : settings.camHands === 'repel' ? 2 : 3,
+      pinches: pinchPts.flatMap((q) => [q.x, q.y]),
+      sweeps: sweepPts.flatMap((q) => [q.x, q.y, q.vx, q.vy, q.r]),
+      sweepK: settings.poseSweep,
+      pulls: pullPts.flatMap((q) => [q.x, q.y, q.r, q.f]),
+      restHold: sticky && blastK === 0 ? restHold : 0,
+      swarm: !!swarm,
+      aux: gAux,
+    });
+    if (!moved) gpuSimOn = false;
+    // Alive but not given to the GPU: moved on the CPU in the first pass.
+    for (let i = 0, q = 3; i < n; i++, q += 4) if (gA[q] === 2 && !dead[i]) gA[q] = 6;
+    const sent = n;
+    // The rest of the step lands when the result is fetched: at the start of
+    // the next frame, so the CPU never waits on a GPU that's still painting.
+    // Until then the picture shows the particles where they were (one frame
+    // behind); anything that moved or removed one in between is kept.
+    simLate = () => {
+      const R = moved && gpuSim.take() ? gpuSim.R : null;
+      const m = Math.min(sent, n);
+      for (let i = 0, q = 3; i < m; i++, q += 4) {
+        const f = gA[q];
+        // Born in between (not during this pass): it moves with the next step.
+        if (f > 1.5 && f < 3.5) {
+          if (!dead[i]) gA[q] = 6;
+        } else if (f < 5.5 && dead[i]) gA[q] = 6;
+      }
+      for (let i = 0; i < m; i++) {
+        const q = i * 4;
+        const f = gA[q + 3];
+        if (f > 5.5) continue;
+        if (f > 1.5 && f < 3.5) {
+          // Born during this pass (a hit's sparks) ahead of where it has got
+          // to: the CPU step would move it this frame, so it does here too.
+          if (dead[i] || !R) continue;
+          if (cpuMove(i)) afterMove(i);
+          continue;
+        }
+        if (R) {
+          // Changed since it was sent (a tap, a reset): the move is added on
+          // top of that change. Untouched, these are all zero.
+          const dx = px[i] - gS[q], dy = py[i] - gS[q + 1];
+          const dvx = vx[i] - gS[q + 2], dvy = vy[i] - gS[q + 3];
+          if (R[q + 2] >= SIM_STAYED) {
+            // Resting and not pushed hard enough to leave: stays put, as on the CPU.
+            ox[i] = px[i];
+            oy[i] = py[i];
+            vx[i] = dvx;
+            vy[i] = dvy;
+            continue;
+          }
+          ox[i] = px[i];
+          oy[i] = py[i];
+          px[i] = R[q] + dx;
+          py[i] = R[q + 1] + dy;
+          vx[i] = R[q + 2] + dvx;
+          vy[i] = R[q + 3] + dvy;
+        } else {
+          ox[i] = px[i];
+          oy[i] = py[i];
+        }
+        rest[i] = 0;
+        afterMove(i);
+      }
+    };
+    if (!moved) simLand();
+  }
+}
+
+// The GPU step's second half, waiting for its result (see step()).
+let simLate: (() => void) | null = null;
+function simLand() {
+  const f = simLate;
+  simLate = null;
+  f?.();
 }
 
 // --- swarm: flocking and personal space -------------------------------------
@@ -10422,8 +10603,11 @@ function frame(now: number) {
     const held = now < stutterUntil;
     const t0 = performance.now();
     const bare = arranging && outlineOnly && settings.shape !== 'none';
-    if (!held && !bare && !linkRun.out.freeze) step(dt);
+    const stepped = !held && !bare && !linkRun.out.freeze;
+    if (stepped) step(dt);
+    else simLand();
     const t1 = performance.now();
+    if (stepped) simNote(t1 - t0);
     if (bare) {
       glSetOnly(false);
       drawOutline();
