@@ -55,21 +55,11 @@ void main() {
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
 const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn']);
-const RVS = `#version 300 es
-precision highp float;
-precision highp int;
-in vec2 corner;
-uniform sampler2D rS, rC, rA, rG;
+// What the resident drawing shaders share: which particles show, how faded,
+// their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
+const RES_COMMON = `uniform sampler2D rS, rC, rA, rG;
 uniform int side;
 uniform vec2 view; // canvas size in CSS px
-uniform vec2 light;
-uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
-uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots
-uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
-uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
-uniform int uniformSz;
-uniform float sizeVar, lifeSz;
-uniform vec3 bandSize;
 uniform int fadeQ, lifeOn, lifeFade;
 uniform float fadeIn, fadeOut, nowSec, outSec;
 uniform int colorBy, cyclic, ptrOn;
@@ -80,20 +70,14 @@ uniform float camA;
 uniform float depth, fog, soft, focus, dof; // 3D depth: amount, fog, soft focus, its distance, real depth of field
 uniform vec3 par; // parallax: camera x, y, amount
 uniform vec3 orb; // orbit: on, angle, reach
-out vec2 uv;
-out float alpha;
-out vec3 tcol;
-out vec2 lc;
-flat out vec3 ldir;
 float depthK(float base, float d){ return d <= 1. ? 1. + (base - 1.) * d : pow(base, d); }
 float loopU(float u){ return cyclic == 1 ? u : 1. - abs(u * 2. - 1.); }
-void main(){
-  int i = gl_InstanceID;
+// fadeOf and shadeIndex for particle i: false when it isn't drawn.
+bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a, out int k){
   ivec2 ip = ivec2(i % side, i / side);
-  vec4 S = texelFetch(rS, ip, 0), C = texelFetch(rC, ip, 0), A = texelFetch(rA, ip, 0), G = texelFetch(rG, ip, 0);
-  gl_Position = vec4(2., 2., 2., 1.);
-  uv = vec2(0.); alpha = 0.; tcol = vec3(1.); lc = vec2(0.); ldir = vec3(0., 0., 1.);
-  if (G.z > .5) return; // waiting to be born
+  S = texelFetch(rS, ip, 0); C = texelFetch(rC, ip, 0); A = texelFetch(rA, ip, 0); G = texelFetch(rG, ip, 0);
+  a = 0.; k = 0;
+  if (G.z > .5) return false; // waiting to be born
   float age = C.x, span = C.y;
   // fadeOf: leaving (fewer particles) and the life fade.
   float out_ = G.y > 0. ? max(0., 1. - (nowSec - G.y) / outSec) : 1.;
@@ -109,17 +93,14 @@ void main(){
       else if (lifeFade == 3) f = min(f, lt < .05 ? 1. : .3 + .7 * exp(-(lt - .05) * 8.));
     }
   }
-  float a = out_ * f;
+  a = out_ * f;
   if (depth > 0.) {
     a *= depthK(.3 + A.z * .7, depth);
     if (fog > 0.) { float ff = clamp((1. - A.z - .2) / .55, 0., 1.); a *= 1. - fog * .95 * ff * ff * (3. - 2. * ff); }
     if (soft > 0. && dof < .5) a /= 1. + soft * max(0., abs(A.z - focus) - .15) * 5.;
   }
-  if (!(a > 0.)) return;
-  // The CPU draws faders in six steps of alpha (sprites keep their own).
-  float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  if (!(a > 0.)) return false;
   vec2 p = S.xy, v = S.zw;
-  // shadeIndex
   float u = C.z;
   if (colorBy == 1) u = loopU((v.x == 0. && v.y == 0. ? 0. : atan(v.y, v.x)) / 6.28318531 + .5);
   else if (colorBy == 2) u = ptrOn == 1 ? pow(max(0., 1. - length(p - ptr.xy) / ptr.z), 2.) : 0.;
@@ -131,7 +112,50 @@ void main(){
   else if (colorBy == 8) u = span > 0. ? min(1., age / span) : C.z;
   else if (colorBy == 9) u = min(1., C.z * .3 + level * .85);
   else if (colorBy == 10) { int b = i - (i / 3) * 3; u = (b == 0 ? .08 + bandL.x * .2 : b == 1 ? .4 + bandL.y * .2 : .72 + bandL.z * .25) + C.z * .06; }
-  int k = clamp(int(floor(u * ${RES_SHADES}.)), 0, ${RES_SHADES - 1});
+  k = clamp(int(floor(u * ${RES_SHADES}.)), 0, ${RES_SHADES - 1});
+  return true;
+}
+// Parallax and orbit move each depth layer, and the camera spins, just for drawing.
+vec2 resPlace(vec2 p, vec4 A){
+  if (par.z != 0.) p -= par.xy * (A.z - .5) * par.z;
+  if (orb.x > .5) p.x = view.x * .5 + (p.x - view.x * .5) * cos(orb.y) + (A.z - .5) * orb.z * sin(orb.y);
+  if (camA != 0.) {
+    vec2 c = view * .5, d = p - c; float cs = cos(camA), sn = sin(camA);
+    p = c + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
+  }
+  return p;
+}
+`;
+const RVS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 corner;
+${RES_COMMON}
+uniform vec2 light;
+uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
+uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots
+uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
+uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
+uniform int uniformSz;
+uniform float sizeVar, lifeSz;
+uniform vec3 bandSize;
+out vec2 uv;
+out float alpha;
+out vec3 tcol;
+out vec2 lc;
+flat out vec3 ldir;
+void main(){
+  int i = gl_InstanceID;
+  gl_Position = vec4(2., 2., 2., 1.);
+  uv = vec2(0.); alpha = 0.; tcol = vec3(1.); lc = vec2(0.); ldir = vec3(0., 0., 1.);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  float age = C.x, span = C.y;
+  // The CPU draws faders in six steps of alpha (sprites keep their own).
+  float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  vec2 p = S.xy, v = S.zw;
   // updateSizes
   float z = 1.;
   if (uniformSz == 0) {
@@ -148,13 +172,7 @@ void main(){
     int b = i - (i / 3) * 3;
     z *= bandSize[b];
   }
-  // Parallax and orbit move each depth layer, just for drawing.
-  if (par.z != 0.) p -= par.xy * (A.z - .5) * par.z;
-  if (orb.x > .5) p.x = view.x * .5 + (p.x - view.x * .5) * cos(orb.y) + (A.z - .5) * orb.z * sin(orb.y);
-  if (camA != 0.) {
-    vec2 c = view * .5, d = p - c; float cs = cos(camA), sn = sin(camA);
-    p = c + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
-  }
+  p = resPlace(p, A);
   float d = d0 * z;
   vec4 inst = vec4(p, d, d);
   float ang = 0., al = alphaK;
@@ -192,6 +210,250 @@ void main(){
   alpha = al;
   tcol = vec3(1.);
 }`;
+
+function resUniforms(gl: WebGL2RenderingContext, U: (k: string) => WebGLUniformLocation | null, f: Record<string, number | number[]>) {
+  for (const [k, v] of Object.entries(f)) {
+    const loc = U(k);
+    if (!loc) continue;
+    if (typeof v !== 'number') {
+      if (v.length === 2) gl.uniform2fv(loc, v);
+      else if (v.length === 3) gl.uniform3fv(loc, v);
+      else gl.uniform1fv(loc, v);
+    } else if (INT_U.has(k)) gl.uniform1i(loc, v);
+    else gl.uniform1f(loc, v);
+  }
+}
+
+// Surfaces from resident particles: each one adds itself to the four nearest
+// cells of the surface's grid (as FieldRender.add does), and the grid, small
+// next to the particles, is what comes back to the CPU.
+const SPLAT_VS = `#version 300 es
+precision highp float;
+precision highp int;
+${RES_COMMON}
+uniform float cellPx; // the grid's cell, in CSS px
+uniform ivec2 grid;
+uniform int zPass; // 1: the nearest depth in each cell
+uniform vec3 shade[${RES_SHADES}];
+flat out vec4 sw; // fraction across the cell (x, y), alpha, depth
+flat out ivec2 sc; // the top left cell of the four
+flat out vec3 scol;
+void main(){
+  int i = gl_VertexID;
+  gl_Position = vec4(2., 2., 2., 1.);
+  gl_PointSize = 1.;
+  sw = vec4(0.); sc = ivec2(0); scol = vec3(0.);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  vec2 p = resPlace(S.xy, A);
+  if (zPass == 1) {
+    ivec2 c = ivec2(p / cellPx);
+    if (c.x < 0 || c.y < 0 || c.x >= grid.x || c.y >= grid.y) return;
+    sw = vec4(0., 0., 0., A.z);
+    gl_Position = vec4((vec2(c) + .5) / vec2(grid) * 2. - 1., 0., 1.);
+    return;
+  }
+  vec2 x = p / cellPx - .5;
+  vec2 f = floor(x);
+  ivec2 c = ivec2(f);
+  if (c.x < 0 || c.y < 0 || c.x >= grid.x - 1 || c.y >= grid.y - 1) return;
+  sw = vec4(x - f, A0, 0.);
+  sc = c;
+  scol = shade[k] / 255.;
+  gl_PointSize = 2.;
+  gl_Position = vec4((vec2(c) + 1.) / vec2(grid) * 2. - 1., 0., 1.);
+}`;
+const SPLAT_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform int zPass;
+flat in vec4 sw;
+flat in ivec2 sc;
+flat in vec3 scol;
+out vec4 o;
+void main(){
+  if (zPass == 1) { o = vec4(sw.w); return; }
+  ivec2 q = ivec2(gl_FragCoord.xy);
+  float k = (q.x == sc.x ? 1. - sw.x : sw.x) * (q.y == sc.y ? 1. - sw.y : sw.y) * sw.z;
+  o = vec4(k, k * scol);
+}`;
+
+/** A surface's grid from the resident particles: density and colour, and the nearest depth. */
+export type ResGrid = { gw: number; gh: number; c: number; d: Float32Array; z: Float32Array | null };
+
+export class ResField {
+  failed = false;
+  private prog: WebGLProgram | null = null;
+  private U = new Map<string, WebGLUniformLocation | null>();
+  private vao: WebGLVertexArrayObject | null = null;
+  private tex: (WebGLTexture | null)[] = [null, null];
+  private fbo: (WebGLFramebuffer | null)[] = [null, null];
+  private pbo: WebGLBuffer | null = null;
+  private fmt = 0;
+  private gw = 0;
+  private gh = 0;
+  private sync: WebGLSync | null = null;
+  private at: { gw: number; gh: number; c: number; z: boolean } | null = null;
+  private shadeU = new Float32Array(RES_SHADES * 3);
+  private outD = new Float32Array(0);
+  private outZ = new Float32Array(0);
+  constructor(private gl: WebGL2RenderingContext) {}
+
+  private init() {
+    if (this.prog || this.failed) return !this.failed;
+    const gl = this.gl;
+    const sh = (type: number, src: string) => {
+      const o = gl.createShader(type)!;
+      gl.shaderSource(o, src);
+      gl.compileShader(o);
+      return o;
+    };
+    const pr = gl.createProgram()!;
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, SPLAT_VS));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, SPLAT_FS));
+    gl.linkProgram(pr);
+    // Adding up floats needs float targets; full floats need float blending too.
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS) || !gl.getExtension('EXT_color_buffer_float')) {
+      this.failed = true;
+      return false;
+    }
+    this.fmt = gl.getExtension('EXT_float_blend') ? gl.RGBA32F : gl.RGBA16F;
+    this.prog = pr;
+    const nU = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS) as number;
+    for (let k = 0; k < nU; k++) {
+      const name = gl.getActiveUniform(pr, k)!.name;
+      this.U.set(name, gl.getUniformLocation(pr, name));
+    }
+    this.vao = gl.createVertexArray();
+    this.pbo = gl.createBuffer();
+    return true;
+  }
+
+  private size(gw: number, gh: number) {
+    if (gw === this.gw && gh === this.gh) return;
+    const gl = this.gl;
+    for (let k = 0; k < 2; k++) {
+      if (this.tex[k]) gl.deleteTexture(this.tex[k]);
+      if (this.fbo[k]) gl.deleteFramebuffer(this.fbo[k]);
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, this.fmt, gw, gh);
+      const fb = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      this.tex[k] = t;
+      this.fbo[k] = fb;
+    }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, gw * gh * 32, gl.STREAM_READ);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.gw = gw;
+    this.gh = gh;
+  }
+
+  /** A splat is on its way. */
+  has() {
+    return !!this.at;
+  }
+  /** Forget a splat on its way. */
+  drop() {
+    if (this.sync) this.gl.deleteSync(this.sync);
+    this.sync = null;
+    this.at = null;
+  }
+
+  /** Splat n resident particles into a gw × gh grid of c px cells; read back by take(). */
+  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>) {
+    if (!this.init()) return false;
+    const gl = this.gl;
+    this.drop();
+    const vp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+    const blend = gl.isEnabled(gl.BLEND);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    const eq = gl.getParameter(gl.BLEND_EQUATION_RGB) as number;
+    const eqA = gl.getParameter(gl.BLEND_EQUATION_ALPHA) as number;
+    const bf = [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map((k) => gl.getParameter(k) as number);
+    const cc = gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array;
+    const fb = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const prog = gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null;
+    const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null;
+    const unit = gl.getParameter(gl.ACTIVE_TEXTURE) as number;
+    this.size(gw, gh);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(this.prog);
+    gl.bindVertexArray(this.vao);
+    const U = (k: string) => this.U.get(k) ?? null;
+    const T = [tex.S, tex.C, tex.A, tex.G];
+    ['rS', 'rC', 'rA', 'rG'].forEach((k, u) => {
+      gl.activeTexture(gl.TEXTURE0 + u);
+      gl.bindTexture(gl.TEXTURE_2D, T[u]);
+      gl.uniform1i(U(k), u);
+    });
+    gl.uniform1i(U('side'), tex.side);
+    gl.uniform1f(U('cellPx'), c);
+    gl.uniform2i(U('grid'), gw, gh);
+    for (let k = 0; k < RES_SHADES; k++) {
+      const q = shade[k] ?? [255, 255, 255];
+      this.shadeU[k * 3] = q[0];
+      this.shadeU[k * 3 + 1] = q[1];
+      this.shadeU[k * 3 + 2] = q[2];
+    }
+    gl.uniform3fv(U('shade[0]'), this.shadeU);
+    resUniforms(gl, U, f);
+    gl.viewport(0, 0, gw, gh);
+    for (let pass = 0; pass < (zOn ? 2 : 1); pass++) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo[pass]);
+      gl.clearColor(pass ? -1 : 0, pass ? -1 : 0, pass ? -1 : 0, pass ? -1 : 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.blendEquation(pass ? gl.MAX : gl.FUNC_ADD);
+      gl.uniform1i(U('zPass'), pass);
+      gl.drawArrays(gl.POINTS, 0, n);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+      gl.readPixels(0, 0, gw, gh, gl.RGBA, gl.FLOAT, pass * gw * gh * 16);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    }
+    this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    this.at = { gw, gh, c, z: zOn };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+    gl.blendEquationSeparate(eq, eqA);
+    gl.blendFuncSeparate(bf[0], bf[1], bf[2], bf[3]);
+    gl.clearColor(cc[0], cc[1], cc[2], cc[3]);
+    if (!blend) gl.disable(gl.BLEND);
+    if (scissor) gl.enable(gl.SCISSOR_TEST);
+    gl.useProgram(prog);
+    gl.bindVertexArray(vao);
+    gl.activeTexture(unit);
+    return true;
+  }
+
+  /** The last splat's grid (waiting for the GPU if it isn't done). */
+  take(): ResGrid | null {
+    const at = this.at;
+    if (!at) return null;
+    const gl = this.gl;
+    const N = at.gw * at.gh * 4;
+    if (this.outD.length < N) {
+      this.outD = new Float32Array(N);
+      this.outZ = new Float32Array(N);
+    }
+    const d = this.outD.subarray(0, N);
+    const z = at.z ? this.outZ.subarray(0, N) : null;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, d);
+    if (z) gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, N * 4, z);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.drop();
+    return { gw: at.gw, gh: at.gh, c: at.c, d, z };
+  }
+}
 
 /** One resident batch: drawn straight from the simulation's textures. */
 export type ResJob = {
@@ -527,17 +789,7 @@ export class GLSprites {
     gl.uniform1i(U('sphMat'), this.env[0]);
     gl.uniform1i(U('part'), j.part);
     gl.uniform1i(U('kind'), j.kind);
-    for (const [k, v] of Object.entries(j.f)) {
-      const loc = U(k);
-      if (!loc) continue;
-      const info = typeof v === 'number' ? null : v;
-      if (info) {
-        if (info.length === 2) gl.uniform2fv(loc, info);
-        else if (info.length === 3) gl.uniform3fv(loc, info);
-        else gl.uniform1fv(loc, info);
-      } else if (INT_U.has(k)) gl.uniform1i(loc, v as number);
-      else gl.uniform1f(loc, v as number);
-    }
+    resUniforms(gl, U, j.f);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, j.n);
   }
 

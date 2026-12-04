@@ -12,7 +12,7 @@ import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
 import { Recorder, canRecord, paintField, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
 import { Projector } from './projector.ts';
-import { GLSprites, RES_SHADES, type Blend } from './webgl.ts';
+import { GLSprites, ResField, RES_SHADES, type Blend } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
 import { TIPS as ABOUT, LENSES } from './tips.ts';
 import { GpuFx, type GpuFxParams, type GpuFxFrame } from './gpufx.ts';
@@ -304,11 +304,17 @@ let lastLight = false;
 const RES_EMIT: Record<string, number> = { none: 0, point: 1, pointer: 2, line: 3, circle: 4, ring: 5, edges: 6 };
 const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles']);
 const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10 };
+// Surfaces built from a grid the particles add themselves to (in any order),
+// not from each particle: splatted on the GPU, and only the grid comes back.
+const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia']);
+const resSurface = () => RES_FIELD.has(settings.render);
 // The look can be drawn from the GPU's copy: one of these styles, added
-// light (any order sums the same), no depth, light or camera colours.
+// light (any order sums the same), or a surface; and no light or camera colours.
 function resLook() {
   const S = settings;
-  if (!glr || !glOnly || !RES_STYLES.has(S.render) || !S.glow || lastLight) return false;
+  if (!glr || !glOnly) return false;
+  if (resSurface()) return !facingOn && (S.colorBy in RES_COLOR || (S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image')));
+  if (!RES_STYLES.has(S.render) || !S.glow || lastLight) return false;
   if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
   if (S.render === 'bubbles' && S.lifespan > 0) return false;
   if (lightOn) return false;
@@ -359,6 +365,7 @@ let resHoldMs = 1000;
 // Bring resident particles back to the CPU (before anything there changes them).
 function simSync() {
   if (!gpuSim.resident) return;
+  resField?.drop();
   const now = performance.now();
   if (now - resEnteredAt < 500) {
     resHold = now + resHoldMs;
@@ -407,6 +414,7 @@ function resDraw(s: number) {
   const L = audio.levels;
   const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0;
   const f: Record<string, number | number[]> = {
+    ...resLookU(),
     d0: dots ? s : s * sprite!.scale,
     alphaK: sprite ? sprite.alpha : 1,
     splitPx,
@@ -420,6 +428,16 @@ function resDraw(s: number) {
     lifeSz: ls === 'none' ? 0 : ls === 'grow' ? 1 : ls === 'shrink' ? 2 : 3,
     bandSize: bands > 0 ? [1 + (0.5 + L.bass * 0.8) * bands, 1 + (L.mid - 0.3) * 0.6 * bands, 1 + (L.treble * 0.8 - 0.45) * bands] : [1, 1, 1],
     fadeQ: dots ? 1 : 0,
+  };
+  const tex = gpuSim.tex();
+  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2, full, core, halo, f });
+  if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f });
+}
+// What both resident drawings need: the fade, the colour and where it's drawn.
+function resLookU(): Record<string, number | number[]> {
+  const S = settings;
+  const L = audio.levels;
+  return {
     lifeOn: S.lifespan > 0 ? 1 : 0,
     lifeFade: S.lifeFade === 'out' ? 1 : S.lifeFade === 'swell' ? 2 : S.lifeFade === 'flash' ? 3 : 0,
     fadeIn: FADE_IN,
@@ -442,9 +460,18 @@ function resDraw(s: number) {
     par: [camX, camY, parAmt],
     orb: [S.depth > 0 && S.depthOrbit > 0 ? 1 : 0, Math.sin(orbitT * 0.5) * 0.75, w * 0.7 * Math.min(1.5, S.depth)],
   };
-  const tex = gpuSim.tex();
-  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2, full, core, halo, f });
-  if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f });
+}
+// A surface from the resident particles: the grid from last frame's splat
+// (the GPU has it done by now), and this frame's splat started.
+let resField: ResField | null = null;
+function resSplat() {
+  if (!resField) resField = new ResField(glr!.gl);
+  const { gw, gh, c } = fieldR;
+  const go = () => resField!.splat(gpuSim.tex(), resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h] });
+  if (!resField.has() && !go()) return;
+  const g = resField.take();
+  go();
+  if (g && g.gw === gw && g.gh === gh && g.c === c) fieldR.addGrid(g.d, g.z);
 }
 
 // The particle count with the Density macro applied.
@@ -8521,8 +8548,11 @@ function drawSubstance(style: string, s: number, light: boolean) {
     }
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
-    for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
-    for (let L = 0; L < FADE_LEVELS; L++) for (let k = 0; k < SHADES; k++) fieldR.add(px, py, fadeBuckets[L][k], k, (L + 0.5) / FADE_LEVELS, vx, vy);
+    if (gpuSim.resident) resSplat();
+    else {
+      for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
+      for (let L = 0; L < FADE_LEVELS; L++) for (let k = 0; k < SHADES; k++) fieldR.add(px, py, fadeBuckets[L][k], k, (L + 0.5) / FADE_LEVELS, vx, vy);
+    }
     fieldR.draw(ctx, s, t, dt, light, 1, (style === 'frost' || style === 'colonise') ? penFor() : ctx);
     if (style === 'glass') drawGlass(s);
     if (STEER_STYLES.has(style)) {
@@ -10181,9 +10211,9 @@ function draw() {
       py[i] = cy + dx * sn + dy * c;
     }
   }
-  if (res) resDraw(s);
+  if (res && !resSurface()) resDraw(s);
   else if (settings.render === 'links') drawLinks();
-  if (res) {
+  if (res && !resSurface()) {
     // Drawn from the GPU's copy (queued above).
   } else if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
   else if (SCENE_STYLES.has(settings.render)) drawScene(settings.render, s, light);

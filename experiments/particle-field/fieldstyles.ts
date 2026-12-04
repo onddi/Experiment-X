@@ -302,6 +302,26 @@ export class FieldRender {
     this.stride = Math.max(1, Math.ceil(total / this.maxSeeds));
   }
 
+  /**
+   * Take a splat made elsewhere (resident particles, on the GPU): per cell,
+   * density and colour × density (colour 0..1), and the nearest depth.
+   */
+  addGrid(d: Float32Array, z: Float32Array | null) {
+    const { dens, cr, cg, cb, zn } = this;
+    const N = this.gw * this.gh;
+    let any = false;
+    for (let o = 0, q = 0; o < N; o++, q += 4) {
+      const v = d[q];
+      dens[o] = v;
+      cr[o] = d[q + 1] * 255;
+      cg[o] = d[q + 2] * 255;
+      cb[o] = d[q + 3] * 255;
+      if (v > 0) any = true;
+    }
+    if (z && this.depth > 0) for (let o = 0; o < N; o++) zn[o] = z[o * 4];
+    this.any = any;
+  }
+
   /** Add one colour's particles, at strength a (fading ones count less). */
   add(px: Float32Array, py: Float32Array, list: number[], k: number, a: number, vx?: Float32Array, vy?: Float32Array) {
     if (!list.length || a <= 0) return;
