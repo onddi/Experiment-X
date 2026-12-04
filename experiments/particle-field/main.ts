@@ -22501,6 +22501,12 @@ function shuffle(again?: unknown) {
       keys.add('obstacles');
     }
     keys.add('camMode');
+    // The instruments drawn over the field go too, so the new look shows
+    // clean. The sound keeps playing; a locked Particle sound card keeps them.
+    if (settings.sndShow && !locked.has('sndShow')) {
+      settings.sndShow = false;
+      keys.add('sndShow');
+    }
   }
   // Macros belong to the look: a shuffle starts them at the middle, and a
   // Wild shuffle rolls a mood half the time. A locked Macros card keeps yours.
