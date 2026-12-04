@@ -69,7 +69,7 @@ uniform vec3 bandL;
 uniform float camA;
 uniform float depth, fog, soft, focus, dof; // 3D depth: amount, fog, soft focus, its distance, real depth of field
 uniform vec3 par; // parallax: camera x, y, amount
-uniform vec3 orb; // orbit: on, angle, reach
+uniform vec3 orb; // orbit: cos and sin × reach of its angle, on
 float depthK(float base, float d){ return d <= 1. ? 1. + (base - 1.) * d : pow(base, d); }
 float loopU(float u){ return cyclic == 1 ? u : 1. - abs(u * 2. - 1.); }
 // fadeOf and shadeIndex for particle i: false when it isn't drawn.
@@ -118,7 +118,7 @@ bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a,
 // Parallax and orbit move each depth layer, and the camera spins, just for drawing.
 vec2 resPlace(vec2 p, vec4 A){
   if (par.z != 0.) p -= par.xy * (A.z - .5) * par.z;
-  if (orb.x > .5) p.x = view.x * .5 + (p.x - view.x * .5) * cos(orb.y) + (A.z - .5) * orb.z * sin(orb.y);
+  if (orb.z > .5) p.x = view.x * .5 + (p.x - view.x * .5) * orb.x + (A.z - .5) * orb.y;
   if (camA != 0.) {
     vec2 c = view * .5, d = p - c; float cs = cos(camA), sn = sin(camA);
     p = c + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);

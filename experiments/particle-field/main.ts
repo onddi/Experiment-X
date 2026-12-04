@@ -458,7 +458,8 @@ function resLookU(): Record<string, number | number[]> {
     focus: S.depthFocus,
     dof: dofOn() ? 1 : 0,
     par: [camX, camY, parAmt],
-    orb: [S.depth > 0 && S.depthOrbit > 0 ? 1 : 0, Math.sin(orbitT * 0.5) * 0.75, w * 0.7 * Math.min(1.5, S.depth)],
+    // Its angle's sine and cosine from here: the GPU's are rougher.
+    orb: S.depth > 0 && S.depthOrbit > 0 ? [Math.cos(Math.sin(orbitT * 0.5) * 0.75), Math.sin(Math.sin(orbitT * 0.5) * 0.75) * w * 0.7 * Math.min(1.5, S.depth), 1] : [1, 0, 0],
   };
 }
 // A surface from the resident particles: the grid from last frame's splat
