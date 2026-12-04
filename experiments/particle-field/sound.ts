@@ -1250,7 +1250,7 @@ export class ParticleSound {
       void loadEngines(this.ctx).then((ok) => (this.analogOk = ok));
     }
     this.crunchSet(p.crunch ?? 0, p.engine === 'chip');
-    this.master.gain.setTargetAtTime(p.vol * 0.9, t, 0.08);
+    this.master.gain.setTargetAtTime(p.vol * 0.9 * this.lev, t, 0.08);
     this.wet.gain.setTargetAtTime(p.reverb * 0.8, t, 0.1);
     this.dry.gain.setTargetAtTime(1 - p.reverb * 0.35, t, 0.1);
     if (p.echo > 0) this.ensureEcho();
@@ -1758,6 +1758,29 @@ export class ParticleSound {
     }, 300);
   }
   private dozing = false;
+
+  // Leveller: a slow gain riding the whole mix, so a hot genre (an 808 under a
+  // dense beat, square-wave leads) comes down to the others' loudness instead
+  // of slamming the limiter and the speaker. It only ever turns down (at most
+  // 8 dB), follows the Volume setting, and moves over seconds, not beats.
+  private lev = 1;
+  private levMs = 0;
+  private levBuf: Float32Array<ArrayBuffer> | null = null;
+  private levelTick(dt: number, t: number) {
+    const a = this.ana;
+    if (!a || this.dozing) return;
+    const b = (this.levBuf ??= new Float32Array(a.fftSize));
+    a.getFloatTimeDomainData(b);
+    let ss = 0;
+    for (let i = 0; i < b.length; i++) ss += b[i] * b[i];
+    this.levMs += (ss / b.length - this.levMs) * Math.min(1, dt / 1.5);
+    const r = Math.sqrt(this.levMs);
+    const target = 0.1 * (Math.max(0.05, this.p.vol) / 0.7);
+    const want = r > 1e-4 ? Math.max(0.4, Math.min(1, (this.lev * target) / r)) : 1;
+    const before = this.lev;
+    this.lev += (want - this.lev) * Math.min(1, dt / (want < this.lev ? 1.2 : 4));
+    if (Math.abs(this.lev - before) > 0.002) this.master.gain.setTargetAtTime(this.p.vol * 0.9 * this.lev, t, 0.2);
+  }
 
   wake() {
     this.dozing = false;
@@ -4586,6 +4609,7 @@ export class ParticleSound {
     if (this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
     const now = performance.now();
+    this.levelTick(Math.min(0.1, F.dt), t);
     if (this.engine !== 'classic') this.watchLoad(t, now);
     else this.loadAt = null;
     this.tokens = Math.min(NOTE_RATE, this.tokens + F.dt * NOTE_RATE);
