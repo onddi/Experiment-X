@@ -15,7 +15,7 @@ export type GpuFxParams = {
   blur: 'off' | 'zoom' | 'spin' | 'motion'; blurAmt: number; blurAt: [number, number]; blurAngle: number; exposure: number; contrast: number; saturation: number;
   /** The world behind the particles (sky: 0 off, 1 gradient, 2 image), horizon haze, highlight burn. */
   /** Lit particles (material 0 off, 1 matte, 2 gloss, 3 metal, 4 glass, 5 soap film), the light's spot (0–1, y up), relief; shadows, mirror floor, mask (0 off, 1 inside, 2 outside). */
-  material: number; lightP: [number, number]; relief: number; lightC: [number, number, number]; rimC: [number, number, number]; rim: number; ao: number; shadow: number; floor: number; mask: number;
+  material: number; /** A light is on (even when the particles light themselves). */ lit?: boolean; /** Depth of field, 0 off (with setCoc's grid). */ dof?: number; lightP: [number, number]; relief: number; lightC: [number, number, number]; rimC: [number, number, number]; rim: number; ao: number; shadow: number; floor: number; mask: number;
   sky: number; skyA: [number, number, number]; skyB: [number, number, number]; bgC: [number, number, number]; horizon: number; burn: number;
   displace: number; haze: number; echo: number; echoDelay: number; echoSpread: number; glitch: number; glitchBlock: number; glitchSeed: number;
 };
@@ -45,6 +45,26 @@ vec2 turn(vec2 uv, float a, float z){ vec2 p = uv - .5; p.x *= asp(); float c = 
 float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 vec3 hueTurn(vec3 c, float a){ const vec3 k = vec3(.57735); float co = cos(a); return c * co + cross(k, c) * sin(a) + k * dot(k, c) * (1. - co); }
 `;
+
+// Depth of field, before the rest: out of focus spots spread into discs, the
+// brightest most, as a lens does; how far comes from the depth around each spot.
+const FS_DOF = COMMON + `
+uniform sampler2D uSrc, uCocT; uniform float uDof;
+void main(){
+  vec4 c = texture(uSrc, vUv);
+  float r = texture(uCocT, vec2(vUv.x, 1. - vUv.y)).r * uDof * .02;
+  if (r > .001) {
+    vec4 acc = vec4(0.); float ws = 0.;
+    for (int i = 0; i < 24; i++) {
+      float fi = float(i) + .5, a = fi * 2.39996, rr = sqrt(fi / 24.) * r;
+      vec4 s = texture(uSrc, clamp(vUv + vec2(cos(a) / asp(), sin(a)) * rr, .0005, .9995));
+      float wt = 1. + 4. * pow(max(s.r, max(s.g, s.b)), 3.);
+      acc += s * wt; ws += wt;
+    }
+    c = mix(c, acc / ws, smoothstep(.001, .003, r));
+  }
+  o = c;
+}`;
 
 const FS_COPY = COMMON + `
 uniform sampler2D uSrc;
@@ -109,7 +129,7 @@ uniform float uPoster, uHue, uInvert, uDisp, uHaze, uEchoSpread, uGlitch, uBlock
 uniform float uKick, uKickL, uKickS, uKickF;
 uniform int uBlurMode; uniform float uBlur, uExp, uCon, uSat; uniform vec2 uBlurC, uBlurDir;
 uniform vec3 uTint, uGA, uGB, uSkyA, uSkyB, uBgC;
-uniform int uSky, uMat, uMask; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT; uniform vec3 uLightC, uRimC; uniform float uRim, uAO;
+uniform int uSky, uMat, uMask, uLit; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT; uniform vec3 uLightC, uRimC; uniform float uRim, uAO;
 uniform vec2 uPtr; uniform vec2 uPtrs[4]; uniform vec3 uWave;
 vec4 px(vec2 uv){ return texture(uSrc, clamp(uv, .0005, .9995)); }
 float lumOf(vec3 c){ return max(c.r, max(c.g, c.b)); }
@@ -269,7 +289,12 @@ vec4 shade(vec2 uv, int lens){
     vec3 acc = vec3(0.);
     for (int i = 0; i < 28; i++) {
       float fi = float(i), a = fi * 2.39996, r = sqrt(fi / 28.) * uSpread * .09;
-      acc += max(px(q + vec2(cos(a) / asp(), sin(a)) * r).rgb - .28, 0.) * (1.2 - fi / 28.);
+      // Brighter than white: near-white spots are treated as the light they
+      // stand for (undoing the clip), so the hottest bleed furthest, in their colour.
+      vec3 sc = px(q + vec2(cos(a) / asp(), sin(a)) * r).rgb;
+      float sl = dot(sc, vec3(.3, .55, .15));
+      sc *= 1. + 3. * smoothstep(.75, 1., sl) * sl;
+      acc += max(sc - .28, 0.) * (1.2 - fi / 28.);
     }
     vec3 x = (c.rgb * 1.15 + acc / 28. * uTint * uBloom * (9. + uKick * 6.)) * 1.1;
     vec3 tm = clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.);
@@ -280,7 +305,7 @@ vec4 shade(vec2 uv, int lens){
   if (uRays > 0.) {
     // Light rays: bright spots smeared toward the light, fading as they go.
     // From the light when one is set (Light & material), else from your finger.
-    vec2 st = (q - (uMat > 0 || uShadow > 0. ? uLightP : uPtr)) * .022; vec2 s = q; vec3 acc = vec3(0.); float wt = 1.;
+    vec2 st = (q - (uMat > 0 || uLit == 1 || uShadow > 0. ? uLightP : uPtr)) * .022; vec2 s = q; vec3 acc = vec3(0.); float wt = 1.;
     for (int i = 0; i < 24; i++) { s -= st; acc += max(px(s).rgb - .3, 0.) * wt; wt *= .93; }
     vec3 add = acc * uRays * .12 * (1. + uKick * 1.5);
     c.rgb += add; c.a = max(c.a, min(1., lumOf(add)));
@@ -696,6 +721,8 @@ export class GpuFx {
   private vao: WebGLVertexArrayObject | null = null;
   // Shared: the last finished frame, so it can be shown again (snapshots).
   private out: { f: WebGLFramebuffer; t: WebGLTexture } | null = null;
+  private dofP: WebGLProgram | null = null;
+  private dofB: { f: WebGLFramebuffer; t: WebGLTexture; w: number; h: number } | null = null;
   private ow = 0;
   private oh = 0;
   /** Runs in another renderer's context, on its picture (no copy through the CPU). */
@@ -735,6 +762,27 @@ export class GpuFx {
     return p;
   }
 
+  private cocT: WebGLTexture | null = null;
+  /** Depth of field: how out of focus each spot is (0..255), a coarse grid, top row first. */
+  setCoc(data: Uint8Array, w: number, h: number) {
+    const gl = this.gl;
+    if (!gl) return;
+    // Its own unit, so whatever else shares this GL keeps its textures bound.
+    const unitWas = gl.getParameter(gl.ACTIVE_TEXTURE);
+    gl.activeTexture(gl.TEXTURE1);
+    this.cocT ??= this.tex();
+    gl.bindTexture(gl.TEXTURE_2D, this.cocT);
+    const flipWas = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL);
+    const alignWas = gl.getParameter(gl.UNPACK_ALIGNMENT);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipWas);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, alignWas);
+    // Left unbound: a GL shared with the sprites mustn't see it between frames.
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    gl.activeTexture(unitWas);
+  }
   private maskT: WebGLTexture | null = null;
   /** The mask's picture (white where particles show, for Inside), or none. */
   setMask(img: (TexImageSource & { width: number; height: number }) | null) {
@@ -792,6 +840,7 @@ export class GpuFx {
       this.feed = this.prog(FS_FEED, 'feed');
       this.main = this.prog(FS_MAIN, 'main');
       this.copy = this.prog(FS_COPY, 'copy');
+      this.dofP = this.prog(FS_DOF, 'dof');
     } catch (e) {
       console.warn('GPU looks unavailable:', e);
       return false;
@@ -950,6 +999,35 @@ export class GpuFx {
     gl.bindTexture(gl.TEXTURE_2D, srcTex);
     const u = (k: string) => this.u.get(k) ?? null;
     let input = srcTex;
+    const dof = this.cocT && this.dofP ? P.dof ?? 0 : 0;
+    if (dof > 0) {
+      if (!this.dofB) this.dofB = { f: gl.createFramebuffer()!, t: this.tex(), w: 0, h: 0 };
+      const B = this.dofB;
+      if (B.w !== w || B.h !== h) {
+        gl.bindTexture(gl.TEXTURE_2D, B.t);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, B.f);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, B.t, 0);
+        B.w = w;
+        B.h = h;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, B.f);
+      gl.useProgram(this.dofP);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.cocT);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.uniform1i(u('dof.uSrc'), 0);
+      gl.uniform1i(u('dof.uCocT'), 1);
+      gl.uniform2f(u('dof.uRes'), w, h);
+      gl.uniform1f(u('dof.uDof'), dof);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.activeTexture(gl.TEXTURE0);
+      input = B.t;
+      gl.bindTexture(gl.TEXTURE_2D, input);
+    }
     if (P.feedback !== 'off') {
       if (this.fresh) {
         for (const b of this.bufs) {
@@ -1053,6 +1131,7 @@ export class GpuFx {
     gl.uniform1f(u('main.uHorizon'), P.horizon);
     gl.uniform1f(u('main.uBurn'), P.burn);
     gl.uniform1i(u('main.uMat'), P.material);
+    gl.uniform1i(u('main.uLit'), P.lit ? 1 : 0);
     gl.uniform2f(u('main.uLightP'), P.lightP[0], P.lightP[1]);
     gl.uniform1f(u('main.uRelief'), P.relief);
     gl.uniform3f(u('main.uLightC'), P.lightC[0], P.lightC[1], P.lightC[2]);
