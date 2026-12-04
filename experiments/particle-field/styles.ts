@@ -20,7 +20,7 @@ export interface Style {
 }
 
 /** Families of styles: one entry in the genre list, each style in it a sub-genre. */
-export const FAMILIES: Record<string, string> = { rap: 'Rap', techno: 'Techno', psy: 'Psytrance', dnb: 'D&B', dubstep: 'Dubstep', hard: 'Hard', synthwave: 'Synthwave', ambient: 'Ambient' };
+export const FAMILIES: Record<string, string> = { rap: 'Rap', techno: 'Techno', psy: 'Psytrance', dnb: 'D&B', dubstep: 'Dubstep', hard: 'Hard', synthwave: 'Synthwave', ambient: 'Ambient', latin: 'Latin', afro: 'Afro' };
 
 export const STYLES: Style[] = [
   { id: 'ambient', name: 'Ambient', beat: '', vars: ['Deep space', 'Rain on glass', 'Northern lights', 'Wind chimes', 'Cathedral', 'Music box night', 'Harp garden'], family: 'ambient' },
@@ -64,6 +64,7 @@ export const STYLES: Style[] = [
   { id: 'idm', name: 'IDM', beat: 'idm', vars: ['Scanner', 'Rain on glass'] },
   { id: 'trance', name: 'Trance', beat: 'trance', vars: ['Trance'] },
   { id: 'triphop', name: 'Trip-hop', beat: 'triphop', vars: ['Trip-hop'] },
+  { id: 'downtempo', name: 'Downtempo', beat: 'downtempo', vars: ['Downtempo', 'Chillwave', 'Trip-hop'] },
   { id: 'phonk', name: 'Phonk', beat: 'phonk', vars: ['Phonk'], family: 'rap' },
   { id: 'jersey', name: 'Jersey club', beat: 'jersey', vars: ['Jersey club'] },
   { id: 'synthwave', name: 'Synthwave', beat: 'synthwave', vars: ['Synthwave'], family: 'synthwave' },
@@ -83,6 +84,19 @@ export const STYLES: Style[] = [
   { id: 'gabber', name: 'Gabber', beat: 'gabber', vars: ['Acid techno'], family: 'hard' },
   { id: 'breakcore', name: 'Breakcore', beat: 'breakcore', vars: ['Scanner'], family: 'hard' },
   { id: 'folktronica', name: 'Folktronica', beat: 'folktronica', vars: ['Folktronica', 'Flute forest', 'Kalimba campfire'] },
+  { id: 'amapiano', name: 'Amapiano', beat: 'amapiano', vars: ['Amapiano', 'Lounge'], family: 'afro' },
+  { id: 'afrobeats', name: 'Afrobeats', beat: 'afrobeats', vars: ['Afrobeats', 'Kalimba campfire'], family: 'afro' },
+  { id: 'reggaeton', name: 'Reggaeton', beat: 'reggaeton', vars: ['Reggaeton'], family: 'latin' },
+  { id: 'samba', name: 'Samba', beat: 'samba', vars: ['Samba', 'Bossa nova'], family: 'latin' },
+  { id: 'cumbia', name: 'Cumbia', beat: 'cumbia', vars: ['Cumbia'], family: 'latin' },
+  { id: 'rnb', name: 'R&B', beat: 'rnb', vars: ['R&B', 'Lounge'] },
+  { id: 'rock', name: 'Rock', beat: 'rock', vars: ['Rock', 'Fuzz garage'] },
+  { id: 'chiptune', name: 'Chiptune', beat: 'chiptune', vars: ['Chiptune', 'Arcade'] },
+  { id: 'citypop', name: 'City pop', beat: 'citypop', vars: ['City pop', 'Vaporwave'] },
+  { id: 'footwork', name: 'Footwork', beat: 'footwork', vars: ['Footwork'] },
+  { id: 'hardstyle', name: 'Hardstyle', beat: 'hardstyle', vars: ['Hardstyle'], family: 'hard' },
+  { id: 'cinematic', name: 'Cinematic', beat: 'cinematic', vars: ['Cinematic', 'Cathedral'] },
+  { id: 'electro', name: 'Electro', beat: 'electro', vars: ['Electro', 'Arcade'] },
 ];
 
 export const styleById = (id: string) => STYLES.find((s) => s.id === id);
