@@ -2263,7 +2263,7 @@ export class ParticleSound {
     // louder or softer, a few cents off, brighter when played harder.
     const hum = P.human ?? 0;
     if (hum > 0) vel *= 1 + (Math.random() - 0.5) * 0.2 * hum;
-    const f = this.freq(deg) * 2 ** ((V.octave ?? 0) + so + (hum > 0 ? (hum * 5 * (Math.random() * 2 - 1)) / 1200 : 0));
+    const f = this.freq(deg) * 2 ** ((V.octave ?? 0) + so + ((1.5 + hum * 5) * (Math.random() * 2 - 1)) / 1200);
     // Low notes ring longer, like real bars and strings.
     const decay = V.decay * (1.3 - Math.min(1, f / 1600) * 0.6) * P.length * this.lenK;
     const end = t + decay + 0.05;
@@ -2300,7 +2300,8 @@ export class ParticleSound {
       g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
     }
     // The overtone dies first, so the strike is bright and the tail pure.
-    const lv = V.level * (1 + hum * (vel - 0.6));
+    // Played harder, the overtone rings out more (always; Humanise exaggerates it).
+    const lv = V.level * Math.max(0.3, 1 + (0.5 + 0.5 * hum) * (vel - 0.6));
     g2.gain.setValueAtTime(lv, t);
     if (lv > 0.001) g2.gain.exponentialRampToValueAtTime(0.001, t + Math.max(0.02, decay * V.fade));
     const nodes: AudioScheduledSourceNode[] = [o1, o2];
@@ -2312,8 +2313,10 @@ export class ParticleSound {
       const m = ctx.createOscillator();
       m.frequency.value = f * V.fm[0];
       const mg = ctx.createGain();
-      mg.gain.setValueAtTime(f * V.fm[1], t);
-      mg.gain.exponentialRampToValueAtTime(f * V.fm[1] * 0.05 + 0.01, t + decay * 0.35);
+      // Struck harder, the metal in the strike bites more (an e-piano's bark).
+      const ix = V.fm[1] * (0.4 + 0.6 * Math.min(1.3, vel));
+      mg.gain.setValueAtTime(f * ix, t);
+      mg.gain.exponentialRampToValueAtTime(f * ix * 0.05 + 0.01, t + decay * 0.35);
       m.connect(mg).connect(o1.frequency);
       fmDepth = mg;
       nodes.push(m);
@@ -2447,6 +2450,14 @@ export class ParticleSound {
       lp.connect(pk);
       return pk;
     };
+    if (vel < 0.8 && !V.rev) {
+      // A soft note is darker as well as quieter, as on any real instrument.
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.Q.value = 0.5;
+      lp.frequency.value = Math.min(18000, f * (1.5 + 30 * vel * vel));
+      out = out.connect(lp);
+    }
     motion(out).connect(pn);
     const pol = lead && this.pol?.on && !wetMore ? this.pol : null;
     const route = (nd: AudioNode) => {
@@ -2514,8 +2525,8 @@ export class ParticleSound {
       extra.push(gu);
     }
     for (const nd of nodes) {
-      // Humanise: oscillators start somewhere in their cycle, not always at zero.
-      nd.start(hum > 0 && nd instanceof OscillatorNode ? t - Math.random() / f : t);
+      // Oscillators start somewhere in their cycle, not always at zero.
+      nd.start(nd instanceof OscillatorNode ? t - Math.random() / f : t);
       nd.stop(end);
     }
     o1.onended = () => {
@@ -3293,7 +3304,7 @@ export class ParticleSound {
     };
     const nodes: AudioScheduledSourceNode[] = [];
     const mix = ctx.createGain();
-    const drift = ((B.drift ?? 0) + hum * 4) * (Math.random() * 2 - 1);
+    const drift = ((B.drift ?? 0) + 1.5 + hum * 4) * (Math.random() * 2 - 1);
     const voices: (OscillatorNode | AudioBufferSourceNode)[] = [];
     const wire = (o: OscillatorNode | AudioBufferSourceNode, cents: number, gain: number, pan?: number) => {
       o.detune.setValueAtTime(cents + drift + (B.drop ?? 0) - (B.scoop ?? 0), t);
@@ -3382,7 +3393,7 @@ export class ParticleSound {
       pre = mix.connect(ws);
     }
     // The filter: snaps open with the note (harder when played harder) and closes.
-    const cut = Math.min(12000, B.cut * Math.sqrt(f / 55) * (1 + this.energy * B.open) * 2 ** (this.p.bassTone * 1.5) * (1 + hum * (vel - 0.7) * 0.8));
+    const cut = Math.min(12000, B.cut * Math.sqrt(f / 55) * (1 + this.energy * B.open) * 2 ** (this.p.bassTone * 1.5) * (1 + (0.4 + 0.4 * hum) * (vel - 0.7)));
     const top = Math.min(16000, cut * (1 + (B.env - 1) * (0.5 + vel * 0.6)));
     const filters: BiquadFilterNode[] = [];
     let out: AudioNode = pre;
@@ -3477,8 +3488,8 @@ export class ParticleSound {
     }
     g.connect(this.bassDuck);
     for (const nd of nodes) {
-      // Humanise: each oscillator starts somewhere in its cycle, not always at zero.
-      nd.start(hum > 0 && nd instanceof OscillatorNode ? t - Math.random() / f : t);
+      // Each oscillator starts somewhere in its cycle, not always at zero.
+      nd.start(nd instanceof OscillatorNode ? t - Math.random() / f : t);
       nd.stop(end);
     }
     nodes[0].onended = () => {
