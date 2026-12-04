@@ -64,6 +64,7 @@ export const STYLES: Style[] = [
   { id: 'idm', name: 'IDM', beat: 'idm', vars: ['Scanner', 'Rain on glass'] },
   { id: 'trance', name: 'Trance', beat: 'trance', vars: ['Trance'] },
   { id: 'triphop', name: 'Trip-hop', beat: 'triphop', vars: ['Trip-hop'] },
+  { id: 'downtempo', name: 'Downtempo', beat: 'downtempo', vars: ['Downtempo', 'Chillwave', 'Trip-hop'] },
   { id: 'phonk', name: 'Phonk', beat: 'phonk', vars: ['Phonk'], family: 'rap' },
   { id: 'jersey', name: 'Jersey club', beat: 'jersey', vars: ['Jersey club'] },
   { id: 'synthwave', name: 'Synthwave', beat: 'synthwave', vars: ['Synthwave'], family: 'synthwave' },

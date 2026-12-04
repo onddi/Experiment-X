@@ -1152,6 +1152,20 @@ export const GENRES: Genre[] = [
       { name: 'Chicha', k: 'X.......X.......', r: '..x...x...x...x.', p: 'x.x.x.x.x.x.x.x.', b: 'B.f.B.f.B.f.B.f.', bpm: 92 },
     ],
   },
+  {
+    // Bonobo, Thievery Corporation, Café del Mar: slow, warm and organic, the drums played rather than programmed.
+    id: 'downtempo', name: 'Downtempo', bpm: 96, swing: 0.2, kit: 'soft', bass: 'round', fill: 'drop', beats: [
+      { name: 'Organic', k: 'X.....x...X.....', s: '....X.......X...', h: 'x.xxx.x.x.xxx.x.', p: '..x...x...x...x.', b: 'b.....f...b..f..' },
+      { name: 'Balearic', k: 'X...X...X...X...', c: '....x.......x...', h: '..x...x...x...x.', p: 'x.xxx.xxx.xxx.xx', b: 'B..b..b.B..b..b.', bpm: 102, kit: 'hand' },
+      { name: 'Nu-jazz', k: 'X..x......X..x..', s: '....X..x....X...', h: 'x.x.x.xxx.x.x.xx', b: 'b..b......b..b..', bpm: 92, kit: 'brush' },
+      { name: 'Dub lounge', k: 'X.......X.......', r: '....x.......x...', h: '..x...x...x...x.', b: 'B.....b.B.f.....', bpm: 90, kit: 'dub' },
+      { name: 'Chillwave', k: 'X...X...X...X...', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'B.b.B.b.B.b.B.b.', bpm: 98, kit: 'tape' },
+    ],
+    versions: [
+      { name: 'Sunset', from: 'Balearic', sound: 'Bossa nova', bpm: 100 },
+      { name: 'Haze', from: 'Chillwave', sound: 'Chillwave', kit: 'tape' },
+    ],
+  },
 ];
 export const genreById = (id: string) => GENRES.find((g) => g.id === id);
 

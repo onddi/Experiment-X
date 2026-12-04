@@ -19207,6 +19207,7 @@ const GENRE_FLAVOR: Record<string, Flavor> = {
   electro: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'blip', sndSeqStyle: 'up', sndBassSnap: 0.3, sndBassRes: 0.3, sndCrunch: 0.1 },
   samba: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.35 },
   cumbia: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.3, sndBassSnap: 0.1 },
+  downtempo: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.35, sndPadBreath: 0.4, sndBassSnap: -0.2 },
 };
 // A rolled song ('~' and its seed): the genre's recipe, from one of its written beats.
 const isRoll = (v: string) => v.startsWith('~');
@@ -20254,6 +20255,8 @@ const SOUND_PRESETS: [string, Partial<Settings>][] = [
   ['Electro', { sndTimbre: 'synth', sndScale: 'minor', sndProg: 'still', sndTempo: 125, sndStrings: 0.35, sndLength: 0.3, sndArp: 0.5, sndPadSound: 'pwm', sndDrone: 0.3, sndBass: 0.75, sndBassSound: 'synth', sndDrums: 0.7, sndKit: 'electro', sndEcho: 0.3, sndPhaser: 0.3, sndReverb: 0.25 }],
   ['Samba', { sndTimbre: 'nylon', sndScale: 'major', sndProg: 'custom', sndProgText: '2 5 1 6', sndTempo: 100, sndStrings: 0.5, sndLength: 0.4, sndPadSound: 'warm', sndDrone: 0.25, sndBass: 0.7, sndBassSound: 'round', sndDrums: 0.7, sndKit: 'latin', sndSwing: 0.15, sndReverb: 0.3 }],
   ['Cumbia', { sndTimbre: 'accordion', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 4 5 1', sndTempo: 95, sndStrings: 0.6, sndLength: 0.35, sndPadSound: 'organ', sndDrone: 0.3, sndBass: 0.85, sndBassSound: 'round', sndDrums: 0.8, sndKit: 'latin', sndSwing: 0.1, sndReverb: 0.3, sndVerb: 'room' }],
+  ['Downtempo', { sndTimbre: 'kalimba', sndScale: 'dorian', sndProg: 'custom', sndProgText: '1 4 6 5', sndChordBars: 2, sndTempo: 96, sndStrings: 0.5, sndLength: 0.6, sndPadSound: 'velvet', sndDrone: 0.4, sndBass: 0.75, sndBassSound: 'round', sndBassTone: -0.2, sndDrums: 0.65, sndKit: 'soft', sndSwing: 0.2, sndEcho: 0.3, sndReverb: 0.45, sndVerb: 'plate' }],
+  ['Chillwave', { sndTimbre: 'glass', sndScale: 'major', sndProg: 'custom', sndProgText: '1 5 6 4', sndChordBars: 2, sndTempo: 98, sndStrings: 0.45, sndLength: 0.8, sndPadSound: 'juno', sndDrone: 0.5, sndPadPump: 0.3, sndBass: 0.7, sndBassSound: 'sub', sndDrums: 0.6, sndKit: 'tape', sndLofi: 0.25, sndLofiMode: 'muffle', sndBright: -0.2, sndEcho: 0.35, sndReverb: 0.5 }],
 ];
 const SND_PRESETS_KEY = 'particle-field:sound-presets';
 const mySoundPresets = () => readJson<[string, Partial<Settings>][]>(SND_PRESETS_KEY, []);
