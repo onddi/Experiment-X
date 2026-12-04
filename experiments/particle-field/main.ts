@@ -23,7 +23,7 @@ import { GENRES as DRUM_GENRES, KIT_OPTIONS, genreById as drumGenre, type DrumKi
 import { GENRE_FEEL } from './beatlearn.ts';
 import { GROOVE_CREDIT, closestGroove, dressFor, grooveById, grooveStyles, grooves, groovesNow, type Groove } from './grooves.ts';
 import type { SoundStudio, StudioMode, StudioTab } from './soundview.ts';
-import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLES, cycleLabel, type Anim, type Wave as AWave, type Ease } from './animate.ts';
+import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLES, cycleLabel, MOVES, MOVE_GROUPS, moveAnims, snapAnims, type MoveGroup, type AnimMap, type Anim, type Wave as AWave, type Ease } from './animate.ts';
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
@@ -11202,6 +11202,8 @@ type ControlBody =
   | { kind: 'xfader' }
   | { kind: 'knobsmore' }
   | { kind: 'animlist' }
+  | { kind: 'animmoves' }
+  | { kind: 'animsnaps' }
   | { kind: 'obfolds' }
   | { kind: 'mediapick'; show?: () => boolean }
   | { kind: 'fxlooks' }
@@ -12206,6 +12208,8 @@ const CONTROLS: Control[] = [
   { kind: 'buttons', buttons: [['Back to the scene', () => {
     setMood({});
   }]], show: () => MACROS.some(([k]) => Math.abs(settings[k] - 0.5) > 0.01) },
+  { kind: 'buttons', buttons: [['Keyframe the macros', () => openSection('anim')]] },
+  { kind: 'note', text: 'Snapshots keyframe all five at once: pick a mood, take a snapshot, pick another, take the next, then Play.' },
   { kind: 'section', id: 'play', label: 'Field knobs', tab: 'presets',
     about: 'Knobs along the bottom edge (up to eight from each scene) and the mouse wheel: turn settings with the menu closed.',
     summary: () => (!settings.playOn ? 'off' : knobPicks().length ? `your ${knobPicks().length} picked knobs${knobPicks().some(knobLive) ? '' : ' (none in this scene)'}` : settings.knobsFollow && settings.knobsScene ? 'the scene\'s knobs' : (knobSetName() ?? 'own mix')),
@@ -12226,11 +12230,17 @@ const CONTROLS: Control[] = [
   { kind: 'knobsmore' },
   { kind: 'note', text: 'Knobs A–E (and any you add) sit along the bottom of the field, left to right: slide a thumb up or right over one to turn it up (down or left turns it down), or hover the bottom edge to see them all. With a mouse: wheel = A, ⇧⌘ + wheel = B, ⇧⌥ + wheel = C, ⇧ + wheel = D, ⌥ + wheel = E (Ctrl or Alt on Windows).' },
   { kind: 'section', id: 'anim', label: 'Moving settings', tab: 'presets',
-    about: 'Settings that move by themselves in time with the music: a swing around the knob, or keyframes you place or record.',
+    about: 'Settings that move by themselves in time with the music: ready-made moves (several at once add up), snapshots of the whole scene, or a swing or keyframes on one knob.',
     summary: () => {
       const n = Object.keys(parseAnim(settings.anim)).length;
-      return n ? `${n} moving` : 'none';
+      const mv = movesOn();
+      return [mv.length === 1 ? moveName(mv[0][0]) : mv.length ? `${mv.length} moves` : '', snapDraft.playing ? `${snapDraft.snaps.length} snapshots` : '', n ? `${n} moving` : 'none'].filter(Boolean).join(' · ');
     } },
+  { kind: 'sub', label: 'Moves' },
+  { kind: 'animmoves' },
+  { kind: 'sub', label: 'Snapshots' },
+  { kind: 'animsnaps' },
+  { kind: 'sub', label: 'Moving now' },
   { kind: 'animlist' },
   { kind: 'section', about: 'What your finger, two fingers and the mouse do on the field.', id: 'pointer', label: 'Touch & gestures', tab: 'presets', lock: ['pointerMode', 'radius', 'force', 'click', 'clickForce'],
     power: { on: () => hasPointer() || hasClick(), off: { pointerMode: 'none', click: 'none' }, start: { pointerMode: 'repel', click: 'ripple' } },
@@ -18598,6 +18608,14 @@ function renderControls() {
       conditional.push([el, () => settings.obstacles !== 'none']);
       continue;
     }
+    if (ctl.kind === 'animmoves') {
+      searchItem(body, renderMoves(), 'moves animate motion breathe pulse heartbeat gather build drop sweep drift stutter sway day night');
+      continue;
+    }
+    if (ctl.kind === 'animsnaps') {
+      searchItem(body, renderSnaps(), 'snapshots keyframes whole scene capture morph many settings at once macros');
+      continue;
+    }
     if (ctl.kind === 'animlist') {
       searchItem(body, renderAnimList(), 'animate moving settings keyframes swing lfo automation record');
       continue;
@@ -19177,7 +19195,7 @@ const DECK_WITH_CARD = new Set<string>(['obsShow', 'obsPlace', 'showWells']);
 // Deck filters (Colour, Light, …): the picked ones, and every setting in them.
 const ovLens = new Set<string>();
 // 'moving' is the Animated chip: every setting with a swing or keyframes.
-const lensKeys = () => new Set([...LENSES.filter(([id]) => ovLens.has(id)).flatMap(([, , keys]) => keys), ...(ovLens.has('moving') ? Object.keys(animMap()) : [])]);
+const lensKeys = () => new Set([...LENSES.filter(([id]) => ovLens.has(id)).flatMap(([, , keys]) => keys), ...(ovLens.has('moving') ? [...Object.keys(animMap()), ...Object.keys(moveTracks())] : [])]);
 function rackPlanOf(src: RackSrc) {
   const base = src.base ?? (DEFAULTS as unknown as Record<string, unknown>);
   const S = new Proxy({}, { get: (_, k) => src.get(k as keyof Settings) }) as Record<string, unknown>;
@@ -19754,8 +19772,20 @@ function rangeCtl(k: string) {
 }
 const canAnimate = (k: string) => !!rangeCtl(k) && !ANIM_NO.has(k);
 const animMap = () => parseAnim(settings.anim);
-const animBpm = () => (reacting() && audio.levels.bpm > 0 ? audio.levels.bpm : tl.bpm || 120);
-const animClock = () => `${Math.round(animBpm())} BPM · ${reacting() && audio.levels.bpm > 0 ? 'from the music' : 'set tempo'}`;
+// Where the beat comes from: the Sound page's song while it plays (even with
+// no reaction switched on), else music heard on the mic or a file, else the
+// set tempo (also when the Timeline's Clock is set to the tempo).
+const animSound = () => !!snd && sndOn && snd.running && audio.source === 'off' && !paused;
+function animSrc(): 'tempo' | 'sound' | 'music' {
+  if (tl.clock === 'tempo') return 'tempo';
+  if (animSound()) return 'sound';
+  return reacting() && audio.levels.bpm > 0 ? 'music' : 'tempo';
+}
+const animBpm = () => {
+  const s = animSrc();
+  return s === 'sound' ? snd!.bpmNow : s === 'music' ? audio.levels.bpm : tl.bpm || 120;
+};
+const animClock = () => `${Math.round(animBpm())} BPM · ${{ sound: 'from the Sound page', music: 'from the music', tempo: 'set tempo' }[animSrc()]}`;
 // The knob value under a moving setting (what a knob turn starts from).
 function animKnob(k: string, v: number) {
   return k in animBase && Math.abs(v - animWrote[k]) < 1e-9 ? animBase[k] : v;
@@ -19805,13 +19835,14 @@ function animTick(rawMs: number) {
       else showToast('Move recorded · it loops now');
     }
   }
+  const mv = moveTracks();
   for (const k of Object.keys(animBase)) {
-    if (map[k] || animRec?.live.has(k)) continue;
+    if (map[k] || mv[k] || animRec?.live.has(k)) continue;
     if (Math.abs(S[k] - animWrote[k]) < 1e-9) S[k] = animBase[k];
     delete animBase[k];
     delete animWrote[k];
   }
-  for (const k in map) {
+  for (const k of new Set([...Object.keys(map), ...Object.keys(mv)])) {
     if (animRec?.live.has(k)) continue;
     const c = rangeCtl(k);
     const cur = S[k];
@@ -19819,7 +19850,10 @@ function animTick(rawMs: number) {
     if (!(k in animWrote) || Math.abs(cur - animWrote[k]) > 1e-9) animBase[k] = cur;
     const base = animBase[k];
     const span = c.max - c.min;
-    let v = animFrozen ? base : base + animOffset(map[k], animBeat) * span;
+    // Its own swing or keyframes, plus every move playing on it, added up.
+    let off = map[k] ? animOffset(map[k], animBeat) : 0;
+    for (const a of mv[k] ?? []) off += animOffset(a, animBeat);
+    let v = animFrozen ? base : base + off * span;
     if (ANIM_WRAP.has(k)) v = c.min + ((((v - c.min) % span) + span) % span);
     else v = Math.min(c.max, Math.max(c.min, v));
     if (c.step >= 1) v = Math.round(v);
@@ -21586,6 +21620,410 @@ function renderMediaPick(): HTMLElement {
   return row;
 }
 
+// Settings a move or a snapshot may take: a number knob that can move, that
+// this scene shows (its card on, its row not hidden).
+let keySection: Map<string, Extract<Control, { kind: 'section' }>> | null = null;
+function animUsable(k: string) {
+  const c = rangeCtl(k);
+  if (!c || !canAnimate(k) || (c.show && !c.show())) return false;
+  if (!keySection) {
+    keySection = new Map();
+    let sec: Extract<Control, { kind: 'section' }> | null = null;
+    for (const x of CONTROLS) {
+      if (x.kind === 'section') sec = x;
+      else if (sec && x.kind === 'range' && !keySection.has(x.key)) keySection.set(x.key, sec);
+    }
+  }
+  const sec = keySection.get(k);
+  return !sec?.power || sec.power.on();
+}
+const sameAnim = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// Write some animations over the current ones, taking away what an earlier
+// write put there (if nothing has changed it since).
+function animSwap(was: AnimMap, now: AnimMap, back: AnimMap = {}) {
+  const m = { ...animMap() };
+  for (const k of Object.keys(was)) if (sameAnim(m[k], was[k])) delete m[k];
+  Object.assign(m, back, now);
+  set('anim', formatAnim(m) as never);
+}
+
+// Moves playing together: each keeps its own loops, apart from the settings'
+// own animations, and animTick adds them all on top of the knob. A setting
+// two moves share gets both.
+type MoveOn = [string, number];
+function movesOn(): MoveOn[] {
+  try {
+    const v = settings.moves ? JSON.parse(settings.moves) : [];
+    return Array.isArray(v) ? v.filter((x): x is MoveOn => Array.isArray(x) && MOVES.some((m) => m.id === x[0]) && typeof x[1] === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+const setMoves = (list: MoveOn[]) => set('moves', (list.length ? JSON.stringify(list) : '') as never);
+// Each setting's move loops. Which settings a move takes depends on the scene
+// (a card switched on, a row shown), so this is worked out again every half second.
+let moveCache = { sig: '', at: 0, tracks: {} as Record<string, Anim[]> };
+function moveTracks(): Record<string, Anim[]> {
+  const now = performance.now();
+  if (settings.moves === moveCache.sig && now - moveCache.at < 500) return moveCache.tracks;
+  const tracks: Record<string, Anim[]> = {};
+  for (const [id, amount] of movesOn()) {
+    const def = MOVES.find((m) => m.id === id)!;
+    for (const [k, a] of Object.entries(moveAnims(def, amount, animUsable))) (tracks[k] ??= []).push(a);
+  }
+  moveCache = { sig: settings.moves, at: now, tracks };
+  return tracks;
+}
+const moveName = (id: string) => MOVES.find((m) => m.id === id)?.name ?? id;
+let moveGroup: MoveGroup = 'beat';
+function renderMoves(): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'anim-moves';
+  const tabs = document.createElement('div');
+  tabs.className = 'mtabs move-groups';
+  tabs.setAttribute('role', 'tablist');
+  const chips = document.createElement('div');
+  chips.className = 'anim-chips';
+  const listLbl = document.createElement('div');
+  listLbl.className = 'moves-lbl';
+  listLbl.textContent = 'Playing together';
+  const list = document.createElement('div');
+  list.className = 'moves-on';
+  const foot = document.createElement('small');
+  foot.className = 'anim-foot';
+  let listSig = '';
+  // The playing list is rebuilt only when moves come or go, not while an
+  // Amount slider drags.
+  const drawList = (on: MoveOn[]) => {
+    const sig = on.map(([id]) => id).join();
+    if (sig === listSig) return;
+    listSig = sig;
+    list.innerHTML = '';
+    for (const [id] of on) {
+      const def = MOVES.find((m) => m.id === id)!;
+      const row = document.createElement('div');
+      row.className = 'move-row';
+      const name = document.createElement('div');
+      name.className = 'move-name';
+      name.innerHTML = '<b></b><small></small>';
+      name.querySelector('b')!.textContent = def.name;
+      name.querySelector('small')!.textContent = MOVE_GROUPS.find(([g]) => g === def.group)![1];
+      name.title = def.about;
+      const amt = stdRange({ kind: 'range', key: `move-${id}` as keyof Settings, label: 'Amount', min: 0.1, max: 2, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
+        valSrc(() => movesOn().find((x) => x[0] === id)?.[1] ?? 1, (v) => setMoves(movesOn().map((x) => (x[0] === id ? [id, Number(v)] : x)))), () => 1);
+      amt.update();
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'anim-x';
+      x.textContent = '✕';
+      x.setAttribute('aria-label', `Stop ${def.name}`);
+      x.addEventListener('click', () => {
+        setMoves(movesOn().filter((m) => m[0] !== id));
+        paint();
+      });
+      row.append(name, amt.el, x);
+      list.append(row);
+    }
+  };
+  const paint = () => {
+    const on = movesOn();
+    const ids = new Set(on.map(([id]) => id));
+    const live = new Set(MOVES.filter((m) => ids.has(m.id)).map((m) => m.group));
+    for (const b of tabs.querySelectorAll<HTMLButtonElement>('button')) {
+      const sel = b.dataset.g === moveGroup;
+      b.classList.toggle('on', sel);
+      b.classList.toggle('live', live.has(b.dataset.g as MoveGroup));
+      b.setAttribute('aria-selected', String(sel));
+    }
+    for (const b of chips.querySelectorAll<HTMLButtonElement>('button')) {
+      const def = MOVES.find((m) => m.id === b.dataset.id)!;
+      b.hidden = def.group !== moveGroup;
+      b.classList.toggle('on', ids.has(def.id));
+      b.setAttribute('aria-pressed', String(ids.has(def.id)));
+    }
+    drawList(on);
+    listLbl.hidden = !on.length;
+    foot.textContent = on.length ? 'Tap a move to add it, tap again to take it off. Where moves share a setting they add up.' : 'Tap moves to set several settings moving together, in time with the music. Add as many as you like.';
+  };
+  for (const [g, label] of MOVE_GROUPS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.g = g;
+    b.setAttribute('role', 'tab');
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      moveGroup = g;
+      paint();
+    });
+    tabs.append(b);
+  }
+  for (const def of MOVES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.id = def.id;
+    b.textContent = def.name;
+    b.title = def.about;
+    b.addEventListener('click', () => {
+      const on = movesOn();
+      setMoves(on.some((m) => m[0] === def.id) ? on.filter((m) => m[0] !== def.id) : [...on, [def.id, 1]]);
+      if (!on.some((m) => m[0] === def.id)) showToast(`${def.name}: ${def.about}`);
+      paint();
+    });
+    chips.append(b);
+  }
+  box.append(tabs, chips, listLbl, list, foot);
+  paint();
+  let sig = settings.moves;
+  const timer = window.setInterval(() => {
+    if (!box.isConnected) return clearInterval(timer);
+    if (settings.moves !== sig) {
+      sig = settings.moves;
+      paint();
+    }
+  }, 400);
+  return box;
+}
+
+// Snapshots: keyframes for the whole scene at once. Add one, change anything
+// (macros included), add the next; Play loops through them in time.
+type SnapDraft = { scene: unknown; snaps: Record<string, number>[]; sel: number; bars: number; e: Ease; hold: number; playing: AnimMap | null; back: AnimMap };
+const snapDraft: SnapDraft = { scene: null, snaps: [], sel: -1, bars: 4, e: 'smooth', hold: 0.4, playing: null, back: {} };
+function snapTake(): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const c of CONTROLS) {
+    if (c.kind !== 'range' || !canAnimate(c.key)) continue;
+    const v = settings[c.key];
+    if (typeof v === 'number') out[c.key] = animKnob(c.key, v);
+  }
+  return out;
+}
+// A different scene came in: the snapshots were of the old one.
+function snapCheck() {
+  if (snapDraft.snaps.length && snapDraft.scene !== sceneBase) {
+    snapDraft.snaps = [];
+    snapDraft.sel = -1;
+    snapDraft.playing = null;
+    snapDraft.back = {};
+  }
+  if (snapDraft.playing && Object.keys(snapDraft.playing).some((k) => !sameAnim(animMap()[k], snapDraft.playing![k]))) {
+    snapDraft.playing = null;
+    snapDraft.back = {};
+  }
+}
+// Put the field at one snapshot's values (only the settings that differ).
+function snapLoad(i: number) {
+  const s = snapDraft.snaps[i];
+  if (!s) return;
+  const S = settings as unknown as Record<string, number>;
+  const keys = new Set<keyof Settings>();
+  for (const [k, v] of Object.entries(s)) {
+    if (Math.abs(animKnob(k, S[k]) - v) < 1e-9) continue;
+    S[k] = v;
+    keys.add(k as keyof Settings);
+  }
+  if (keys.size) changed(keys);
+}
+function snapStop() {
+  if (!snapDraft.playing) return;
+  animSwap(snapDraft.playing, {}, snapDraft.back);
+  snapDraft.playing = null;
+  snapDraft.back = {};
+}
+function snapPlay() {
+  const was = snapDraft.playing ?? {};
+  const { anims, base } = snapAnims(snapDraft.snaps, (k) => {
+    const c = rangeCtl(k)!;
+    return c.max - c.min;
+  }, snapDraft.bars, snapDraft.e, snapDraft.hold);
+  if (!Object.keys(anims).length) {
+    showToast('The snapshots are all the same: change something between them');
+    return false;
+  }
+  // What these settings did before (a move, the scene's own animation) comes back on Stop.
+  const m = animMap();
+  const back: AnimMap = snapDraft.playing ? snapDraft.back : {};
+  for (const k of Object.keys(anims)) if (m[k] && !(k in was) && !(k in back)) back[k] = m[k];
+  const S = settings as unknown as Record<string, number>;
+  for (const [k, v] of Object.entries(base)) S[k] = v;
+  animSwap(was, anims);
+  snapDraft.playing = anims;
+  snapDraft.back = back;
+  snapDraft.sel = -1;
+  return true;
+}
+function renderSnaps(): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'anim-snaps';
+  const holdSl = stdRange({ kind: 'range', key: 'snapHold' as keyof Settings, label: 'Hold', min: 0, max: 0.9, step: 0.05, format: (v) => (v === 0 ? 'keeps gliding' : `${Math.round(v * 100)}% still`) },
+    valSrc(() => snapDraft.hold, (v) => {
+      snapDraft.hold = Number(v);
+      if (snapDraft.playing) snapPlay();
+    }), () => 0.4);
+  const draw = () => {
+    snapCheck();
+    for (const el of [...box.children]) if (el !== holdSl.el) el.remove();
+    holdSl.el.remove();
+    const d = snapDraft;
+    const n = d.snaps.length;
+    const row = document.createElement('div');
+    row.className = 'anim-chips snap-row';
+    d.snaps.forEach((_, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'snap-chip';
+      b.innerHTML = `<i aria-hidden="true">◆</i>${i + 1}`;
+      b.setAttribute('aria-label', `Snapshot ${i + 1}: go to it`);
+      const on = d.sel === i;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+      b.addEventListener('click', () => {
+        snapStop();
+        d.sel = i;
+        snapLoad(i);
+        draw();
+      });
+      row.append(b);
+    });
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'snap-add';
+    const editing = d.sel >= 0 && !d.playing;
+    const keep = (at: number) => {
+      const s = snapTake();
+      if (at < d.snaps.length) d.snaps[at] = s;
+      else d.snaps.push(s);
+      const changes = d.snaps.length > 1 ? Object.keys(s).filter((k) => d.snaps.some((o) => Math.abs((o[k] ?? s[k]) - s[k]) > 1e-9)).length : 0;
+      showToast(at < n ? `Snapshot ${at + 1} updated` : d.snaps.length === 1 ? 'Snapshot 1 kept. Change anything, then add the next' : `Snapshot ${d.snaps.length} kept · ${changes} setting${changes === 1 ? '' : 's'} differ`);
+      draw();
+    };
+    add.textContent = n ? '+ Add' : '◆ Take a snapshot';
+    add.title = 'Keep every setting as it is now';
+    add.addEventListener('click', () => {
+      if (d.playing) {
+        // Stop where the loop ends, so the next one starts from the last.
+        snapStop();
+        snapLoad(n - 1);
+      }
+      if (!n) d.scene = sceneBase;
+      d.sel = -1;
+      keep(d.snaps.length);
+    });
+    row.append(add);
+    box.append(row);
+    const hint = document.createElement('small');
+    hint.className = 'anim-foot';
+    if (!n) hint.textContent = 'Keyframes for many settings at once. Take a snapshot, change anything (the macros too), take the next, then Play loops through them.';
+    else if (d.playing) hint.textContent = `Playing ${n} snapshots · ${Object.keys(d.playing).length} settings move. Tap a snapshot to stop there and change it.`;
+    else if (n === 1) hint.textContent = 'Now change anything, then + Add.';
+    else hint.textContent = editing ? `On snapshot ${d.sel + 1}: change anything, then Update ${d.sel + 1}. Or + Add a new one, or Play.` : 'Change anything and + Add another, or Play to loop through them in time with the music.';
+    if (n >= 2) {
+      const lab = (text: string, el: HTMLElement) => {
+        const w = document.createElement('div');
+        w.className = 'anim-field';
+        const s = document.createElement('span');
+        s.textContent = text;
+        w.append(s, el);
+        return w;
+      };
+      const chipRow = <T,>(items: [T, string][], on: (v: T) => boolean, pick: (v: T) => void) => {
+        const r = document.createElement('div');
+        r.className = 'anim-chips';
+        for (const [v, label] of items) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = label;
+          b.classList.toggle('on', on(v));
+          b.setAttribute('aria-pressed', String(on(v)));
+          b.addEventListener('click', () => {
+            pick(v);
+            if (d.playing) snapPlay();
+            draw();
+          });
+          r.append(b);
+        }
+        return r;
+      };
+      box.append(lab('One loop', chipRow<number>(CYCLES.filter((x) => x >= 1).map((x) => [x, cycleLabel(x)]), (v) => v === d.bars, (v) => (d.bars = v))));
+      box.append(lab('Between snapshots', chipRow<Ease>(EASES, (v) => v === d.e, (v) => (d.e = v))));
+      if (d.e !== 'step') {
+        holdSl.update();
+        box.append(holdSl.el);
+      }
+    }
+    box.append(hint);
+    if (n) {
+      const acts = document.createElement('div');
+      acts.className = 'anim-acts';
+      if (n >= 2) {
+        const play = document.createElement('button');
+        play.type = 'button';
+        play.className = d.playing ? 'on' : '';
+        play.textContent = d.playing ? '■ Stop' : '▶ Play';
+        play.addEventListener('click', () => {
+          if (d.playing) {
+            snapStop();
+            snapLoad(0);
+            d.sel = 0;
+          } else snapPlay();
+          draw();
+        });
+        acts.append(play);
+      }
+      if (editing) {
+        const up = document.createElement('button');
+        up.type = 'button';
+        up.textContent = `Update ${d.sel + 1}`;
+        up.title = `Snapshot ${d.sel + 1} becomes the settings as they are now`;
+        up.addEventListener('click', () => keep(d.sel));
+        acts.append(up);
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.textContent = `Remove ${d.sel + 1}`;
+        del.addEventListener('click', () => {
+          d.snaps.splice(d.sel, 1);
+          d.sel = Math.min(d.sel, d.snaps.length - 1);
+          if (d.sel >= 0) snapLoad(d.sel);
+          draw();
+        });
+        acts.append(del);
+      }
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.textContent = d.playing ? 'Keep and clear' : 'Clear';
+      clear.title = d.playing ? 'Keep the keyframes playing and start new snapshots' : 'Forget these snapshots';
+      clear.addEventListener('click', () => {
+        d.snaps = [];
+        d.sel = -1;
+        d.playing = null;
+        d.back = {};
+        draw();
+      });
+      acts.append(clear);
+      box.append(acts);
+    }
+  };
+  draw();
+  // While it plays, the snapshot the loop is at lights up.
+  const beatTimer = window.setInterval(() => {
+    if (!box.isConnected) return clearInterval(beatTimer);
+    const pl = snapDraft.playing;
+    const a = pl && Object.values(pl)[0];
+    const at = a ? Math.floor(animPhase(a, animBeat) * snapDraft.snaps.length) : -1;
+    box.querySelectorAll<HTMLElement>('.snap-chip').forEach((b, i) => b.classList.toggle('now', i === at));
+  }, 100);
+  let sig = '';
+  const timer = window.setInterval(() => {
+    if (!box.isConnected) return clearInterval(timer);
+    if (settings.anim === sig) return;
+    sig = settings.anim;
+    const st = () => `${!!snapDraft.playing}|${snapDraft.snaps.length}`;
+    const was = st();
+    snapCheck();
+    if (was !== st()) draw();
+  }, 500);
+  return box;
+}
+
 function renderAnimList(): HTMLElement {
   const box = document.createElement('div');
   box.className = 'anim-list';
@@ -21612,10 +22050,39 @@ function renderAnimList(): HTMLElement {
       requestAnimationFrame(tickClock);
     };
     requestAnimationFrame(tickClock);
+    // The set tempo, right here (the same one as the Timeline's): used when no song is playing.
+    const tempo = stdRange({ kind: 'range', key: 'tlBpm' as keyof Settings, label: 'Set tempo', min: 50, max: 200, step: 1, format: (v) => `${Math.round(v)} BPM` },
+      valSrc(() => tl.bpm, (v) => {
+        tl.bpm = Math.max(50, Math.min(200, Math.round(Number(v)) || 120));
+        tlSave(false);
+        tempo.update();
+      }), () => 120);
+    tempo.update();
+    const tap = document.createElement('button');
+    tap.type = 'button';
+    tap.className = 'anim-tap';
+    tap.textContent = 'Tap';
+    tap.title = 'Tap along to set the tempo';
+    tap.addEventListener('click', () => {
+      tapTempo();
+      tempo.update();
+    });
+    const trow = document.createElement('div');
+    trow.className = 'anim-tempo';
+    trow.append(tempo.el, tap);
+    trow.hidden = animSrc() !== 'tempo';
+    const syncTempo = () => {
+      if (!trow.isConnected) return;
+      trow.hidden = animSrc() !== 'tempo';
+      window.setTimeout(syncTempo, 500);
+    };
+    window.setTimeout(syncTempo, 500);
+    box.append(trow);
     if (!keys.length) {
       const p = document.createElement('p');
       p.className = 'anim-empty';
-      p.textContent = matchMedia('(pointer: coarse)').matches ? 'Nothing is moving. Tap a knob, then Swing or Keyframes.' : 'Nothing is moving. Click ∿ on any knob (hover it), then Swing or Keyframes.';
+      const lead = movesOn().length ? 'No single setting has its own move.' : 'Nothing is moving.';
+      p.textContent = matchMedia('(pointer: coarse)').matches ? `${lead} Tap a knob, then Swing or Keyframes.` : `${lead} Click ∿ on any knob (hover it), then Swing or Keyframes.`;
       box.append(p);
       return;
     }
@@ -21659,7 +22126,10 @@ function renderAnimList(): HTMLElement {
     const stop = document.createElement('button');
     stop.type = 'button';
     stop.textContent = 'Stop all';
-    stop.addEventListener('click', () => set('anim', '' as never));
+    stop.addEventListener('click', () => {
+      set('anim', '' as never);
+      set('moves', '' as never);
+    });
     acts.append(fr, stop);
     box.append(acts);
   };
