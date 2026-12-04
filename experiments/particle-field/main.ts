@@ -301,6 +301,7 @@ function resNote(ms: number) {
   }
 }
 let lastLight = false;
+const RES_EMIT: Record<string, number> = { none: 0, point: 1, pointer: 2, line: 3, circle: 4, ring: 5, edges: 6 };
 const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles']);
 const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10 };
 // The look can be drawn from the GPU's copy: one of these styles, added
@@ -310,7 +311,9 @@ function resLook() {
   if (!glr || !glOnly || !RES_STYLES.has(S.render) || !S.glow || lastLight) return false;
   if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
   if (S.render === 'bubbles' && S.lifespan > 0) return false;
-  if (S.depth > 0 || lightOn || !(S.colorBy in RES_COLOR)) return false;
+  if (S.depth > 0 || lightOn) return false;
+  // Image colours only differ from the palette's with an image shape.
+  if (!(S.colorBy in RES_COLOR) && !(S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image'))) return false;
   if (S.predLook === 'bigger' && huntersNow() > 0) return false;
   return true;
 }
@@ -327,14 +330,15 @@ function resEnter() {
     A[q] = hx[i];
     A[q + 1] = hy[i];
     A[q + 2] = pz[i];
-    A[q + 3] = dead[i] ? 2 : 0;
+    A[q + 3] = 0;
     C[q] = age[i];
     C[q + 1] = span[i];
     C[q + 2] = tone[i];
     C[q + 3] = rnd[i];
     G[q] = gl[i];
     G[q + 1] = gone[i];
-    G[q + 2] = G[q + 3] = 0;
+    G[q + 2] = dead[i] ? 1 : 0;
+    G[q + 3] = 0;
   }
   if (!gpuSim.enter(n)) return false;
   resN = n;
@@ -362,8 +366,9 @@ function simSync() {
   } else if (now - resEnteredAt > 10000) resHoldMs = 1000;
   const m = Math.min(resN, n);
   if (!gpuSim.pull(resN)) return;
-  const S = gpuSim.S, C = gpuSim.C;
+  const S = gpuSim.S, C = gpuSim.C, G = gpuSim.G;
   for (let i = 0, q = 0; i < m; i++, q += 4) {
+    dead[i] = G[q + 2] > 0.5 ? 1 : 0;
     px[i] = ox[i] = S[q];
     py[i] = oy[i] = S[q + 1];
     vx[i] = S[q + 2];
@@ -1836,7 +1841,12 @@ function step(dt: number) {
   }
   // Children's slots first, so the emitter only launches parents.
   syncKids();
-  runEmitter(dt, on && A.beat);
+  // Resident particles are born on the GPU (see below); others here as always.
+  let births = emitCount(dt, on && A.beat);
+  if (!gpuSim.resident && births) {
+    emitMany(births);
+    births = 0;
+  }
   spawnTick(dt, on && A.beat);
   const deathKids = S.spawnOn === 'death' ? S.spawnCount : 0;
   const hitKids = S.spawnOn === 'hit';
@@ -1903,8 +1913,8 @@ function step(dt: number) {
   // Resident: nothing here needs the CPU to touch each particle, so they
   // stay on the GPU between frames and are drawn from there (no copy back).
   const resGo =
-    simElig && resWanted() && !emitting && hitW === 'none' && !ob && !stones.length && !swarm && !sticky && !(kidTo > kidFrom) &&
-    !(deathKids && lifeOn) && !(sndOn && (settings.edges === 'bounce' || settings.sndHitFrom === 'edge')) && !(settings.edges === 'enter' && flow > 0);
+    simElig && resWanted() && hitW === 'none' && !ob && !stones.length && !swarm && !sticky && !(kidTo > kidFrom) &&
+    !(deathKids && lifeOn) && !(sndOn && (settings.edges === 'bounce' || settings.sndHitFrom === 'edge'));
   if (resGo && (gpuSim.resident ? resN === n : resEnter())) {
     let renewP = 0;
     if (settings.renew > 0 && !lifeOn && !emitting && settings.shape === 'none' && n > 0) {
@@ -1924,17 +1934,28 @@ function step(dt: number) {
       }
       gpuSim.homes(n);
     }
-    gpuSim.step(n, { ...simF(), life: settings.lifespan * 60, swallow: settings.shape === 'none' && !emitting, coast }, {
-      edge: settings.edges === 'bounce' ? 1 : 0,
+    const S2 = settings;
+    gpuSim.step(n, { ...simF(), life: S2.lifespan * 60, swallow: S2.shape === 'none' && !emitting, coast }, {
+      edge: S2.edges === 'bounce' ? 1 : 0,
+      enter: S2.edges === 'enter' && flow > 0,
       lifeOn,
       renewP,
       fadeIn: FADE_IN,
       fadeOut: FADE_OUT,
-      launch: [settings.launchSpeed, (settings.launchDir / 180) * Math.PI, (settings.launchSpread / 360) * Math.PI * 2],
+      launch: [S2.launchSpeed, (S2.launchDir / 180) * Math.PI, (S2.launchSpread / 360) * Math.PI * 2],
+      emit: RES_EMIT[S2.emitter] ?? 0,
+      emitOut: S2.emitOut,
+      emitXY: [S2.emitX * w, S2.emitY * h],
+      emitR: S2.emitSize,
+      emitAng: (S2.emitAngle / 180) * Math.PI,
+      camA,
+      ptrAt: [pointer.x, pointer.y, pointer.x > -1e3 ? 1 : 0],
+      births,
     });
     return;
   }
   simSync();
+  if (births) emitMany(births);
   // Keep fresh: mark a trickle of particles to fade out and start over, so
   // flows and forces can't pull the whole field into a few lines for good.
   if (settings.renew > 0 && !lifeOn && !emitting && settings.shape === 'none' && n > 0) {
@@ -6437,21 +6458,23 @@ function emitMany(k: number) {
   }
 }
 
-function runEmitter(dt: number, beat: boolean) {
+// How many the emitter launches this frame.
+function emitCount(dt: number, beat: boolean) {
   const S = settings;
-  if (S.emitter === 'none') return;
+  if (S.emitter === 'none') return 0;
   if (S.emitMode === 'steady') {
     emitAcc += emitN() * S.emitRate * macro.emit * (dt / 60);
     const k = Math.floor(emitAcc);
     emitAcc -= k;
-    emitMany(k);
+    return k;
   } else if (S.emitMode === 'burst') {
     burstClock += dt / 60;
     if (burstClock >= S.burstEvery) {
       burstClock = 0;
-      emitMany(Math.round(Math.max(1, emitN() * S.burstSize)));
+      return Math.round(Math.max(1, emitN() * S.burstSize));
     }
-  } else if (beat) emitMany(Math.round(Math.max(1, emitN() * S.burstSize)));
+  } else if (beat) return Math.round(Math.max(1, emitN() * S.burstSize));
+  return 0;
 }
 
 // Switching the emitter on empties the screen so it fills from the emitter;
@@ -27628,4 +27651,3 @@ if (FEED && !TOP_LAYER) {
   });
   setTimeout(() => shuffleSound(true), 300);
 }
-

@@ -90,6 +90,25 @@ export const SIM_MAX_HANDS = 48;
 export const SIM_MAX_PINCH = 8;
 export const SIM_MAX_SWEEP = 8;
 export const SIM_MAX_PULL = 8;
+/** What a resident step needs besides the forces. */
+export type ResStep = {
+  edge: number;
+  enter: boolean;
+  lifeOn: boolean;
+  renewP: number;
+  fadeIn: number;
+  fadeOut: number;
+  launch: [number, number, number];
+  /** Emitter: 0 none, 1 point, 2 pointer, 3 line, 4 circle, 5 ring, 6 edges. */
+  emit: number;
+  emitOut: boolean;
+  emitXY: [number, number];
+  emitR: number;
+  emitAng: number;
+  camA: number;
+  ptrAt: [number, number, number];
+  births: number;
+};
 /** A resting particle that stayed put comes back with this speed (it's really 0). */
 export const SIM_STAYED = 1e30;
 
@@ -337,13 +356,18 @@ void main(){
   o = simMove(i, p, v, A, B, st, C) ? vec4(p, v) : vec4(p, 1e30, 0.); // 1e30: SIM_STAYED
 }
 #else
-// Resident: the particles live here between frames. Their age moves on,
-// the forces and the move run, then the edges (wrap or bounce).
+// Resident: the particles live here between frames. Births from the
+// emitter, ageing, keep fresh and lifespans, the forces and the move, then
+// the edges: the CPU step's per-particle work, in its order.
 layout(location = 1) out vec4 o1;
-uniform sampler2D uC;
-uniform int uEdge, uLifeOn;
-uniform float uRenewP, uFadeIn, uFadeOut;
+layout(location = 2) out vec4 o2;
+uniform sampler2D uC, uG;
+uniform int uEdge, uLifeOn, uEmit, uEmitOut, uEnter;
+uniform float uRenewP, uFadeIn, uFadeOut, uEmitR, uEmitAng, uCamA;
+uniform vec2 uEmitP; // chance of being born: waiting, or (more births than waiting) alive
+uniform vec2 uEmitXY;
 uniform vec3 uLaunch; // speed, direction, spread (radians)
+uniform vec3 uPtrAt; // x, y, on (for the pointer emitter)
 // launch(): a gentle random drift, plus the Launch settings.
 vec2 launchV(inout uint st){
   vec2 v = (vec2(rnd(st), rnd(st)) - .5) * .4;
@@ -352,42 +376,124 @@ vec2 launchV(inout uint st){
   float sp = uLaunch.x * (.6 + rnd(st) * .8);
   return v + vec2(cos(a), sin(a)) * sp;
 }
+// rebirth(): a new life.
+void rebirth(inout vec4 C, inout uint st){
+  C.x = 0.;
+  C.w = rnd(st);
+  C.y = uLife > 0. ? uLife * (.5 + rnd(st)) : 0.;
+}
+// emitOne(): where the emitter puts a newborn, and which way is out.
+void emitAt(inout vec2 p, inout vec2 v, inout vec4 C, inout uint st){
+  vec2 q = uEmitXY, nn = vec2(0.);
+  float a = rnd(st) * 6.28318531;
+  if (uEmit == 1) { nn = vec2(cos(a), sin(a)); q += nn * 2.; }
+  else if (uEmit == 2) { q = uPtrAt.z > .5 ? uPtrAt.xy : uView * .5; nn = vec2(cos(a), sin(a)); }
+  else if (uEmit == 3) {
+    float u = (rnd(st) - .5) * 2. * uEmitR;
+    q += vec2(cos(uEmitAng), sin(uEmitAng)) * u;
+    float side = rnd(st) < .5 ? -1. : 1.;
+    nn = vec2(-sin(uEmitAng), cos(uEmitAng)) * side;
+  } else if (uEmit == 4 || uEmit == 5) {
+    float rr = uEmit == 5 ? uEmitR : uEmitR * sqrt(rnd(st));
+    nn = vec2(cos(a), sin(a));
+    q += nn * rr;
+  } else if (uEmit == 6) {
+    for (int k = 0; k < 8; k++) {
+      int side = int(rnd(st) * 4.);
+      q = vec2(side == 0 ? 0. : side == 1 ? uView.x - .5 : rnd(st) * uView.x, side == 2 ? 0. : side == 3 ? uView.y - .5 : rnd(st) * uView.y);
+      nn = vec2(side == 0 ? 1. : side == 1 ? -1. : 0., side == 2 ? 1. : side == 3 ? -1. : 0.);
+      if (uCamA == 0.) break;
+      // The screen's edge as you see it, turned back into the field.
+      float c = cos(-uCamA), sn = sin(-uCamA);
+      vec2 d = q - uView * .5;
+      q = uView * .5 + vec2(d.x * c - d.y * sn, d.x * sn + d.y * c);
+      nn = vec2(nn.x * c - nn.y * sn, nn.x * sn + nn.y * c);
+      if (q.x >= 0. && q.y >= 0. && q.x < uView.x && q.y < uView.y) break;
+    }
+    q = clamp(q, vec2(0.), uView - .5);
+  }
+  p = q;
+  rebirth(C, st);
+  C.x = uFadeIn * .7; // born visible
+  v = launchV(st);
+  if (uEmitOut == 1) {
+    float sp = (uLaunch.x > 0. ? uLaunch.x : 1.5) * (.6 + rnd(st) * .8);
+    float spread = min(uLaunch.z, 6.28318531 * .5) * (rnd(st) - .5);
+    float c = cos(spread), sn = sin(spread);
+    v = vec2(nn.x * c - nn.y * sn, nn.x * sn + nn.y * c) * sp;
+  }
+}
 void main(){
   ivec2 ip = ivec2(gl_FragCoord.xy);
   vec4 S = texelFetch(uS, ip, 0);
   vec4 A = texelFetch(uA, ip, 0);
   vec4 C = texelFetch(uC, ip, 0);
-  if (abs(A.w - 2.) < .5) { o = S; o1 = C; return; }
+  vec4 G = texelFetch(uG, ip, 0);
+  o = S; o1 = C; o2 = G;
   int i = ip.y * uSide + ip.x;
   uint st = pcg(uint(i)) ^ (uFrame * 2654435761u);
   vec2 p = S.xy, v = S.zw;
+  bool dead = G.z > .5;
+  // The emitter: waiting ones first, then (more births than waiting) the
+  // living, by chance at the CPU's count.
+  if (uEmit > 0 && rnd(st) < (dead ? uEmitP.x : uEmitP.y)) { emitAt(p, v, C, st); dead = false; G.z = 0.; }
+  if (dead) return;
   // Keep fresh: a trickle picked to fade out and start over (by chance, at
   // the CPU's rate).
   if (uRenewP > 0. && C.y <= 0. && rnd(st) < uRenewP) C.y = C.x + uFadeOut;
   C.x += uDt;
   if (uLifeOn == 1 && (C.y <= 0. || C.x >= C.y)) {
-    if (C.y > 0.) {
+    if (C.y > 0. && uEmit > 0) {
+      // Wait for the emitter.
+      G.z = 1.;
+      o1 = C; o2 = G;
+      return;
+    } else if (C.y > 0.) {
       // End of life: start again somewhere new.
       p = vec2(rnd(st), rnd(st)) * uView;
-      C.x = 0.; C.w = rnd(st); C.y = uLife * (.5 + rnd(st));
+      rebirth(C, st);
       v = launchV(st);
     } else {
       // Lifespan just switched on: stay visible, at a random point in life.
-      C.w = rnd(st); C.y = uLife * (.5 + rnd(st));
+      rebirth(C, st);
       C.x = uFadeIn + rnd(st) * max(0., C.y - uFadeIn - uFadeOut);
     }
   } else if (uLifeOn == 0 && C.y > 0. && C.x >= C.y) {
     // Faded out (keep fresh): starts again somewhere new and fades in.
     p = vec2(rnd(st), rnd(st)) * uView;
-    C.x = 0.; C.w = rnd(st); C.y = 0.;
+    rebirth(C, st);
     v = launchV(st);
   }
   if (!simMove(i, p, v, A, vec4(0.), st, C)) v = vec2(0.);
   if (p.x < 0. || p.x >= uView.x || p.y < 0. || p.y >= uView.y) {
-    if (uEdge == 1) {
+    if (uEmit > 0) {
+      // Emitted ones leave for good and wait to be emitted again.
+      G.z = 1.;
+      p = clamp(p, vec2(0.), uView - 1.);
+    } else if (uEdge == 1) {
       if (p.x < 0. || p.x >= uView.x) v.x = -v.x;
       if (p.y < 0. || p.y >= uView.y) v.y = -v.y;
       p = clamp(p, vec2(0.), uView - .5);
+    } else if (uEnter == 1) {
+      // Back in at an edge where the current flows inwards.
+      bool found = false;
+      for (int k = 0; k < 12; k++) {
+        int side = int(rnd(st) * 4.);
+        vec2 q = vec2(side == 0 ? .5 : side == 1 ? uView.x - .5 : rnd(st) * uView.x, side == 2 ? .5 : side == 3 ? uView.y - .5 : rnd(st) * uView.y);
+        vec2 f = flowAt(q);
+        float m = length(f);
+        if (m == 0.) m = 1.;
+        vec2 cs = f / m;
+        float inward = side == 0 ? cs.x : side == 1 ? -cs.x : side == 2 ? cs.y : -cs.y;
+        if (inward < .3) continue;
+        p = q;
+        v = cs * .5;
+        rebirth(C, st);
+        C.x = uFadeIn * .6;
+        found = true;
+        break;
+      }
+      if (!found) { p = vec2(rnd(st), rnd(st)) * uView; rebirth(C, st); }
     } else {
       p -= uView * floor(p / uView);
       p = mix(p, vec2(0.), vec2(greaterThanEqual(p, uView)));
@@ -395,9 +501,28 @@ void main(){
   }
   o = vec4(p, v);
   o1 = C;
+  o2 = G;
 }
 #endif
 `;
+
+// Counting the waiting (dead) particles: each lands as a point on one of
+// 1024 pixels and they add up there; the row is read back a frame later.
+const CNT_W = 1024;
+const CNT_VS = `#version 300 es
+precision highp float;
+uniform sampler2D uG;
+uniform int uSide;
+void main(){
+  int i = gl_VertexID;
+  vec4 G = texelFetch(uG, ivec2(i % uSide, i / uSide), 0);
+  gl_PointSize = 1.;
+  gl_Position = G.z > .5 ? vec4((float(i % ${CNT_W}) + .5) / ${CNT_W}. * 2. - 1., 0., 0., 1.) : vec4(2., 2., 2., 1.);
+}`;
+const CNT_FS = `#version 300 es
+precision highp float;
+out vec4 o;
+void main(){ o = vec4(1.); }`;
 
 export class GpuSim {
   /** True once the device has shown it can't do this (no float targets, a software renderer). */
@@ -437,7 +562,15 @@ export class GpuSim {
   // that take turns being read and written; homes and gl stay put.
   private rS: (WebGLTexture | null)[] = [null, null];
   private rC: (WebGLTexture | null)[] = [null, null];
-  private rG: WebGLTexture | null = null;
+  private rG: (WebGLTexture | null)[] = [null, null];
+  private cProg: WebGLProgram | null = null;
+  private cTex: WebGLTexture | null = null;
+  private cFbo: WebGLFramebuffer | null = null;
+  private cPbo: WebGLBuffer | null = null;
+  private cSync: WebGLSync | null = null;
+  private cOut = new Float32Array(CNT_W * 4);
+  /** Waiting (dead) particles, as last counted (a frame or two old). */
+  waiting = 0;
   private rFbo: (WebGLFramebuffer | null)[] = [null, null];
   private rCur = 0;
   private rSide = 0;
@@ -754,17 +887,18 @@ export class GpuSim {
     if (!this.shared || n <= 0 || !this.reserve(n)) return false;
     const gl = this.gl!;
     if (this.rSide !== this.side) {
-      for (const t of [...this.rS, ...this.rC, this.rG]) if (t) gl.deleteTexture(t);
+      for (const t of [...this.rS, ...this.rC, ...this.rG]) if (t) gl.deleteTexture(t);
       for (const f of this.rFbo) if (f) gl.deleteFramebuffer(f);
       const s = this.side;
       this.rS = [this.mkTex(s), this.mkTex(s)];
       this.rC = [this.mkTex(s), this.mkTex(s)];
-      this.rG = this.mkTex(s);
+      this.rG = [this.mkTex(s), this.mkTex(s)];
       this.rFbo = [0, 1].map((k) => {
         const f = gl.createFramebuffer()!;
         gl.bindFramebuffer(gl.FRAMEBUFFER, f);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.rS[k], 0);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.rC[k], 0);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, this.rG[k], 0);
         return f;
       });
       const okFb = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
@@ -782,9 +916,13 @@ export class GpuSim {
     this.upload(this.rS[0]!, this.S, 0, side, rows);
     this.upload(this.texA!, this.A, 1, side, rows);
     this.upload(this.rC[0]!, this.C, 3, side, rows);
-    this.upload(this.rG!, this.G, 4, side, rows);
+    this.upload(this.rG[0]!, this.G, 4, side, rows);
     done();
     this.resident = true;
+    this.waiting = 0;
+    for (let q = 2; q < n * 4; q += 4) if (this.G[q] > 0.5) this.waiting++;
+    if (this.cSync) gl.deleteSync(this.cSync);
+    this.cSync = null;
     return true;
   }
 
@@ -797,7 +935,7 @@ export class GpuSim {
   }
 
   /** One step for the resident particles, all on the GPU. */
-  step(n: number, F: SimForces, R: { edge: number; lifeOn: boolean; renewP: number; fadeIn: number; fadeOut: number; launch: [number, number, number] }) {
+  step(n: number, F: SimForces, R: ResStep) {
     if (!this.resident || n <= 0) return false;
     const gl = this.gl!;
     const done = this.state();
@@ -813,6 +951,8 @@ export class GpuSim {
     gl.bindTexture(gl.TEXTURE_2D, this.texB);
     gl.activeTexture(gl.TEXTURE3);
     gl.bindTexture(gl.TEXTURE_2D, this.rC[a]);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.rG[a]);
     gl.useProgram(this.rprog);
     this.forces(this.ru, F, side);
     const U = (k: string) => this.ru.get(k) ?? null;
@@ -822,19 +962,93 @@ export class GpuSim {
     gl.uniform1f(U('uFadeIn'), R.fadeIn);
     gl.uniform1f(U('uFadeOut'), R.fadeOut);
     gl.uniform3f(U('uLaunch'), R.launch[0], R.launch[1], R.launch[2]);
+    gl.uniform1i(U('uG'), 4);
+    gl.uniform1i(U('uEnter'), R.enter ? 1 : 0);
+    gl.uniform1i(U('uEmit'), R.emit);
+    gl.uniform1i(U('uEmitOut'), R.emitOut ? 1 : 0);
+    gl.uniform2f(U('uEmitXY'), R.emitXY[0], R.emitXY[1]);
+    gl.uniform1f(U('uEmitR'), R.emitR);
+    gl.uniform1f(U('uEmitAng'), R.emitAng);
+    gl.uniform1f(U('uCamA'), R.camA);
+    gl.uniform3f(U('uPtrAt'), R.ptrAt[0], R.ptrAt[1], R.ptrAt[2]);
+    // Births: the CPU's count this frame, spread by chance over the waiting
+    // (then, if there are more births than waiting, over the living).
+    const D = Math.min(this.waiting, n);
+    const K = R.births;
+    gl.uniform2f(U('uEmitP'), D > 0 ? Math.min(1, K / D) : 0, K > D && n > D ? Math.min(1, (K - D) / (n - D)) : 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.rFbo[b]);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
     gl.viewport(0, 0, side, rows);
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     this.rCur = b;
+    if (R.emit) this.count(n);
     done();
     return true;
   }
 
+  // Count the waiting ones (for the emitter): the last count is read if the
+  // GPU has finished it, and a new one started.
+  private count(n: number) {
+    const gl = this.gl!;
+    if (this.cSync) {
+      const st = gl.clientWaitSync(this.cSync, 0, 0);
+      if (st !== gl.ALREADY_SIGNALED && st !== gl.CONDITION_SATISFIED) return;
+      gl.deleteSync(this.cSync);
+      this.cSync = null;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.cPbo);
+      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.cOut);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      let D = 0;
+      for (let k = 0; k < CNT_W; k++) D += this.cOut[k * 4];
+      this.waiting = Math.round(D);
+    }
+    if (!this.cProg) {
+      const sh = (type: number, src: string) => {
+        const o = gl.createShader(type)!;
+        gl.shaderSource(o, src);
+        gl.compileShader(o);
+        return o;
+      };
+      const pr = gl.createProgram()!;
+      gl.attachShader(pr, sh(gl.VERTEX_SHADER, CNT_VS));
+      gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, CNT_FS));
+      gl.linkProgram(pr);
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return;
+      this.cProg = pr;
+      this.cTex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, this.cTex);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, CNT_W, 1);
+      this.cFbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.cFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.cTex, 0);
+      this.cPbo = gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.cPbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, CNT_W * 16, gl.STREAM_READ);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.cFbo);
+    gl.viewport(0, 0, CNT_W, 1);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.cProg);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.rG[this.rCur]);
+    gl.uniform1i(gl.getUniformLocation(this.cProg, 'uG'), 4);
+    gl.uniform1i(gl.getUniformLocation(this.cProg, 'uSide'), this.side);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.drawArrays(gl.POINTS, 0, n);
+    gl.disable(gl.BLEND);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.cPbo);
+    gl.readPixels(0, 0, CNT_W, 1, gl.RGBA, gl.FLOAT, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.cSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  }
+
   /** The resident particles' textures, to draw from. */
   tex() {
-    return { S: this.rS[this.rCur]!, C: this.rC[this.rCur]!, A: this.texA!, G: this.rG!, side: this.side };
+    return { S: this.rS[this.rCur]!, C: this.rC[this.rCur]!, A: this.texA!, G: this.rG[this.rCur]!, side: this.side };
   }
 
   /** Bring the resident particles back: S and C are filled (waits for the GPU). */
@@ -851,6 +1065,8 @@ export class GpuSim {
     gl.readPixels(0, 0, side, rows, gl.RGBA, gl.FLOAT, this.S.subarray(0, len));
     gl.readBuffer(gl.COLOR_ATTACHMENT1);
     gl.readPixels(0, 0, side, rows, gl.RGBA, gl.FLOAT, this.C.subarray(0, len));
+    gl.readBuffer(gl.COLOR_ATTACHMENT2);
+    gl.readPixels(0, 0, side, rows, gl.RGBA, gl.FLOAT, this.G.subarray(0, len));
     gl.readBuffer(gl.COLOR_ATTACHMENT0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return true;

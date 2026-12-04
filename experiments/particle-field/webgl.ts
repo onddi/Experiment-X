@@ -89,7 +89,7 @@ void main(){
   vec4 S = texelFetch(rS, ip, 0), C = texelFetch(rC, ip, 0), A = texelFetch(rA, ip, 0), G = texelFetch(rG, ip, 0);
   gl_Position = vec4(2., 2., 2., 1.);
   uv = vec2(0.); alpha = 0.; tcol = vec3(1.); lc = vec2(0.); ldir = vec3(0., 0., 1.);
-  if (abs(A.w - 2.) < .5) return; // not alive
+  if (G.z > .5) return; // waiting to be born
   float age = C.x, span = C.y;
   // fadeOf: leaving (fewer particles) and the life fade.
   float out_ = G.y > 0. ? max(0., 1. - (nowSec - G.y) / outSec) : 1.;
