@@ -22446,6 +22446,20 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
         used.push(`${k}=${patch[k]}`);
       } else if (c.kind === 'toggle' && Math.random() < (wild ? 0.2 : 0.08)) patch[k] = !patch[k];
     }
+    // An icon or a sequence is rolled fresh every time: otherwise it's the
+    // donor's, which for most donors is the default (a heart), and the few
+    // scenes that use icons are mostly hearts too.
+    const icons = ICON_SHAPES.map(([id]) => id);
+    for (const [kind, key] of [['shape', 'shapeIcon'], ['obstacles', 'obsIcon']] as const) {
+      if (card.keys.includes(kind) && patch[kind] === 'icon') {
+        patch[key] = pickFresh(icons, (o) => `${key}=${o}`, seen);
+        used.push(`${key}=${patch[key]}`);
+      }
+    }
+    if (card.keys.includes('shape') && patch.shape === 'sequence') {
+      const seq = [...icons].sort(() => Math.random() - 0.5).slice(0, 4);
+      patch.shapeSeq = seq.join(', ');
+    }
   }
   remixRules(patch);
   return { patch, used };
