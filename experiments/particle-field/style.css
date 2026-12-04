@@ -656,6 +656,7 @@ button:hover, select:hover { border-color: #3c3f46; }
 .rp-star { flex: none; width: 36px; height: 36px; border: 0; background: none; color: #5e5e6e; font-size: 16px; cursor: pointer; }
 .rp-star.y { color: #ffcf6b; }
 .rp-sort { position: sticky; top: 0; z-index: 1; flex: none; display: flex; gap: 4px; padding: 0 0 6px; background: var(--panel, #111); }
+.group .rp-sort { background: var(--tile); }
 .rp-sort button { height: 28px; padding: 0 12px; border: 1px solid #2c2d35; border-radius: 999px; background: none; color: #b5b5c3; font: inherit; font-size: 12px; cursor: pointer; }
 .rp-sort .rp-random { margin-left: auto; }
 .rp-sort button.on { background: #ececf1; color: #111; border-color: transparent; font-weight: 600; }
@@ -987,19 +988,25 @@ body.no-input .knob, body.no-input .fader { display: none; }
 .tl-fold[open] summary::before { transform: rotate(90deg); }
 .tl-fold-sum { margin-left: auto; color: var(--muted); font-size: 11.5px; text-align: right; }
 .tl-opts { display: grid; gap: 2px; }
-.tl-tempo { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 0; font-size: 13px; }
-.tl-tempo .name { color: #c9cad0; margin-right: auto; }
-.tl-tempo input { width: 64px; font: inherit; color: var(--text); background: #141418; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.tl-tempo { display: flex; align-items: center; gap: 6px; padding: 6px 0; }
+.tl-tempo > .row { flex: 1; min-width: 0; }
+.tl-tap { flex: none; padding: 6px 14px; }
 .tl-held { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 0 6px; }
 .tl-held[hidden] { display: none; }
 .tl-chip { padding: 3px 8px; border-radius: 999px; font-size: 12px; background: var(--accent-bg); border-color: var(--accent-line); }
 .tl-chip.clear { background: none; border-color: var(--line); color: var(--muted); }
-/* Sets */
-.tl-setgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-.tl-set { min-width: 0; overflow: hidden; display: grid; gap: 3px; padding: 9px 10px; border-radius: 10px; text-align: left; background: #0d0d10; }
-.tl-set b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tl-set span { font-size: 11px; color: var(--muted); }
-.tl-set.on { border-color: var(--accent-line); background: var(--accent-bg); }
+/* Sets: the rail picker, then the word story */
+.tl-sets .rail-picker { margin: 0 0 4px; }
+/* A clip's own look, and saving the set */
+.tl-name .tag.look { background: color-mix(in oklch, var(--accent) 22%, transparent); color: #dfe3ff; }
+.tl-look { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.tl-look button { padding: 4px 10px; font-size: 12px; }
+.tl-hint { font-size: 11.5px; color: var(--muted); }
+.tl-saverow { display: flex; gap: 6px; }
+.tl-saverow[hidden] { display: none; }
+.tl-saverow input { flex: 1; min-width: 0; font: inherit; font-size: 13px; color: var(--text); background: #141418; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; }
+.tl-saverow .rm { color: #e58a8a; }
+.tl-saverow .rm[hidden] { display: none; }
 .tl-new { padding: 10px; border-style: dashed; color: #b9bcc4; font-weight: 600; }
 
 .tl-ring {
@@ -3277,6 +3284,57 @@ button.sndp-live-name { cursor: pointer; }
 }
 
 .kn-about { grid-column: 1 / -1; margin: 2px 0 8px; padding: 0 4px; font-size: 12.5px; line-height: 1.4; color: var(--muted); }
+/* --- Feed (experiments/particle-feed): the field, Shuffle, Favorite and Mute -- */
+html.feed body > :not(#app):not(svg), html.feed #panel, html.feed .stage > :not(canvas):not(svg):not(.feed-bar):not(.feed-favs) { display: none !important; }
+/* Bottom right, where a right thumb rests: Shuffle lowest, the heart and Mute above it. */
+.feed-bar { position: absolute; right: calc(22px + env(safe-area-inset-right)); bottom: calc(40px + env(safe-area-inset-bottom)); z-index: 7; display: flex; flex-direction: column; align-items: center; gap: 14px; pointer-events: none; transition: opacity 0.6s; }
+/* Idle: they fade out; any touch, mouse move or key brings them back. */
+.feed-bar.idle { opacity: 0; }
+.feed-bar.idle button { pointer-events: none; }
+.feed-bar button { position: relative; pointer-events: auto; display: grid; place-items: center; padding: 0; border: 1px solid rgb(255 255 255 / 0.14); border-radius: 50%; background: rgb(10 10 12 / 0.5); color: rgb(255 255 255 / 0.85); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: transform 0.18s cubic-bezier(.2,.8,.2,1), background 0.18s, color 0.18s; }
+.feed-bar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.feed-mute { width: 44px; height: 44px; }
+.feed-mute svg { width: 19px; height: 19px; }
+.feed-mute.on { color: rgb(255 255 255 / 0.5); border-color: rgb(255 255 255 / 0.08); }
+.feed-fav { width: 54px; height: 54px; }
+.feed-fav .feed-ico { width: 22px; height: 22px; }
+.feed-fav.on { color: #ff6b8b; }
+.feed-fav.on .feed-ico path { fill: currentColor; }
+.feed-shuffle { width: 68px; height: 68px; }
+.feed-shuffle .feed-ico { width: 26px; height: 26px; }
+/* Pressed: the button sinks; held: the ring fills, the time a hold takes. */
+.feed-bar button.pressing { transform: scale(0.9); background: rgb(30 32 44 / 0.65); }
+.feed-ring { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); transform: rotate(-90deg); pointer-events: none; }
+.feed-ring circle { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 188.5; stroke-dashoffset: 188.5; opacity: 0; transition: stroke-dashoffset 0.1s, opacity 0.1s; vector-effect: non-scaling-stroke; }
+.feed-fav .feed-ring circle { stroke: #ff6b8b; }
+.feed-bar button.holding .feed-ring circle { stroke-dashoffset: 0; opacity: 1; transition: stroke-dashoffset 0.37s linear, opacity 0.08s; }
+/* Waiting for a second tap: the ring glows faintly round the whole button. */
+.feed-bar button.waiting .feed-ring circle { stroke-dashoffset: 0; opacity: 0.35; transition: opacity 0.08s; }
+/* Done: a quick ring that spreads and fades. */
+.feed-bar button::after { content: ''; position: absolute; inset: -1px; border-radius: 50%; border: 2px solid var(--accent); opacity: 0; pointer-events: none; }
+.feed-fav::after { border-color: #ff6b8b; }
+.feed-bar button.fired::after { animation: feed-fired 0.5s ease-out; }
+@keyframes feed-fired { from { opacity: 0.9; transform: scale(1); } to { opacity: 0; transform: scale(1.6); } }
+/* Favorites: a sheet from the bottom, pictures of the kept scenes. */
+.feed-favs { position: absolute; left: 0; right: 0; bottom: 0; z-index: 8; max-height: min(70vh, 560px); display: flex; flex-direction: column; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; background: rgb(8 8 10 / 0.86); border-top: 1px solid rgb(255 255 255 / 0.1); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: var(--text); animation: feed-sheet 0.22s cubic-bezier(.2,.8,.2,1); }
+@keyframes feed-sheet { from { transform: translateY(24px); opacity: 0; } }
+@media (min-width: 700px) { .feed-favs { left: auto; right: 104px; bottom: 24px; width: 420px; border-radius: 18px; border: 1px solid rgb(255 255 255 / 0.1); } }
+.feed-favs header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.feed-favs header b { font-size: 15px; font-weight: 600; }
+.feed-favs button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.feed-favs-x { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: var(--muted) !important; }
+.feed-favs-x svg { width: 18px; height: 18px; }
+.feed-favs-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; overflow-y: auto; overscroll-behavior: contain; }
+.feed-favs-empty { grid-column: 1 / -1; margin: 8px 0 12px; color: var(--muted); font-size: 14px; }
+.feed-fav-item { position: relative; min-width: 0; }
+.feed-fav-play { display: block; width: 100%; text-align: left; }
+.feed-fav-play img { display: block; width: 100%; aspect-ratio: 9 / 16; object-fit: cover; border-radius: 10px; background: #111; border: 2px solid transparent; }
+.feed-fav-item.on .feed-fav-play img { border-color: #ff6b8b; }
+.feed-fav-play span { display: block; margin-top: 4px; font-size: 12px; color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.feed-fav-del { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 50% !important; background: rgb(0 0 0 / 0.55) !important; color: #fff !important; }
+.feed-fav-del svg { width: 14px; height: 14px; }
+@media (prefers-reduced-motion: reduce) { .feed-bar button.fired::after, .feed-favs { animation: none; } }
+
 .snd-layers { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; margin: 6px 0 4px; }
 .snd-layers h4 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.65; }
 .snd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
