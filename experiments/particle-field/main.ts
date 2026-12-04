@@ -16,6 +16,7 @@ import { TIPS as ABOUT, LENSES } from './tips.ts';
 import { GpuFx } from './gpufx.ts';
 import { FONT_OPTS, addFontCss, fontCss, fontReady, fontStyle } from './fonts.ts';
 import type { ParticleSound, SoundParams, Layer, BeatMove, PicMove } from './sound.ts';
+import type { Engine } from './engines.ts';
 import { STYLES, FAMILIES as STYLE_FAMILIES, styleById, styleGroups, type Style } from './styles.ts';
 import { GENRES as DRUM_GENRES, KIT_OPTIONS, genreById as drumGenre, type DrumKit } from './drums.ts';
 import { GENRE_FEEL } from './beatlearn.ts';
@@ -10288,6 +10289,7 @@ const SCAN_DIRS: [string, string][] = [['across', 'Left to right'], ['down', 'To
 const STEP_RATES: [string, string][] = [['1', '1/16'], ['2', '1/8'], ['4', '1/4']];
 const CHIME_SOUNDS: [string, string][] = [['same', 'Like the strings'], ['wind', 'Wind chimes'], ['celesta', 'Celesta'], ['tubular', 'Tubular bells'], ['crystal', 'Crystal'], ['tri', 'Triangle'], ['gong', 'Gong'], ['drop', 'Water drops'], ['wood', 'Wood block'], ['bell', 'Bell'], ['glass', 'Glass'], ['vibes', 'Vibraphone'], ['musicbox', 'Music box'], ['kalimba', 'Kalimba'], ['marimba', 'Marimba'], ['steel', 'Steel drum'], ['glock', 'Glockenspiel'], ['church', 'Church bell'], ['belltree', 'Bell tree'], ['laser', 'Laser zap'], ['revcym', 'Reverse cymbal']];
 const PAD_SOUNDS: [string, string][] = [['soft', 'Soft'], ['warm', 'Warm analog'], ['strings', 'Strings'], ['bowed', 'Bowed'], ['tape', 'Tape (wobbly)'], ['glass', 'Glass'], ['shimmer', 'Shimmer'], ['air', 'Air'], ['choir', 'Choir'], ['organ', 'Organ'], ['dark', 'Dark drone'], ['brass', 'Brass'], ['reed', 'Reed (accordion)'], ['hollow', 'Hollow (resonant)'], ['ooh', 'Ooh (low voices)'], ['cello', 'Cello section'], ['ice', 'Ice (high, sparkling)'], ['pwm', 'Wide synth'], ['velvet', 'Velvet (soft and dark)'], ['analog', 'Analog (bright, wide)'], ['vox', 'Aah (high voices)'], ['drone', 'Tanpura drone'], ['mist', 'Mist (soft, breathy)'], ['supersaw', 'Supersaw'], ['harmonium', 'Harmonium'], ['cosmic', 'Cosmic (resonant, high)'], ['gated', 'Gated (chopped in time)'], ['reverse', 'Reverse swell'], ['sweep', 'Resonant sweep'], ['bells', 'FM bells'], ['whisper', 'Whisper choir'], ['throat', 'Throat drone'], ['frozen', 'Frozen (glittering)'], ['ocean', 'Ocean waves'], ['wind', 'Wind'], ['rain', 'Rain'], ['whale', 'Whale song'], ['crickets', 'Crickets at night'], ['storm', 'Distant storm'], ['horror', 'Horror strings'], ['chant', 'Monk chant'], ['factory', 'Factory drone'], ['juno', 'Juno chorus'], ['epic', 'Cinematic strings'], ['vocoder', 'Vocoder'], ['shepard', 'Endless rise'], ['granular', 'Granular cloud']];
+const ENGINES: [Engine, string][] = [['classic', 'Classic'], ['analog', 'Analog'], ['fm', 'FM'], ['wavetable', 'Wavetable'], ['acoustic', 'Acoustic'], ['chip', 'Chip'], ['granular', 'Granular']];
 const BASS_SOUNDS: [string, string][] = [
   ['synth', 'Synth (two saws)'], ['moog', 'Analog (fat)'], ['pulse', 'Pulse (hollow)'], ['sub', 'Sub (deep)'], ['808', '808 (long, slides)'],
   ['round', 'Round (warm)'], ['house', 'Organ (house)'], ['fm', 'FM (80s punch)'], ['slap', 'Slap (funk)'],
@@ -12000,7 +12002,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndTrem', label: 'Tremolo', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'sndTremMode', label: 'Tremolo', options: [['volume', 'Volume'], ['pan', 'Pan L–R']], show: () => settings.sndTrem > 0 },
   { kind: 'range', key: 'sndGlue', label: 'Glue', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
-  { kind: 'select', key: 'sndEngine', label: 'Engine', options: [['classic', 'Classic'], ['analog', 'Analog']] },
+  { kind: 'select', key: 'sndEngine', label: 'Engine', options: ENGINES },
   { kind: 'range', key: 'sndPolishAmt', label: 'Mix polish', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'sndUnisonAmt', label: 'Unison', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'sndWaveAmt', label: 'Wavetable motion', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
@@ -21962,10 +21964,11 @@ function soundTick(dt: number) {
       void import('./sound.ts').then((m) => {
         snd = new m.ParticleSound(sndParams());
         snd.onFellBack = () => {
+          const was = optLabel(ENGINES, settings.sndEngine);
           settings.sndEngine = 'classic';
           changed(new Set(['sndEngine']));
           refresh();
-          showToast("This device couldn't keep up with the Analog engine, so the sound is back on Classic.");
+          showToast(`This device couldn't keep up with the ${was} engine, so the sound is back on Classic.`);
         };
         snd.resume();
         sndSig = '';

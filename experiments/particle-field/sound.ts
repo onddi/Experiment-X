@@ -36,7 +36,7 @@ export type SndTimbre = Band | Voice;
 export type SndMusic = 'free' | 'room' | 'along';
 export type SndProg = 'still' | 'calm' | 'pop' | 'drift' | 'mystic' | 'custom';
 export type BassSound = 'synth' | 'sub' | 'round' | 'upright' | 'fingered' | 'picked' | 'slap' | 'fm' | 'moog' | 'pulse' | 'acid' | 'reese' | 'wobble' | 'fuzz' | 'house' | '808' | 'dist808' | 'growl' | 'rubber' | 'deep' | 'fretless' | 'brass' | 'psy' | 'chip' | 'hoover' | 'donk' | 'neuro' | 'square' | 'juno' | 'ebm' | 'metal' | 'siren';
-import { loadAnalog, analogShape, Vco, Ladder } from './analog.ts';
+import { loadEngines, engineOsc, WORKLET_ENGINES, Ladder, type Engine, type Osc, type VoiceHint } from './engines.ts';
 import { bandsOf } from './audio.ts';
 import { KITS, GENRES, genreById, stepHit, DRUM_ROWS, type DrumKit, type DrumRow, type Body } from './drums.ts';
 export type { DrumKit };
@@ -523,7 +523,7 @@ export interface SoundParams {
   bassShape?: [snap: number, res: number, grit: number, decay: number, width: number]; // each -1 … 1, 0 = the sound as it comes
   kitShape?: [kickTune: number, kickLen: number, snareTune: number, snap: number, hats: number, room: number]; // each -1 … 1, 0 = the kit as it comes
   crunch?: number; // 0 … 1: the drums squashed and saturated together
-  engine?: 'classic' | 'analog'; // the synth core: Web Audio's own oscillators and filters, or analog-style ones
+  engine?: Engine; // the synth core (engines.ts): Web Audio's own oscillators, or another engine's
   bassMove?: number; // 0 root only … 1 octave jumps, fifths and passing notes
   bassPattern?: 'beat' | 'hold' | 'pump' | 'walk' | 'arp' | 'offbeat';
   bassWalk?: number; // how often it steps into the next chord
@@ -800,19 +800,36 @@ export class ParticleSound {
   // While a drum hit is being made: its row, and how hard it's hit (0 … ~1.2).
   private hitRow: DrumRow | null = null;
   private hitVel = 1;
-  // The Analog engine: null until first asked for, then whether it loaded.
+  // The worklet engines (engines.ts): null until first asked for, then whether they loaded.
   private analogOk: boolean | null = null;
-  /** Set when the Analog engine couldn't keep up and the sound fell back to Classic. */
+  /** Set when the engine couldn't keep up and the sound fell back to Classic. */
   engineFellBack = false;
-  /** Called once when the Analog engine falls back to Classic. */
+  /** Called once when the engine falls back to Classic. */
   onFellBack: (() => void) | null = null;
   // The load watch: audio time against the wall clock (and the browser's own
   // underrun count where it has one), over two-second windows.
   private loadAt: [number, number, number] | null = null;
   private loadStrikes = 0;
-  private get analog() {
-    return this.p.engine === 'analog' && this.analogOk === true && !this.engineFellBack;
+  /** The engine playing now: the one picked, unless it couldn't load or keep up. */
+  private get engine(): Engine {
+    const e = this.p.engine ?? 'classic';
+    if (e === 'classic' || this.engineFellBack) return 'classic';
+    return WORKLET_ENGINES.has(e) && this.analogOk !== true ? 'classic' : e;
   }
+  private get analog() {
+    return this.engine === 'analog';
+  }
+  /** This engine's source for one oscillator of a voice, or Web Audio's own. */
+  private osc(type: OscillatorType, h: VoiceHint): OscillatorNode | Osc {
+    const o = engineOsc(this.ctx, this.engine, type, { density: this.grainDensity, ...h });
+    if (o) return o;
+    const n = this.ctx.createOscillator();
+    n.type = type;
+    return n;
+  }
+  // Granular: grains a second, from the field (more particles, faster, denser).
+  private grainDensity = 40;
+  private engineWas: Engine = 'classic';
   private drumK = 1; // a full-strength hit's level right now (Drums, and quieter under music)
   // The open hat still ringing, so a closed one can choke it.
   private openHat: { g: GainNode; t: number; end: number } | null = null;
@@ -1138,15 +1155,18 @@ export class ParticleSound {
   }
 
   set(p: SoundParams) {
-    // Picking Analog again after a fallback gives it another try.
-    if (p.engine !== 'analog') this.engineFellBack = false;
+    // Picking an engine again after a fallback gives it another try.
+    if ((p.engine ?? 'classic') !== this.engineWas) {
+      this.engineWas = p.engine ?? 'classic';
+      this.engineFellBack = false;
+    }
     this.p = p;
     const t = this.ctx.currentTime;
-    if (p.engine === 'analog' && this.analogOk === null) {
+    if (p.engine && WORKLET_ENGINES.has(p.engine) && this.analogOk === null) {
       this.analogOk = false;
-      void loadAnalog(this.ctx).then((ok) => (this.analogOk = ok));
+      void loadEngines(this.ctx).then((ok) => (this.analogOk = ok));
     }
-    this.crunchSet(p.crunch ?? 0);
+    this.crunchSet(p.crunch ?? 0, p.engine === 'chip');
     this.master.gain.setTargetAtTime(p.vol * 0.9, t, 0.08);
     this.wet.gain.setTargetAtTime(p.reverb * 0.8, t, 0.1);
     this.dry.gain.setTargetAtTime(1 - p.reverb * 0.35, t, 0.1);
@@ -2164,10 +2184,13 @@ export class ParticleSound {
 
   // Crunch: the drums together through a fast compressor and saturation, the
   // way a sampler or a hot drum bus squashes them. Rebuilt when it changes.
-  private crunchSet(c: number) {
+  private crunchSet(c: number, chip = false) {
     c = Math.round(c * 20) / 20;
-    if (c === this.crunchAt) return;
-    this.crunchAt = c;
+    // The Chip engine crushes the drums too: a console's few bits, and some crunch.
+    if (chip) c = Math.max(c, 0.4);
+    const at = c + (chip ? 10 : 0);
+    if (at === this.crunchAt) return;
+    this.crunchAt = at;
     const ctx = this.ctx;
     this.drumBus.disconnect();
     for (const n of this.crunchNodes) n.disconnect();
@@ -2190,8 +2213,18 @@ export class ParticleSound {
     lp.frequency.value = 16000 - c * 7000;
     const mk = ctx.createGain();
     mk.gain.value = 1 + c * 0.35;
-    this.drumBus.connect(comp).connect(ws).connect(lp).connect(mk).connect(this.dry);
+    let into: AudioNode = this.drumBus.connect(comp).connect(ws);
     this.crunchNodes = [comp, ws, lp, mk];
+    if (chip) {
+      const steps = 24;
+      const bits = new Float32Array(1025);
+      for (let i = 0; i < 1025; i++) bits[i] = Math.round(((i / 512 - 1) * steps) / 2) / (steps / 2);
+      const cr = ctx.createWaveShaper();
+      cr.curve = bits;
+      into = into.connect(cr);
+      this.crunchNodes.push(cr);
+    }
+    into.connect(lp).connect(mk).connect(this.dry);
   }
 
   private send(node: AudioNode, wet = 1, echo = true) {
@@ -2289,15 +2322,19 @@ export class ParticleSound {
     const decay = V.decay * (1.3 - Math.min(1, f / 1600) * 0.6) * P.length * this.lenK;
     const end = t + decay + 0.05;
     this.addVoice(end);
-    // Analog engine: drifting, band-limited oscillators for the saw, square
-    // and triangle voices (a modelled string keeps its silent pair).
-    const an = this.analog && !V.ks && analogShape(V.type);
+    // The engine's own sources (engines.ts) for the body and its overtone; a
+    // modelled string keeps its silent pair. The heavier engines (a modelled
+    // instrument, a grain cloud) make only the body: the overtone stays plain.
     const t2: OscillatorType = V.type === 'sawtooth' ? 'square' : 'sine';
-    const o1 = an ? (new Vco(ctx, V.type) as unknown as OscillatorNode) : ctx.createOscillator();
-    const o2 = an && analogShape(t2) ? (new Vco(ctx, t2) as unknown as OscillatorNode) : ctx.createOscillator();
-    if (!an) o1.type = V.type;
+    const hint: VoiceHint = { role: 'lead', t, dur: decay, vel, sustained: (V.attack ?? 0) >= 0.02 || (V.fade >= 1 && V.decay >= 0.9) };
+    const own = !V.ks;
+    const light = this.engine !== 'acoustic' && this.engine !== 'granular';
+    const o1 = (own ? this.osc(V.type, hint) : ctx.createOscillator()) as OscillatorNode;
+    const o2 = (own && light ? this.osc(t2, hint) : ctx.createOscillator()) as OscillatorNode;
+    if (!own) o1.type = V.type;
+    if (!(own && light)) o2.type = t2;
+    const an = own && this.analog && !(o1 instanceof OscillatorNode);
     o1.frequency.value = f;
-    if (o2 instanceof OscillatorNode) o2.type = t2;
     o2.frequency.value = f * V.ratio;
     const bend = (V.bend ?? 0) + (o?.bend ?? 0);
     if (bend) {
@@ -3366,11 +3403,11 @@ export class ParticleSound {
       });
     } else
       for (const [type, ratio, cents, gain, pan] of B.osc) {
-        if (this.analog && analogShape(type)) {
-          // Analog engine: a drifting, band-limited oscillator instead.
-          const v = new Vco(ctx, type, 2 + (B.drift ?? 0) * 0.5);
-          pitch(v.frequency, ratio);
-          wire(v as unknown as OscillatorNode, cents, gain, pan);
+        const eo = this.engine === 'classic' ? null : this.osc(type, { role: 'bass', t, dur: len, vel, drift: 2 + (B.drift ?? 0) * 0.5 });
+        if (eo && !(eo instanceof OscillatorNode)) {
+          // Another engine's source (engines.ts) instead.
+          pitch(eo.frequency, ratio);
+          wire(eo as unknown as OscillatorNode, cents, gain, pan);
           continue;
         }
         const o = ctx.createOscillator();
@@ -4325,7 +4362,7 @@ export class ParticleSound {
     return { ...P, drums: P.drums * k('drums'), bass: P.bass * k('bass'), seq: P.seq * k('seq'), pad: P.pad * k('pad'), strings: P.strings * k('strings') };
   }
 
-  /** The Analog engine costs more: if the audio keeps falling behind, go back to Classic. */
+  /** The engines cost more than Classic: if the audio keeps falling behind, go back to Classic. */
   private watchLoad(t: number, now: number) {
     const under = (this.ctx as unknown as { playbackStats?: { underrunDuration?: number } }).playbackStats?.underrunDuration ?? 0;
     const a = this.loadAt;
@@ -4354,7 +4391,7 @@ export class ParticleSound {
     if (this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
     const now = performance.now();
-    if (this.analog) this.watchLoad(t, now);
+    if (this.engine !== 'classic') this.watchLoad(t, now);
     else this.loadAt = null;
     this.tokens = Math.min(NOTE_RATE, this.tokens + F.dt * NOTE_RATE);
     const { w, h } = F;
@@ -4363,6 +4400,8 @@ export class ParticleSound {
     const room = fit ? 1 - Math.min(1, F.pulse * 1.3) : 1;
     const onKick = fit && F.pulse > 0.55;
     this.energy += (F.speed - this.energy) * Math.min(1, F.dt * 1.5);
+    // Granular: sparse grains in a calm, thin field; a dense swarm in a busy one.
+    this.grainDensity = Math.round(15 + 70 * Math.min(1, this.energy * 1.4) + 25 * Math.min(1, F.n / 6000));
     // Field drive: count sets density, speed pushes the filter, hats and
     // echo, clumping moves the voicing. At 0 none of it; speed only pushes
     // past the middle (0.5).
