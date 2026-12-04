@@ -114,7 +114,20 @@ export type ResStep = {
   bowlD: number;
   hitFric: number;
   hitBounce: number;
+  /** Obstacles: a distance field (cells of `cell` px) with the edge's normal. */
+  ob: { W: number; H: number; sd: Float32Array; nx: Float32Array; ny: Float32Array } | null;
+  cell: number;
+  /** Solid obstacles (bounce, slide or stick); else they push particles round. */
+  hitOb: boolean;
+  obMargin: number;
+  obF: number;
+  obIn: number;
+  /** Round stones (the thumb and its wall): x, y, r each. */
+  stones: { x: number; y: number; r: number }[];
+  stoneM: number;
 };
+/** Most stones a resident step can take. */
+export const RES_MAX_STONES = 128;
 /** A resting particle that stayed put comes back with this speed (it's really 0). */
 export const SIM_STAYED = 1e30;
 
@@ -376,6 +389,9 @@ uniform vec3 uLaunch; // speed, direction, spread (radians)
 uniform vec3 uPtrAt; // x, y, on (for the pointer emitter)
 uniform int uHitW, uHitDo; // walls: 0 none, 1 floor, 2 box, 3 bowl; 0 bounce, 1 slide, 2 stick
 uniform float uFloorY, uBowlD, uHitFric, uHitBounce;
+uniform sampler2D uOb, uSt; // obstacle field (distance, normal); stones (x, y, r)
+uniform int uObOn, uHitOb, uNSt;
+uniform float uObCell, uObM, uObF, uObIn, uStM;
 // hitResp(): off a wall with normal nn. Returns how hard it hit.
 float hitResp(inout vec2 v, vec2 nn, inout float rest){
   float vn = dot(v, nn);
@@ -542,6 +558,43 @@ void main(){
       p = mix(p, vec2(0.), vec2(greaterThanEqual(p, uView)));
     }
   }
+  if (uObOn == 1) {
+    ivec2 gc = ivec2(p / uObCell);
+    ivec2 gs = textureSize(uOb, 0);
+    if (p.x > -uObCell && p.y > -uObCell && gc.x < gs.x && gc.y < gs.y) {
+      vec3 ob = texelFetch(uOb, gc, 0).xyz;
+      float d = ob.x;
+      vec2 nn = ob.yz;
+      if (uHitOb == 1) {
+        // Solid: bounce, slide or stick on the edge.
+        if (d < 1.5) { p += nn * (1.5 - d); hitResp(v, nn, G.w); }
+      } else if (d < uObM) {
+        float near = 1. - max(0., d) / uObM;
+        float vn = dot(v, nn);
+        if (vn < 0.) v -= vn * nn * min(1., near * uObF) * uObIn;
+        v += nn * near * near * .3 * uObF * uDt;
+        if (d < 0.) p += nn * min(-d + 1., 6. * uDt);
+      }
+    }
+  }
+  // Stones: the particles part round them.
+  for (int k = 0; k < uNSt; k++) {
+    vec3 sn = texelFetch(uSt, ivec2(k, 0), 0).xyz;
+    vec2 dd = p - sn.xy;
+    float reach = sn.z + uStM;
+    if (abs(dd.x) > reach || abs(dd.y) > reach) continue;
+    float q = dot(dd, dd);
+    if (q >= reach * reach) continue;
+    float dist = sqrt(q);
+    if (dist == 0.) dist = 1.;
+    vec2 nn = dd / dist;
+    float d = dist - sn.z;
+    float near = 1. - max(0., d) / uStM;
+    float vn = dot(v, nn);
+    if (vn < 0.) v -= vn * nn * min(1., near);
+    v += nn * near * near * .3 * uDt;
+    if (d < 0.) p += nn * min(-d + 1., 10. * uDt);
+  }
   o = vec4(p, v);
   o1 = C;
   o2 = G;
@@ -615,6 +668,10 @@ export class GpuSim {
   /** Waiting (dead) particles, as last counted (a frame or two old). */
   waiting = 0;
   private rFbo: (WebGLFramebuffer | null)[] = [null, null];
+  private obTex: WebGLTexture | null = null;
+  private obSrc: object | null = null;
+  private stTex: WebGLTexture | null = null;
+  private stBuf = new Float32Array(RES_MAX_STONES * 4);
   private rCur = 0;
   private rSide = 0;
   /** Resident particles are on the GPU (until pull()). */
@@ -1020,6 +1077,17 @@ export class GpuSim {
     gl.uniform1f(U('uBowlD'), R.bowlD);
     gl.uniform1f(U('uHitFric'), R.hitFric);
     gl.uniform1f(U('uHitBounce'), R.hitBounce);
+    this.obstacles(R);
+    gl.uniform1i(U('uOb'), 5);
+    gl.uniform1i(U('uSt'), 6);
+    gl.uniform1i(U('uObOn'), R.ob ? 1 : 0);
+    gl.uniform1i(U('uHitOb'), R.hitOb ? 1 : 0);
+    gl.uniform1i(U('uNSt'), Math.min(RES_MAX_STONES, R.stones.length));
+    gl.uniform1f(U('uObCell'), R.cell);
+    gl.uniform1f(U('uObM'), R.obMargin);
+    gl.uniform1f(U('uObF'), R.obF);
+    gl.uniform1f(U('uObIn'), R.obIn);
+    gl.uniform1f(U('uStM'), R.stoneM);
     // Births: the CPU's count this frame, spread by chance over the waiting
     // (then, if there are more births than waiting, over the living).
     const D = Math.min(this.waiting, n);
@@ -1034,6 +1102,51 @@ export class GpuSim {
     if (R.emit) this.count(n);
     done();
     return true;
+  }
+
+  // The obstacle field (sent again only when it changes) and the stones, on units 5 and 6.
+  private obstacles(R: ResStep) {
+    const gl = this.gl!;
+    const nTex = () => {
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      return t;
+    };
+    gl.activeTexture(gl.TEXTURE5);
+    if (!this.obTex) this.obTex = nTex();
+    gl.bindTexture(gl.TEXTURE_2D, this.obTex);
+    const ob = R.ob;
+    if (ob && ob !== this.obSrc) {
+      const a = new Float32Array(ob.W * ob.H * 4);
+      for (let k = 0; k < ob.W * ob.H; k++) {
+        a[k * 4] = ob.sd[k];
+        a[k * 4 + 1] = ob.nx[k];
+        a[k * 4 + 2] = ob.ny[k];
+      }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, ob.W, ob.H, 0, gl.RGBA, gl.FLOAT, a);
+      this.obSrc = ob;
+    } else if (!this.obSrc) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, new Float32Array(4));
+      this.obSrc = {};
+    }
+    gl.activeTexture(gl.TEXTURE6);
+    if (!this.stTex) {
+      this.stTex = nTex();
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, RES_MAX_STONES, 1);
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.stTex);
+    const ns = Math.min(RES_MAX_STONES, R.stones.length);
+    if (ns) {
+      for (let k = 0; k < ns; k++) {
+        const t = R.stones[k];
+        this.stBuf[k * 4] = t.x;
+        this.stBuf[k * 4 + 1] = t.y;
+        this.stBuf[k * 4 + 2] = t.r;
+      }
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, ns, 1, gl.RGBA, gl.FLOAT, this.stBuf.subarray(0, ns * 4));
+    }
   }
 
   // Count the waiting ones (for the emitter): the last count is read if the

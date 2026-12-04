@@ -32,7 +32,7 @@ import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, hslToRgb, type Rgb } from './palette.ts';
-import { GpuSim, type SimForces, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED } from './gpusim.ts';
+import { GpuSim, type SimForces, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -1921,7 +1921,7 @@ function step(dt: number) {
   // Resident: nothing here needs the CPU to touch each particle, so they
   // stay on the GPU between frames and are drawn from there (no copy back).
   const resGo =
-    simElig && resWanted() && !pile && !ob && !stones.length && !swarm && !(kidTo > kidFrom) && !hitKids &&
+    simElig && resWanted() && !pile && stones.length <= RES_MAX_STONES && !(sndOn && (ob || stones.length)) && !swarm && !(kidTo > kidFrom) && !hitKids &&
     !(deathKids && lifeOn) && !(sndOn && (settings.edges === 'bounce' || settings.sndHitFrom === 'edge'));
   if (resGo && (gpuSim.resident ? resN === n : resEnter())) {
     let renewP = 0;
@@ -1965,6 +1965,14 @@ function step(dt: number) {
       bowlD,
       hitFric: S2.hitFriction,
       hitBounce: S2.hitBounce,
+      ob,
+      cell: OB_CELL,
+      hitOb,
+      obMargin,
+      obF,
+      obIn: settings.obsInside ? 1.8 : 1,
+      stones,
+      stoneM: OB_MARGIN,
     });
     return;
   }
