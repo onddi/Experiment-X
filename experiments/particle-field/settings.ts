@@ -17,7 +17,7 @@ export type CamMode = 'face' | 'features' | 'mixed' | 'hands' | 'pose' | 'body' 
 export type MaskFx = 'none' | 'flames' | 'crown' | 'tears' | 'beard' | 'halo' | 'lasers';
 // What an expression does: a moment (fires once as the expression starts),
 // "while held", or an amount that follows how strong the expression is.
-export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray';
+export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray' | 'stir';
 export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral' | 'fluid';
 export type Edges = 'wrap' | 'enter' | 'bounce';
 // Spawning: when a particle makes new ones.

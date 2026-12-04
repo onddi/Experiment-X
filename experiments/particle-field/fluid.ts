@@ -15,8 +15,8 @@ export type FluidIn = {
   /** Size of the stirred swirls (Scale): the stir's wave numbers, as for Smoke. */
   k: [number, number, number, number];
   wrap: boolean;
-  /** The finger: where, how far it moved this frame, its reach. */
-  ptr: { x: number; y: number; dx: number; dy: number; r: number } | null;
+  /** The finger (and hands): where, how far it moved this frame, its reach and strength. */
+  ptr: { x: number; y: number; dx: number; dy: number; r: number; k?: number }[];
   /** A beat landed: kick in swirls this strong (0 for none). */
   kick: number;
 };
@@ -111,13 +111,13 @@ export class Fluid {
         v[o] -= (gx / s) * st;
       }
     // The finger drags the fluid along with it.
-    const F = P.ptr;
-    if (F && (F.dx || F.dy)) {
+    for (const F of P.ptr) {
+      if (!F.dx && !F.dy) continue;
       const r = Math.max(cell * 2, F.r) / cell;
       const cx = F.x / cell - 0.5;
       const cy = F.y / cell - 0.5;
       const R = Math.ceil(r * 2);
-      const k = 0.35;
+      const k = 0.35 * (F.k ?? 1);
       for (let j = Math.floor(cy - R); j <= Math.ceil(cy + R); j++)
         for (let i = Math.floor(cx - R); i <= Math.ceil(cx + R); i++) {
           if (!this.wrap && (i < 0 || j < 0 || i >= W || j >= H)) continue;

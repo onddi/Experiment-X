@@ -1519,12 +1519,23 @@ let fvy = 0;
 // Flow type Fluid: a real fluid underneath (fluid.ts), stepped once a frame.
 const fluid = new Fluid();
 let fluidPtr = { x: -1e4, y: -1e4 };
+// Each hand's index fingertip last frame (hands stir the fluid as the pointer does).
+const fluidHand: (Pt2 | null)[] = [null, null];
 function fluidStep(dt: number, kick: number) {
   const S = settings;
   const p = pointer;
-  const had = fluidPtr.x > -1e3 && p.x > -1e3 && (p.active || p.down);
-  const ptr = had ? { x: p.x, y: p.y, dx: Math.max(-30, Math.min(30, p.x - fluidPtr.x)), dy: Math.max(-30, Math.min(30, p.y - fluidPtr.y)), r: S.radius * 0.6 } : null;
+  const cap = (v: number) => Math.max(-30, Math.min(30, v));
+  const ptr: { x: number; y: number; dx: number; dy: number; r: number; k?: number }[] = [];
+  if (fluidPtr.x > -1e3 && p.x > -1e3 && (p.active || p.down)) ptr.push({ x: p.x, y: p.y, dx: cap(p.x - fluidPtr.x), dy: cap(p.y - fluidPtr.y), r: S.radius * 0.6 });
   fluidPtr = { x: p.active || p.down ? p.x : -1e4, y: p.y };
+  const hs = handsOn() && !isPaint() ? cam.hands : [];
+  for (let k = 0; k < 2; k++) {
+    const hd = hs[k];
+    const at = hd ? { x: toSx(hd.x[8]), y: toSy(hd.y[8]) } : null;
+    const was = fluidHand[k];
+    if (at && was) ptr.push({ x: at.x, y: at.y, dx: cap(at.x - was.x), dy: cap(at.y - was.y), r: S.camHandReach * 0.6, k: S.camHandForce });
+    fluidHand[k] = at;
+  }
   fluid.step({ w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2], wrap: S.edges === 'wrap', ptr, kick });
 }
 function flowVec(x: number, y: number) {
@@ -4023,6 +4034,11 @@ function handForces() {
     return;
   }
   const paint = isPaint();
+  if (settings.camHands === 'stir') {
+    // Stir: the index fingertips move a Fluid flow (fluidStep); a dot shows each.
+    for (const hd of cam.hands) markPts.push({ x: toSx(hd.x[8]), y: toSy(hd.y[8]) });
+    return;
+  }
   cam.hands.forEach((hd, k) => {
     const tx = toSx(hd.x[4]);
     const ty = toSy(hd.y[4]);
@@ -13128,7 +13144,7 @@ const CONTROLS: Control[] = [
   { kind: 'section', about: 'Your hands, seen by the camera, push, pull or swirl the particles. Pinch to grab.', id: 'hands', label: 'Hands', tab: 'camera', lock: ['camHands', 'camHandReach', 'camHandForce'],
     power: { on: handsOn, off: { camHands: 'off' }, start: { camHands: 'repel' } },
     summary: () => (handsOn() ? `${settings.camHands}${cam.hands.length ? ` · ${cam.hands.length} hand${cam.hands.length > 1 ? 's' : ''}` : ''}` : 'off') },
-  { kind: 'select', key: 'camHands', label: 'Hands', options: [['repel', 'Push away'], ['attract', 'Pull in'], ['vortex', 'Swirl'], ['draw', 'Draw (pinch is the pen)'], ['spray', 'Spray from your index fingers']] },
+  { kind: 'select', key: 'camHands', label: 'Hands', options: [['repel', 'Push away'], ['attract', 'Pull in'], ['vortex', 'Swirl'], ['draw', 'Draw (pinch is the pen)'], ['spray', 'Spray from your index fingers'], ['stir', 'Stir the fluid (Flow: Fluid)']] },
   { kind: 'range', key: 'camHandReach', label: 'Reach', min: 40, max: 400, step: 10, format: (v) => `${v}px`, show: () => !isPaint() },
   { kind: 'range', key: 'camHandForce', label: 'Strength', min: 0.1, max: 3, step: 0.05, format: pct, show: () => !isPaint() },
   { kind: 'select', key: 'drawColour', label: 'Colour', options: [['flow', 'Rainbow along the stroke'], ['finger', 'A colour per finger']], show: () => settings.camHands === 'draw' },

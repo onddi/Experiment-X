@@ -345,7 +345,7 @@ export const TIPS: Record<string, string> = {
   maskShare: 'How many particles go to the face extra and voice.',
   gaze: 'What your eyes do: particles drift where you look, or eyes pull them.',
   voice: 'Sing or talk and particles stream from your mouth, coloured by pitch.',
-  camHands: 'What your hands do: push, grab, draw or spray.',
+  camHands: 'What your hands do: push, grab, draw or spray. Stir moves a Fluid flow with your index finger, like dragging the mouse through it.',
   camHandReach: 'How far from your hand particles feel it.',
   camHandForce: 'How strongly your hands move particles.',
   drawColour: 'The colour you draw with.',
