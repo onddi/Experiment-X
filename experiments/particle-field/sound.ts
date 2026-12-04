@@ -514,6 +514,7 @@ export interface SoundParams {
   echo: number;
   sweep: number; // a low-pass that opens with the energy
   field: number; // Field drive: how much count, speed and clumping lead (0 = none)
+  fieldSong?: boolean; // the Field style: no genre, the picture sets the tempo too
   chorus: number;
   depth: number; // near particles louder and wider, far ones quieter and roomier
   // Rhythm section.
@@ -604,6 +605,7 @@ export interface SoundFrame {
   depthOn: boolean;
   drop: boolean; // the music just dropped
   chroma: Float32Array | null; // which notes the song plays now (for following its chords)
+  hue?: number; // the palette's main colour, 0..1 round the wheel (-1: grey)
 }
 
 interface NoteOpts {
@@ -916,6 +918,21 @@ export class ParticleSound {
   // Field drive state.
   private voicing = 0; // 1 tense, -1 open
   private spreadS = 0.6;
+  // The field's song (Field drive): energy over the last bars, a slower one for
+  // surges, where the crowd sits (0 bottom … 1 top), the beat move it asks for,
+  // the key the scene's colour sets and the tempo it nudges to. All of it moves
+  // only at bar lines, from smoothed readings, so the sound can't chase itself.
+  private eBar = 0;
+  private eBarSlow = 0;
+  private hiS = 0.5;
+  private fieldMv: BeatMove | null = null;
+  private keyShift = 0;
+  private keyWant = 0;
+  private keyBars = 0;
+  private tempoNow = 0;
+  private lastSurge = -999;
+  private fieldBarN = -1;
+  private tempoBase = 0;
   private lenK = 1;
   private swept = false;
   private echoFbNow = 0;
@@ -997,6 +1014,7 @@ export class ParticleSound {
   /** The step column playing now (0-15), for drawing it. */
   step = -1;
   private grid = new Float32Array(ROWS);
+  private gridMean = 1;
   // Touch.
   private touchVoices: TouchVoice[] = [];
   private lastSparkle = 0;
@@ -1311,7 +1329,7 @@ export class ParticleSound {
     const sc = SCALES[this.p.scale];
     const L = sc.length;
     const at = (j: number) => sc[(((deg + j) % L) + L) % L] + 12 * Math.floor((deg + j) / L);
-    const root = (this.p.root + at(0) + 120) % 12;
+    const root = (this.root + at(0) + 120) % 12;
     const third = at(2) - at(0), fifth = at(4) - at(0);
     const q = fifth === 6 ? '°' : fifth === 8 ? '+' : third === 3 ? 'm' : third === 4 ? '' : 'sus';
     return NOTE_NAMES[root] + q;
@@ -1609,9 +1627,9 @@ export class ParticleSound {
     const sc = SCALES[this.p.scale];
     const midi = (deg: number) => {
       const o = Math.floor(deg / L);
-      return 48 + 12 * this.p.octave + this.p.root + (d.up ?? 0) + sc[((deg % L) + L) % L] + 12 * o;
+      return 48 + 12 * this.p.octave + this.root + (d.up ?? 0) + sc[((deg % L) + L) % L] + 12 * o;
     };
-    const lo = 52 + 12 * this.p.octave + this.p.root + (d.up ?? 0);
+    const lo = 52 + 12 * this.p.octave + this.root + (d.up ?? 0);
     const hi = lo + 19;
     const cand = classes.map((c) => {
       const out: number[] = [];
@@ -2238,6 +2256,11 @@ export class ParticleSound {
     }
   }
 
+  /** The key: the setting's root, moved by the scene's colour (Field drive). */
+  private get root() {
+    return this.p.root + this.keyShift;
+  }
+
   private get L() {
     return SCALES[this.p.scale].length;
   }
@@ -2248,7 +2271,7 @@ export class ParticleSound {
     const L = sc.length;
     const oct = Math.floor(deg / L);
     const semi = sc[((deg % L) + L) % L] + 12 * oct;
-    return 440 * Math.pow(2, (base + 12 * this.p.octave + this.p.root + semi - 69) / 12);
+    return Math.min(20000, 440 * Math.pow(2, (base + 12 * this.p.octave + this.root + semi - 69) / 12));
   }
 
   // The current chord's root as a scale degree.
@@ -3260,6 +3283,8 @@ export class ParticleSound {
       if ((F.thump > 0.3 || F.drop || F.scene || F.born > Math.max(40, F.n * 0.04)) && since > 1) move = true;
       else if (since >= per * 2) move = true;
     } else if (Math.floor(this.beat / per) !== Math.floor(before / per)) move = true;
+    // Above half Field drive, a new scene, a shape forming or a burst can move the chord on too.
+    else if (P.field > 0.5 && since > 2 && (F.scene || F.shape || F.thump > 0.5) && Math.random() < (P.field - 0.5) * 2) move = true;
     if (move) {
       this.chord++;
       this.lastChange = this.beat;
@@ -3876,6 +3901,51 @@ export class ParticleSound {
   get beatPlaying() {
     return this.beatIdx;
   }
+  /** This bar's beat move: the song section's, else the one the field asks for. */
+  private beatMove(): BeatMove {
+    const m = this.secMove?.beat ?? 'full';
+    return m === 'full' && this.fieldMv ? this.fieldMv : m;
+  }
+
+  /** Once a bar, Field drive reads the field: a calm stretch thins the beat, a
+   *  wild one fills it, a surge builds and drops; the scene's colour sets the
+   *  key and its pace nudges the tempo. */
+  private fieldBar(F: SoundFrame, D: number) {
+    const e = this.energy;
+    this.eBar += (e - this.eBar) * 0.4;
+    this.eBarSlow += (this.eBar - this.eBarSlow) * 0.12;
+    // Thin or fill, with room between the two so it doesn't flicker.
+    const m = this.fieldMv;
+    if (D < 0.25) this.fieldMv = null;
+    else if (m === 'sparse') this.fieldMv = this.eBar > 0.12 ? null : m;
+    else if (m === 'busy') this.fieldMv = this.eBar < 0.45 ? null : m;
+    else this.fieldMv = this.eBar < 0.06 ? 'sparse' : this.eBar > 0.6 && D >= 0.5 ? 'busy' : null;
+    // A surge (the field suddenly much busier than it has been): a short build
+    // and a drop. Not within 16 bars of the last, nor while a song plays its form.
+    if (D >= 0.7 && this.dropAt < 0 && this.songFrom < 0 && this.p.drums > 0 && this.beat - this.lastSurge > 64 && this.eBar - this.eBarSlow > 0.22) {
+      this.lastSurge = this.beat;
+      this.buildDrop(2);
+    }
+    // The key: the scene's colour round the circle of fifths. A new colour
+    // has to hold for two bars before the key moves.
+    const hue = F.hue ?? -1;
+    const want = D >= 0.5 && hue >= 0 && this.p.chordMove !== 'song' ? (((Math.round(hue * 12) % 12) * 7) % 12 + 5) % 12 - 5 : 0;
+    if (want !== this.keyWant) (this.keyWant = want), (this.keyBars = 0);
+    else if (want !== this.keyShift && ++this.keyBars >= 2) this.keyShift = want;
+  }
+
+  /** The tempo: the setting, nudged by the field's pace above half Field drive
+   *  (the Field style follows it outright), a few BPM a bar at most. */
+  private fieldTempo(base: number, D: number) {
+    const pace = Math.min(1, this.eBar * 1.8);
+    const want = this.p.fieldSong ? 70 + 70 * pace : base * (1 + 0.12 * Math.max(0, D - 0.5) * (pace - 0.5));
+    // A new Tempo setting (a new song) starts from it.
+    if (!this.tempoNow || base !== this.tempoBase) this.tempoNow = this.tempoBase = base;
+    const step = this.p.fieldSong ? 4 : 2;
+    this.tempoNow = Math.round(this.tempoNow + Math.max(-step, Math.min(step, want - this.tempoNow)));
+    if (!this.p.fieldSong && D <= 0.5) this.tempoNow = base;
+  }
+
   private beatOf(P: SoundParams, tick: number, s: number) {
     if (P.groove) return { g: genreById(P.genre) ?? GENRES[0], beat: P.groove.beat, bar: Math.floor(tick / 16) };
     const g = P.genre ? genreById(P.genre) : undefined;
@@ -3900,8 +3970,12 @@ export class ParticleSound {
     const V = P.vary;
     const hits = new Map<DrumRow, { v: number; n: number }>();
     const calm = P.follow * Math.max(0, 0.7 - e * 1.6);
+    const lead = Math.max(0, (P.follow - 0.5) * 2);
+    const m2 = Math.max(1, this.gridMean * 2);
+    const G = this.grid;
+    const crowd = (r: DrumRow) => (r === 'k' ? G[6] + G[7] : r === 's' || r === 'c' || r === 'r' ? G[3] + G[4] : r === 'h' || r === 'o' ? G[0] + G[1] : (G[2] + G[5]) * 1) / m2;
     // Song mode: this section's beat move. Half-time reads the beat at half speed.
-    const mv = this.secMove?.beat ?? 'full';
+    const mv = this.beatMove();
     const half = mv === 'half';
     for (const r of DRUM_ROWS) {
       const row = B.beat[r];
@@ -3923,6 +3997,16 @@ export class ParticleSound {
       // Follow the field: calm thins out the soft hits, busy adds hats.
       if (h && !anchor && h.v < calm) h = null;
       if (!h && r === 'h' && P.follow > 0 && e > 0.5 && Math.random() < P.follow * (e - 0.5) * 0.8) h = { v: 0.4, n: 1 };
+      // Past half, the field plays the drummer's hands too: the crowd in this
+      // step's column sets how hard each drum lands (low: kick, middle: snare,
+      // high: hats), an empty column drops the soft hits, a thick one adds some.
+      if (lead > 0) {
+        const c = crowd(r);
+        if (h) {
+          if (!anchor && c < 0.2 && Math.random() < lead * 0.7) h = null;
+          else h = { v: h.v * (1 + lead * 0.7 * (Math.min(2, c) - 1)), n: h.n };
+        } else if ((r === 'h' || r === 'p' || r === 'r') && c > 1.8 && s % 2 === 0 && Math.random() < lead * 0.3) h = { v: 0.35, n: 1 };
+      }
       if (h) hits.set(r, h);
     }
     this.moveHits(mv, hits, s);
@@ -4416,7 +4500,25 @@ export class ParticleSound {
     const drumE = (e: number) => Math.min(1, e * Math.max(0.4, 1 + 1.6 * (D - 0.5)));
 
     // Clock: the song's tempo when playing along, else the Tempo setting.
-    const bpm = P.music === 'along' && F.musicOn && F.bpm > 40 ? F.bpm : P.tempo;
+    const along = P.music === 'along' && F.musicOn && F.bpm > 40;
+    const bpm = along ? F.bpm : this.tempoNow && (P.fieldSong || D > 0.5) ? this.tempoNow : P.tempo;
+    if (along) this.keyShift = 0;
+    else if (Math.floor(this.beat / 4) !== this.fieldBarN) {
+      this.fieldBarN = Math.floor(this.beat / 4);
+      this.fieldBar(F, D);
+      this.fieldTempo(P.tempo, D);
+    }
+    // Where the crowd sits, top to bottom (a small sample, smoothed).
+    if (F.n > 0) {
+      let hy = 0, hn = 0;
+      for (let k = 0; k < 24; k++) {
+        const i = (Math.random() * F.n) | 0;
+        if (F.dead && F.dead[i]) continue;
+        hy += 1 - F.py[i] / h;
+        hn++;
+      }
+      if (hn) this.hiS += (hy / hn - this.hiS) * Math.min(1, F.dt * 0.8);
+    }
     this.bpmNow = bpm;
     // Levels fall back between notes.
     const fall = Math.exp(-F.dt * 5);
@@ -4531,7 +4633,7 @@ export class ParticleSound {
     // and a new chord blooms (brighter and louder) before settling.
     const pd = PADS[P.padSound] ?? PADS.soft;
     const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
-    const chordKey = `${P.scale}${P.root}${P.octave}${this.chordRoot()}${this.voicing}${P.padSound}${P.padOct ?? 0}`;
+    const chordKey = `${P.scale}${this.root}${P.octave}${this.chordRoot()}${this.voicing}${P.padSound}${P.padOct ?? 0}`;
     if (chordKey !== this.padChord && P.pad > 0) {
       const first = !this.padChord;
       this.padChord = chordKey;
@@ -4734,7 +4836,7 @@ export class ParticleSound {
         this.grid[Math.min(ROWS - 1, Math.max(0, Math.floor((F.py[i] / h) * ROWS)))]++;
         tot++;
       }
-      const mean = (F.n / stride / STEPS) / ROWS;
+      const mean = (this.gridMean = (F.n / stride / STEPS) / ROWS);
 
       // Steps: where particles crowd in this column, that row plays (a chord
       // tone), with a soft tick for the pulse.
@@ -4864,6 +4966,14 @@ export class ParticleSound {
           if (play) bq = { deg, vel: s % 8 === 0 ? 1 : 0.8, len: len * P.length * this.lenK, slide: false, up: 0 };
         }
       }
+      // Field drive: a crowd high on the screen lifts the bass an octave, the
+      // odd soft note moves to the fifth, and a spread-out field holds notes longer.
+      if (bq && D > 0.25 && pat === 'beat') {
+        const lift = (D - 0.25) / 0.75;
+        if (this.hiS > 0.6 && Math.random() < lift * 0.5) bq.deg += this.L;
+        else if (bq.vel < 1 && Math.random() < lift * 0.2) bq.deg = this.chordTone(2);
+        bq.len *= 1 + lift * (this.spreadS - 0.5) * 0.8;
+      }
       if (P.bass > 0) bq = this.bassShape(bq, pat, s, e, stepDur, ed);
       if (bq) {
         this.gridNow[48 + s] = 1;
@@ -4883,7 +4993,7 @@ export class ParticleSound {
         const live = e > 0.03;
         const de = drumE(e);
         // Song mode: the section's beat move (half-time plays every other step at half speed).
-        const mv = this.secMove?.beat ?? 'full';
+        const mv = this.beatMove();
         const odd = mv === 'half' && tick % 2 === 1;
         const q = mv === 'half' ? (tick >> 1) % 16 : s;
         let kick = ed(0, live && !onKick && !odd && (q === 0 || (q === 8 && de > 0.12) || (q % 2 === 0 && de > 0.25 && low > m2 * 1.6)));

@@ -1166,6 +1166,76 @@ export const GENRES: Genre[] = [
       { name: 'Haze', from: 'Chillwave', sound: 'Chillwave', kit: 'tape' },
     ],
   },
+  // Ambient with a pulse: soft beats under the drift. Their styles let the field
+  // lead the drummer (Follow the field high), so the beat breathes with the picture.
+  {
+    id: 'ambtechno', name: 'Ambient techno', bpm: 118, swing: 0, kit: 'dub', bass: 'sub', fill: 'drop', beats: [
+      { name: 'Submerged', k: 'X...X...X...X...', h: '..o...o...o...o.', r: '......o.......o.', b: 'b.....b...b.....' },
+      { name: 'Dub chord', k: 'X...X...X...X...', h: '..x...x...x...x.', p: '....o.......o..?', b: '..b...b...b...b.' },
+      { name: 'Pulse', k: 'X.......X.......', h: 'o.o.o.o.o.o.o.o.', b: 'b...............' },
+      { name: 'Haze', k: 'X...X...X...X...', c: '....o.......o...', h: '?.o.?.o.?.o.?.o.', b: 'b..b....b..b....' },
+    ],
+    versions: [
+      { name: 'Deep', from: 'Submerged', sound: 'Dub techno', bpm: 120, kit: 'minimal' },
+      { name: 'Arctic', from: 'Pulse', sound: 'Northern lights', bpm: 112 },
+    ],
+  },
+  {
+    id: 'ambdub', name: 'Ambient dub', bpm: 76, swing: 0.15, kit: 'dub', bass: 'sub', fill: 'drop', beats: [
+      { name: 'Drift', k: 'X.........X.....', r: '....o.......o...', h: '..o...o...o...o.', b: 'B.....b...b.....' },
+      { name: 'Rim echo', k: 'X.......X.......', r: '....x.......x..o', p: '......?.......?.', b: 'B.......b..f....' },
+      { name: 'Soft steppers', k: 'X...X...X...X...', r: '....o.......o...', h: '..o...o...o...o.', b: 'B..b..b.B..b..b.' },
+    ],
+    versions: [
+      { name: 'Fog', from: 'Drift', sound: 'Fog machine', bpm: 70 },
+      { name: 'Echo chamber', from: 'Rim echo', sound: 'Dub echoes' },
+    ],
+  },
+  {
+    id: 'ambpulse', name: 'Ambient pulse', bpm: 64, swing: 0, kit: 'soft', bass: 'sub', fill: 'drop', beats: [
+      { name: 'Heartbeat', k: 'X..x............', b: 'B...............' },
+      { name: 'Clock', k: 'X.......X.......', h: 'o...o...o...o...', b: 'b...............' },
+      { name: 'Breath', k: 'X...............', p: '........o.......', h: '....o.......o...', b: 'B.......f.......' },
+      { name: 'Tide', k: 'X.....x.........', r: '........o.......', b: 'B.....b.........' },
+    ],
+    versions: [
+      { name: 'Space', from: 'Heartbeat', sound: 'Deep space', bpm: 60 },
+      { name: 'Vigil', from: 'Breath', sound: 'Cathedral', bpm: 56 },
+    ],
+  },
+  {
+    id: 'ambbreaks', name: 'Ambient breaks', bpm: 86, swing: 0.1, kit: 'lofi', bass: 'round', fill: 'roll', beats: [
+      { name: 'Distant break', k: 'X.....x...X.....', s: '....o.......o..o', h: 'o.o.o.o.o.o.o.o.', b: 'b.........b.....' },
+      { name: 'Rain break', k: 'X.........x.....', s: '....o..o....o...', h: '?o?o?o?o?o?o?o?o', b: 'b.........f.....' },
+      { name: 'Half-time', k: 'X.........X.....', s: '........o.......', h: 'o...o...o...o...', b: 'B.........b.....', bpm: 80 },
+    ],
+    versions: [
+      { name: 'Rainfall', from: 'Rain break', sound: 'Rain on glass', bpm: 84 },
+      { name: 'Aurora', from: 'Distant break', sound: 'Northern lights' },
+    ],
+  },
+  {
+    id: 'ritual', name: 'Ritual', bpm: 72, swing: 0.1, kit: 'hand', bass: 'sub', fill: 'toms', beats: [
+      { name: 'Frame drum', k: 'X.....x...X.....', p: '..o...o...o..o..', t: '........o.......', b: 'B...............' },
+      { name: 'Procession', k: 'X.......X.......', t: '....x.......x...', p: 'o.o.o.o.o.o.o.o.', b: 'B.......B.......' },
+      { name: 'Trance drum', k: 'X..xX..xX..xX..x', p: '.o.o.o.o.o.o.o.o', b: 'B...............', bpm: 80 },
+    ],
+    versions: [
+      { name: 'Temple', from: 'Procession', sound: 'Koto temple', kit: 'tabla' },
+      { name: 'Forest', from: 'Frame drum', sound: 'Flute forest' },
+    ],
+  },
+  {
+    id: 'ambglitch', name: 'Glitch ambient', bpm: 100, swing: 0, kit: 'glitch', bass: 'fm', fill: 'glitch', beats: [
+      { name: 'Clicks', k: 'X.......!.......', h: '!o!.!o!.!o!.!o!.', p: '..o.....o..!....', b: 'b...........?...' },
+      { name: 'Microhouse', k: 'X...X...X...X...', h: '..o!..o!..o!..o!', r: '.....o.......o..', b: '..b.......b.....', bpm: 118 },
+      { name: 'Dust', k: 'X.........!.....', s: '.......o.......!', h: '!!!!!!!!!!!!!!!!', b: 'b...............', bpm: 90 },
+    ],
+    versions: [
+      { name: 'Chimes', from: 'Clicks', sound: 'Wind chimes' },
+      { name: 'Scan lines', from: 'Dust', sound: 'Scanner' },
+    ],
+  },
 ];
 export const genreById = (id: string) => GENRES.find((g) => g.id === id);
 

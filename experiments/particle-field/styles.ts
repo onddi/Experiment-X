@@ -23,8 +23,16 @@ export interface Style {
 export const FAMILIES: Record<string, string> = { rap: 'Rap', techno: 'Techno', psy: 'Psytrance', dnb: 'D&B', dubstep: 'Dubstep', hard: 'Hard', synthwave: 'Synthwave', ambient: 'Ambient', latin: 'Latin', afro: 'Afro' };
 
 export const STYLES: Style[] = [
+  // No genre: the picture sets the tempo, key, scale, drums and instruments.
+  { id: 'field', name: 'Field', beat: '', vars: ['Field'] },
   { id: 'ambient', name: 'Ambient', beat: '', vars: ['Deep space', 'Rain on glass', 'Northern lights', 'Wind chimes', 'Cathedral', 'Music box night', 'Harp garden'], family: 'ambient' },
   { id: 'darkambient', name: 'Dark ambient', beat: '', vars: ['Fog machine', 'Cathedral'], family: 'ambient' },
+  { id: 'ambtechno', name: 'Ambient techno', beat: 'ambtechno', vars: ['Dub techno', 'Deep space'], family: 'ambient' },
+  { id: 'ambdub', name: 'Ambient dub', beat: 'ambdub', vars: ['Dub echoes', 'Fog machine'], family: 'ambient' },
+  { id: 'ambpulse', name: 'Ambient pulse', beat: 'ambpulse', vars: ['Deep space', 'Cathedral'], family: 'ambient' },
+  { id: 'ambbreaks', name: 'Ambient breaks', beat: 'ambbreaks', vars: ['Northern lights', 'Rain on glass'], family: 'ambient' },
+  { id: 'ritual', name: 'Ritual', beat: 'ritual', vars: ['Flute forest', 'Koto temple'], family: 'ambient' },
+  { id: 'ambglitch', name: 'Glitch ambient', beat: 'ambglitch', vars: ['Rain on glass', 'Wind chimes', 'Scanner'], family: 'ambient' },
   { id: 'world', name: 'World', beat: '', vars: ['Koto temple', 'Flute forest', 'Kalimba campfire', 'Gamelan', 'Steel band'],
     varBeats: { 'Kalimba campfire': ['afro', 'Highlife'], Gamelan: ['afro', 'Gamelan clave'], 'Steel band': ['dancehall', 'Island'] } },
   { id: 'band', name: 'Band', beat: '', vars: ['Lounge', 'Blues bar', 'Gospel organ', 'Vibes café'],
