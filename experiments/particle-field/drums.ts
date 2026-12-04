@@ -1026,6 +1026,132 @@ export const GENRES: Genre[] = [
       { name: 'Crypt', k: 'X...............', c: '........X.......', r: '..o...o...o...o.', b: 'B.......~.......' },
     ],
   },
+  {
+    // Log drum: a pitched, bouncing bass hit on the off-beats, with shakers in
+    // sixteenths and soft claps; jazzy piano chords on top.
+    id: 'amapiano', name: 'Amapiano', bpm: 113, swing: 0.15, kit: 'afroperc', bass: 'fm', fill: 'toms', beats: [
+      { name: 'Log drum', k: 'X...X...X...X...', c: '....x.......x...', h: 'xoxoxoxoxoxoxoxo', p: '..x...x.....x...', b: 'B..b..b...b.b..u' },
+      { name: 'Private school', k: 'X.......X.......', r: '...x..x....x..x.', h: 'x.xxx.xxx.xxx.xx', b: 'B.....b.b..b....' },
+      { name: 'Bacardi', k: 'X...X...X...X...', c: '....x.......x.x.', p: 'x..x..x.x..x..x.', h: 'xoxoxoxoxoxoxoxo', b: 'B.b..b.bb..b.b..' },
+      { name: 'Deep piano', k: 'X.......X.......', h: '..x...x...x...x.', r: '....x.......x...', b: 'B..b......b..b..' },
+    ],
+    versions: [{ name: 'Sunday lounge', from: 'Deep piano', sound: 'Lounge', bpm: 110 }],
+  },
+  {
+    // Dembow: the kick on every beat, the snare on the 3-3-2 between.
+    id: 'reggaeton', name: 'Reggaeton', bpm: 94, swing: 0, kit: '808', bass: '808', fill: 'drop', beats: [
+      { name: 'Dembow', k: 'X...X...X...X...', s: '...x..x....x..x.', h: 'x.x.x.x.x.x.x.x.', b: 'B..b..b.B..b..b.' },
+      { name: 'Perreo', k: 'X...X...X...X...', c: '...x..x....x..x.', h: 'xxxxxxxxxxxxxxxx', b: 'B..b..b.b..b..u.' },
+      { name: 'Romántico', k: 'X.......X.......', s: '...x..x....x..x.', p: '..x...x...x...x.', b: 'B.....b.B.....b.', bpm: 88 },
+      { name: 'Dominicano', k: 'X..xX..xX..xX..x', s: '...x..x....x..x.', h: 'x.x.x.x.x.x.x.x.', b: 'B..bB..bB..bB..b', bpm: 120 },
+    ],
+    versions: [{ name: 'Timbalero', from: 'Dembow', kit: 'latin', bpm: 96 }],
+  },
+  {
+    // Syncopated drums on a 3-3-2, shakers, congas and a bouncing bass.
+    id: 'afrobeats', name: 'Afrobeats', bpm: 104, swing: 0.2, kit: 'afroperc', bass: 'round', fill: 'toms', beats: [
+      { name: 'Afrobeats', k: 'X..x..X...X..x..', r: '...x..x....x..x.', h: 'xoxoxoxoxoxoxoxo', p: '..x..x.x..x..x..', b: 'B..b..b...b.b...' },
+      { name: 'Afro-swing', k: 'X.....X...X.....', c: '....X.......X...', h: 'x.xx.xx.x.xx.xx.', b: 'B.....b.b..b....', bpm: 100 },
+      { name: 'Highlife groove', k: 'X.......X.......', p: 'x.x.xx.x.x.xx.x.', r: '..x..x..x..x..x.', b: 'B..b.b..B..b.b..' },
+      { name: 'Afro house', k: 'X...X...X...X...', p: '..x..x....x..x..', h: '..x...x...x...x.', r: '...x......x.....', b: '..b..b..b..b..b.', bpm: 122 },
+    ],
+    versions: [{ name: 'Campfire', from: 'Highlife groove', sound: 'Kalimba campfire', bpm: 100, kit: 'hand' }],
+  },
+  {
+    // Lazy, behind-the-beat drums and a bass that walks a little.
+    id: 'rnb', name: 'R&B', bpm: 76, swing: 0.4, kit: 'studio', bass: 'fingered', fill: 'hats', beats: [
+      { name: 'Slow jam', k: 'X......xX.......', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'B.....b.b..t....' },
+      { name: 'Neo-soul', k: 'X..x....X.x.....', s: '....X.......X..o', h: 'xoxoxoxoxoxoxoxo', r: '..........o.....', b: 'B..b....b.b..f..', bpm: 84 },
+      { name: '90s R&B', k: 'X......xX.x.....', c: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'B......bb.b.....', bpm: 92 },
+      { name: 'Quiet storm', k: 'X.......X.......', r: '....x.......x...', h: '..x...x...x...x.', b: 'B.......f.......', bpm: 68 },
+    ],
+    versions: [{ name: 'Velvet', from: 'Quiet storm', sound: 'Lounge', bass: 'fretless' }],
+  },
+  {
+    // A band in a room: kick and snare, eighth hats, a bass on the root.
+    id: 'rock', name: 'Rock', bpm: 120, swing: 0, kit: 'rock', bass: 'picked', fill: 'toms', beats: [
+      { name: 'Rock', k: 'X.......X.X.....', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'b.b.b.b.b.b.b.b.' },
+      { name: 'Indie', k: 'X..x....X.......', s: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'bbbbbbbbbbbbbbbb', bpm: 132 },
+      { name: 'Half-time', k: 'X.......X.......', s: '........X.......', h: 'x.x.x.x.x.x.x.x.', b: 'B.......b.......', bpm: 140 },
+      { name: 'Punk', k: 'X...X...X...X...', s: '..X...X...X...X.', h: 'x.x.x.x.x.x.x.x.', b: 'bbbbbbbbbbbbbbbb', bpm: 170 },
+      { name: 'Ballad', k: 'X.......X..x....', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', y: 'X...............', b: 'B.......b.......', bpm: 72 },
+    ],
+    versions: [{ name: 'Garage band', from: 'Indie', sound: 'Fuzz garage', kit: 'vintage' }],
+  },
+  {
+    // A games console: square-wave bass in octaves, noise drums, fast arpeggios.
+    id: 'chiptune', name: 'Chiptune', bpm: 150, swing: 0, kit: 'toy', bass: 'chip', fill: 'roll', beats: [
+      { name: 'Overworld', k: 'X.....X.X.......', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'bubububububububu' },
+      { name: 'Boss fight', k: 'X.X.X.X.X.X.X.X.', s: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'bbbbbbbbbbbbbbbb', bpm: 170 },
+      { name: 'Dungeon', k: 'X.......X..X....', s: '....X.......X...', h: '..x...x...x...x.', b: 'B..b..b.B..b..f.', bpm: 110 },
+      { name: 'Victory', k: 'X...X...X...X...', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'b.f.u.f.b.f.u.f.', bpm: 140 },
+    ],
+    versions: [{ name: 'Arcade', from: 'Overworld', sound: 'Arcade', kit: 'glitch' }],
+  },
+  {
+    // 80s Tokyo: drum machine, slap bass in octaves, lush major-seventh chords.
+    id: 'citypop', name: 'City pop', bpm: 108, swing: 0.15, kit: 'linn', bass: 'slap', fill: 'toms', beats: [
+      { name: 'City pop', k: 'X.....x.X.......', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'B..b.ub.b..b.ub.' },
+      { name: 'Plastic', k: 'X...X...X...X...', s: '....X.......X...', h: 'xoxoxoxoxoxoxoxo', b: 'b.ub.ub.b.ub.ub.', bpm: 104 },
+      { name: 'Night cruise', k: 'X......xX.......', s: '....X.......X...', h: 'x.xxx.xxx.xxx.xx', b: 'B...b.u.b...b.u.' },
+      { name: 'Vaporwave', k: 'X.......X.......', s: '....X.......X...', h: '..x...x...x...x.', b: 'B.......b.......', bpm: 80, kit: 'tape' },
+    ],
+    versions: [{ name: 'Mall at midnight', from: 'Vaporwave', sound: 'Vaporwave', bpm: 78, bass: 'fretless', swing: 0.2 }],
+  },
+  {
+    // Chicago at 160: stuttering kicks, triplet-feel toms, chopped voices.
+    id: 'footwork', name: 'Footwork', bpm: 160, swing: 0, kit: 'punchy', bass: '808', fill: 'glitch', beats: [
+      { name: 'Footwork', k: 'X..X..X...X..X..', c: '....x.......x...', h: '..x...x...x...x.', p: 'x..x..x.x..x..x.', b: 'B..b..b...b..b..' },
+      { name: 'Juke', k: 'X.X...X.X.X...X.', c: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'B.b...b.b.b...b.' },
+      { name: 'Teklife', k: 'X..X..X..X..X...', r: '..x..x..x..x..x.', t: '.....x.......x..', b: 'B..b..b..b..b...' },
+      { name: 'Ghetto house', k: 'X...X...X...X...', c: '..x...x...x...x.', h: 'xxxxxxxxxxxxxxxx', b: 'b..b..b.b..b..b.', bpm: 150 },
+    ],
+  },
+  {
+    // Every beat a distorted, pitched kick; the bass rolls in the gaps; huge leads.
+    id: 'hardstyle', name: 'Hardstyle', bpm: 150, swing: 0, kit: 'hard', bass: 'dist808', fill: 'roll', beats: [
+      { name: 'Euphoric', k: 'X...X...X...X...', c: '....x.......x...', h: '..x...x...x...x.', b: '..bb..bb..bb..bb' },
+      { name: 'Rawstyle', k: 'X...X...X...X...', h: 'xxxxxxxxxxxxxxxx', b: '.bbb.bbb.bbb.bbb', bpm: 155 },
+      { name: 'Reverse bass', k: 'X...X...X...X...', o: '..X...X...X...X.', b: '..b...b...b...b.' },
+      { name: 'Anthem', k: 'X...X...X...X...', c: '....X.......X...', h: '..x...x...x...x.', y: 'X...............', b: '..bu..bu..bu..bu' },
+    ],
+  },
+  {
+    // Film score drums: taiko and big toms, a snare march, long swells.
+    id: 'cinematic', name: 'Cinematic', bpm: 90, swing: 0, kit: 'cinematic', bass: 'brass', fill: 'toms', beats: [
+      { name: 'Epic', k: 'X.......X.......', t: 'X..X..X.X..X..X.', s: '....X.......X...', b: 'B.......B.......' },
+      { name: 'Taiko', k: 'X...............', t: 'X.x.X..xX.x.X..x', b: 'B...............' },
+      { name: 'March', k: 'X.......X.......', s: 'x.xxx.x.x.xxx.x.', b: 'B...b...B...b...', bpm: 100 },
+      { name: 'Swell', k: 'X...............', t: '............xxxx', b: 'B...............', bpm: 70 },
+    ],
+  },
+  {
+    // 808 electro-funk: syncopated kicks, sixteenth hats, robotic leads.
+    id: 'electro', name: 'Electro', bpm: 125, swing: 0, kit: 'electro', bass: 'synth', fill: 'glitch', beats: [
+      { name: 'Electro funk', k: 'X......X..X.....', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', p: '..x.....x.x.....', b: 'B..b..b.b..b.u..' },
+      { name: 'Planet', k: 'X.....X...X.....', c: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'B.....b...b.....' },
+      { name: 'Deep sea', k: 'X..X..X...X..X..', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'B..b..b...b..b..', bpm: 135 },
+      { name: 'Miami bass', k: 'X.....X.X.......', c: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'B.....B.B.......', bpm: 130, kit: '808' },
+    ],
+  },
+  {
+    // Rio: the surdo answering on the second beat, tamborim and ganzá on top.
+    id: 'samba', name: 'Samba', bpm: 100, swing: 0.15, kit: 'latin', bass: 'round', fill: 'toms', beats: [
+      { name: 'Samba', k: '........X......x', t: 'x.......x.......', p: 'x.xx.x.xx.x.x.x.', h: 'xxxxxxxxxxxxxxxx', b: 'B......bB......b' },
+      { name: 'Partido alto', k: 'X.......X.......', r: '..x..x.x...x.x..', p: 'x.xx.x..x.xx.x..', h: 'x.x.x.x.x.x.x.x.', b: 'B..b..b.B..b..b.' },
+      { name: 'Batucada', k: 'X..x....X..x....', s: 'x.xx.x.xx.x.xx.x', p: '..x...x...x...x.', b: 'B..b....B..b....', bpm: 110 },
+    ],
+    versions: [{ name: 'Bossa', from: 'Partido alto', sound: 'Bossa nova', bpm: 92, kit: 'brush' }],
+  },
+  {
+    // Colombia: the güira scraping sixteenths, kick on one and three, the bass on root and fifth.
+    id: 'cumbia', name: 'Cumbia', bpm: 95, swing: 0.1, kit: 'latin', bass: 'round', fill: 'toms', beats: [
+      { name: 'Cumbia', k: 'X.......X.......', r: '..x...x...x...x.', h: 'x.xxx.xxx.xxx.xx', p: '......x.......x.', b: 'B...f...B...f...' },
+      { name: 'Villera', k: 'X...X...X...X...', c: '..x...x...x...x.', h: 'x.xxx.xxx.xxx.xx', b: 'B..fB..fB..fB..f', bpm: 98 },
+      { name: 'Digital', k: 'X.......X.......', c: '....x.......x...', h: 'x.xxx.xxx.xxx.xx', p: '..x...x...x...x.', b: 'B...f.b.B...f.u.', bpm: 100, kit: '808' },
+      { name: 'Chicha', k: 'X.......X.......', r: '..x...x...x...x.', p: 'x.x.x.x.x.x.x.x.', b: 'B.f.B.f.B.f.B.f.', bpm: 92 },
+    ],
+  },
 ];
 export const genreById = (id: string) => GENRES.find((g) => g.id === id);
 

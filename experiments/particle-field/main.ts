@@ -19194,6 +19194,19 @@ const GENRE_FLAVOR: Record<string, Flavor> = {
   gqom: { sndTick: 0.2, sndTickPattern: 'tresillo', sndSeqTickSound: 'wood', sndSub: 0.4, sndBassSnap: -0.3, sndBassDecay: 0.3 },
   psy: { sndTick: 0.25, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.4, sndBassSnap: 0.6, sndBassDecay: -0.4 },
   folktronica: { sndTick: 0.25, sndTickPattern: 'eighths', sndSeqTickSound: 'shaker', sndSeqStyle: 'up', sndHumanAmt: 0.3 },
+  amapiano: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndBassSnap: 0.4, sndBassDecay: 0.3, sndBassGlide: 0.3, sndHumanAmt: 0.3, sndRoom: 0.2 },
+  reggaeton: { sndTick: 0.25, sndTickPattern: 'tresillo', sndSeqTickSound: 'rim', sndBassDecay: 0.2, sndSub: 0.3, sndHumanAmt: 0.1 },
+  afrobeats: { sndTick: 0.3, sndTickPattern: 'clave', sndSeqTickSound: 'wood', sndHumanAmt: 0.35, sndBassSnap: 0.2 },
+  rnb: { sndTick: 0, sndHumanAmt: 0.5, sndBassDecay: 0.2, sndBassSnap: -0.2, sndRoom: 0.15 },
+  rock: { sndTick: 0, sndSeqStyle: 'strum', sndHumanAmt: 0.3, sndCrunch: 0.25, sndRoom: 0.3, sndBassGrit: 0.2 },
+  chiptune: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'blip', sndSeqStyle: 'up', sndCrunch: 0.5, sndBassSnap: 0.3, sndBassDecay: -0.3 },
+  citypop: { sndTick: 0.2, sndTickPattern: 'eighths', sndSeqTickSound: 'tamb', sndHumanAmt: 0.3, sndBassSnap: 0.4, sndBassWidth: 0.2, sndWaveAmt: 0.3 },
+  footwork: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'hat', sndBassGlide: 0.4, sndBassDecay: -0.3, sndKickLen: -0.5, sndCrunch: 0.15 },
+  hardstyle: { sndTick: 0.2, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndKickPunch: 0.5, sndCrunch: 0.25, sndPadPump: 0.5, sndKickLen: -0.1 },
+  cinematic: { sndTick: 0, sndPadBreath: 0.5, sndHumanAmt: 0.2, sndRoom: 0.4, sndKickLen: 0.5 },
+  electro: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'blip', sndSeqStyle: 'up', sndBassSnap: 0.3, sndBassRes: 0.3, sndCrunch: 0.1 },
+  samba: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.35 },
+  cumbia: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.3, sndBassSnap: 0.1 },
 };
 // A rolled song ('~' and its seed): the genre's recipe, from one of its written beats.
 const isRoll = (v: string) => v.startsWith('~');
@@ -20228,6 +20241,19 @@ const SOUND_PRESETS: [string, Partial<Settings>][] = [
   ['Psytrance', { sndTimbre: 'synth', sndScale: 'minor', sndProg: 'still', sndChordBars: 8, sndTempo: 145, sndStrings: 0.3, sndLength: 0.35, sndArp: 0.8, sndPadSound: 'dark', sndDrone: 0.3, sndBass: 0.8, sndBassSound: 'pulse', sndDrums: 0.65, sndKit: 'techno', sndDrive: 0.2, sndSweep: 0.85, sndEcho: 0.45, sndPing: true, sndReverb: 0.45 }],
   ['Suomisaundi', { sndTimbre: 'retro', sndScale: 'dorian', sndProg: 'custom', sndProgText: '1 2 1 7', sndChordBars: 4, sndTempo: 148, sndStrings: 0.2, sndLength: 0.3, sndArp: 0.6, sndPadSound: 'hollow', sndBass: 0.8, sndBassSound: 'acid', sndBassTone: 0.5, sndDrums: 0.65, sndKit: 'glitch', sndSwing: 0.06, sndDrive: 0.35, sndSweep: 0.9, sndChorus: 0.3, sndEcho: 0.5, sndPing: true, sndReverb: 0.35 }],
   ['Gqom', { sndTimbre: 'kalimba', sndScale: 'minor', sndProg: 'still', sndTempo: 126, sndStrings: 0.3, sndLength: 0.8, sndDrone: 0.55, sndPadSound: 'ooh', sndBass: 0.8, sndBassSound: 'sub', sndDrums: 0.7, sndEcho: 0.45, sndReverb: 0.6, sndBright: -0.2 }],
+  ['Amapiano', { sndTimbre: 'piano', sndScale: 'dorian', sndProg: 'custom', sndProgText: '1 4 6 5', sndTempo: 113, sndStrings: 0.5, sndLength: 0.5, sndPadSound: 'velvet', sndDrone: 0.3, sndBass: 0.85, sndBassSound: 'fm', sndDrums: 0.6, sndKit: 'afroperc', sndSwing: 0.15, sndEcho: 0.2, sndReverb: 0.35 }],
+  ['Reggaeton', { sndTimbre: 'nylon', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 6 3 7', sndTempo: 94, sndStrings: 0.45, sndLength: 0.4, sndPadSound: 'warm', sndDrone: 0.3, sndBass: 0.85, sndBassSound: '808', sndDrums: 0.7, sndKit: '808', sndEcho: 0.2, sndReverb: 0.3 }],
+  ['Afrobeats', { sndTimbre: 'guitar', sndScale: 'major', sndProg: 'custom', sndProgText: '1 4 6 5', sndTempo: 104, sndStrings: 0.5, sndLength: 0.3, sndPadSound: 'warm', sndDrone: 0.3, sndBass: 0.75, sndBassSound: 'round', sndDrums: 0.65, sndKit: 'afroperc', sndSwing: 0.2, sndChorus: 0.2, sndReverb: 0.3 }],
+  ['R&B', { sndTimbre: 'epiano', sndScale: 'dorian', sndProg: 'custom', sndProgText: '2 5 1 6', sndTempo: 76, sndStrings: 0.55, sndLength: 1, sndPadSound: 'velvet', sndDrone: 0.35, sndBass: 0.7, sndBassSound: 'fingered', sndDrums: 0.55, sndKit: 'studio', sndSwing: 0.4, sndChorus: 0.3, sndBright: -0.15, sndReverb: 0.35, sndVerb: 'plate' }],
+  ['Rock', { sndTimbre: 'eguitar', sndScale: 'major', sndProg: 'custom', sndProgText: '1 5 6 4', sndTempo: 120, sndStrings: 0.55, sndLength: 0.4, sndPadSound: 'organ', sndDrone: 0.2, sndBass: 0.7, sndBassSound: 'picked', sndDrums: 0.65, sndKit: 'rock', sndDrive: 0.35, sndReverb: 0.25, sndVerb: 'room' }],
+  ['City pop', { sndTimbre: 'epiano', sndScale: 'major', sndProg: 'custom', sndProgText: '4 3 6 1', sndTempo: 108, sndStrings: 0.5, sndLength: 0.5, sndPadSound: 'strings', sndDrone: 0.3, sndBass: 0.75, sndBassSound: 'slap', sndDrums: 0.65, sndKit: 'linn', sndSwing: 0.15, sndChorus: 0.45, sndBright: 0.1, sndReverb: 0.35 }],
+  ['Vaporwave', { sndTimbre: 'epiano', sndScale: 'major', sndProg: 'custom', sndProgText: '4 3 6 1', sndTempo: 80, sndStrings: 0.5, sndLength: 1, sndPadSound: 'tape', sndDrone: 0.45, sndBass: 0.6, sndBassSound: 'fretless', sndDrums: 0.5, sndKit: 'tape', sndLofi: 0.45, sndLofiMode: 'tape', sndChorus: 0.5, sndBright: -0.3, sndReverb: 0.55, sndVerb: 'plate' }],
+  ['Footwork', { sndTimbre: 'vox', sndScale: 'minor', sndProg: 'still', sndTempo: 160, sndStrings: 0.35, sndLength: 0.25, sndPadSound: 'ooh', sndDrone: 0.35, sndBass: 0.55, sndBassSound: '808', sndDrums: 0.65, sndKit: 'punchy', sndEcho: 0.2, sndReverb: 0.3 }],
+  ['Hardstyle', { sndTimbre: 'trance', sndScale: 'minor', sndProg: 'custom', sndProgText: '6 4 1 5', sndTempo: 150, sndStrings: 0.4, sndLength: 0.5, sndArp: 0.4, sndPadSound: 'supersaw', sndDrone: 0.4, sndBass: 0.45, sndBassSound: 'dist808', sndDrums: 0.65, sndKit: 'hard', sndDrive: 0.15, sndReverb: 0.45 }],
+  ['Cinematic', { sndTimbre: 'cello', sndScale: 'minor', sndProg: 'mystic', sndTempo: 90, sndStrings: 0.5, sndLength: 1.2, sndPadSound: 'strings', sndDrone: 0.6, sndBass: 0.6, sndBassSound: 'brass', sndDrums: 0.65, sndKit: 'cinematic', sndReverb: 0.6, sndVerb: 'hall' }],
+  ['Electro', { sndTimbre: 'synth', sndScale: 'minor', sndProg: 'still', sndTempo: 125, sndStrings: 0.35, sndLength: 0.3, sndArp: 0.5, sndPadSound: 'pwm', sndDrone: 0.3, sndBass: 0.75, sndBassSound: 'synth', sndDrums: 0.7, sndKit: 'electro', sndEcho: 0.3, sndPhaser: 0.3, sndReverb: 0.25 }],
+  ['Samba', { sndTimbre: 'nylon', sndScale: 'major', sndProg: 'custom', sndProgText: '2 5 1 6', sndTempo: 100, sndStrings: 0.5, sndLength: 0.4, sndPadSound: 'warm', sndDrone: 0.25, sndBass: 0.7, sndBassSound: 'round', sndDrums: 0.7, sndKit: 'latin', sndSwing: 0.15, sndReverb: 0.3 }],
+  ['Cumbia', { sndTimbre: 'accordion', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 4 5 1', sndTempo: 95, sndStrings: 0.6, sndLength: 0.35, sndPadSound: 'organ', sndDrone: 0.3, sndBass: 0.85, sndBassSound: 'round', sndDrums: 0.8, sndKit: 'latin', sndSwing: 0.1, sndReverb: 0.3, sndVerb: 'room' }],
 ];
 const SND_PRESETS_KEY = 'particle-field:sound-presets';
 const mySoundPresets = () => readJson<[string, Partial<Settings>][]>(SND_PRESETS_KEY, []);
