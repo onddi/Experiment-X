@@ -72,6 +72,10 @@ export type SimForces = {
   pulls: number[];
   /** Resting particles (piles, sticking) stay put while the push on them is under this (0: never). */
   restHold: number;
+  /** Resident only: lifespan in frames (for a swallowed one's new span), swallowing, coasting. */
+  life?: number;
+  swallow?: boolean;
+  coast?: boolean;
   /** Flocking pushes are in B.xy. */
   swarm: boolean;
   /** B was filled this frame (flocking pushes, or a launched particle's own friction in B.z). */
@@ -116,7 +120,8 @@ uniform vec2 uHand[${SIM_MAX_HANDS}]; uniform int uNHand, uHandMode; uniform flo
 uniform vec2 uPinch[${SIM_MAX_PINCH}]; uniform int uNPinch;
 uniform vec4 uSw[${SIM_MAX_SWEEP}]; uniform float uSwR[${SIM_MAX_SWEEP}]; uniform int uNSw; uniform float uSwK;
 uniform vec4 uPull[${SIM_MAX_PULL}]; uniform int uNPull;
-uniform float uRestHold;
+uniform float uRestHold, uLife;
+uniform int uSwallow, uCoast;
 vec2 placed(vec2 q){ vec2 d = q - uPl.xy; return uPl.xy + uPl.zw + vec2(d.x * uPlCS.x - d.y * uPlCS.y, d.x * uPlCS.y + d.y * uPlCS.x); }
 
 uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
@@ -165,19 +170,14 @@ vec2 flowAt(vec2 q){
   return vec2(0.);
 }
 
-void main(){
-  ivec2 ip = ivec2(gl_FragCoord.xy);
-  vec4 S = texelFetch(uS, ip, 0);
-  vec4 A = texelFetch(uA, ip, 0);
-  if (abs(A.w - 2.) < .5) { o = S; return; } // waiting, fading out or held by the CPU this frame
-  vec4 B = uAux == 1 ? texelFetch(uB, ip, 0) : vec4(0.);
-  int i = ip.y * uSide + ip.x;
+// The forces and the move for particle i, in the CPU step's order. False: a
+// resting one stayed put. C (age, span, tone, rnd) changes only when an
+// attractor swallows it (uSwallow), which starts it again at an edge.
+bool simMove(int i, inout vec2 p, inout vec2 v, vec4 A, vec4 B, inout uint st, inout vec4 C){
   int band = i - (i / 3) * 3;
-  vec2 p = S.xy, v = S.zw;
   float pz = A.z;
   bool resting = A.w > 3.5;
   bool homed = (resting ? A.w - 4. : A.w) < .5;
-  uint st = pcg(uint(i)) ^ (uFrame * 2654435761u);
 
   vec2 a = (vec2(rnd(st), rnd(st)) - .5) * uJit + uGrav;
   if (uFlow > 0.) {
@@ -234,7 +234,18 @@ void main(){
     if (dl > uWellR * 3.) continue;
     float f = uWellF * exp(-dl / uWellR) * min(1., dl / 18.); vec2 nn = d / dl;
     int kind = int(uWl[k].z);
-    if (kind == 1) a -= nn * f; else if (kind == 2) a += nn * f; else a += vec2(-nn.y - nn.x * .25, nn.x - nn.y * .25) * f;
+    if (kind == 1) {
+      a -= nn * f;
+      if (uSwallow == 1 && dl < 28.) {
+        // Swallowed at the core: back in from a random edge, as on the CPU.
+        float e = rnd(st) * 4., u = rnd(st);
+        p = vec2(e < 2. ? u * uView.x : e < 3. ? 1. : uView.x - 1., e < 1. ? 1. : e < 2. ? uView.y - 1. : u * uView.y);
+        v = vec2(0.);
+        C.x = 0.;
+        C.w = rnd(st);
+        C.y = uLife > 0. ? uLife * (.5 + rnd(st)) : 0.;
+      }
+    } else if (kind == 2) a += nn * f; else a += vec2(-nn.y - nn.x * .25, nn.x - nn.y * .25) * f;
   }
   if (uTension > 0.) a += (c - p) * .0009 * uTension + (vec2(rnd(st), rnd(st)) - .5) * .5 * uTension;
   vec2 dc = p - c; float dcl = length(dc) + 1.; vec2 uc = dc / dcl;
@@ -301,24 +312,106 @@ void main(){
     else f = edge * W2.x * 2.2;
     a += nn * f * W2.y;
   }
-  if (resting && uRestHold > 0. && dot(vec2(a.x, a.y - uGrav.y), vec2(a.x, a.y - uGrav.y)) < uRestHold) { o = vec4(p, 1e30, 0.); return; } // SIM_STAYED
+  if (resting && uRestHold > 0. && dot(vec2(a.x, a.y - uGrav.y), vec2(a.x, a.y - uGrav.y)) < uRestHold) return false;
   float dmp = uAux == 1 && B.z > 0. ? B.z : uDamp;
+  // Launched particles coast (resident: worked out here from the age).
+  if (uCoast == 1 && C.x < 62.) dmp = 1. - (1. - uDamp) * (.12 + .88 * max(0., (C.x - 32.) / 30.));
   v = (v + a * uDt) * pow(dmp, uDt);
   float zs = 1.;
   if (uDepth > 0.) { float base = .35 + pz; zs = uDepth <= 1. ? 1. + (base - 1.) * uDepth : pow(base, uDepth); }
   p += v * uSpeed * zs * uDt;
+  return true;
+}
+
+#ifndef RESIDENT
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  vec4 S = texelFetch(uS, ip, 0);
+  vec4 A = texelFetch(uA, ip, 0);
+  if (abs(A.w - 2.) < .5) { o = S; return; } // waiting, fading out or held by the CPU this frame
+  vec4 B = uAux == 1 ? texelFetch(uB, ip, 0) : vec4(0.);
+  int i = ip.y * uSide + ip.x;
+  uint st = pcg(uint(i)) ^ (uFrame * 2654435761u);
+  vec2 p = S.xy, v = S.zw;
+  vec4 C = vec4(0.);
+  o = simMove(i, p, v, A, B, st, C) ? vec4(p, v) : vec4(p, 1e30, 0.); // 1e30: SIM_STAYED
+}
+#else
+// Resident: the particles live here between frames. Their age moves on,
+// the forces and the move run, then the edges (wrap or bounce).
+layout(location = 1) out vec4 o1;
+uniform sampler2D uC;
+uniform int uEdge, uLifeOn;
+uniform float uRenewP, uFadeIn, uFadeOut;
+uniform vec3 uLaunch; // speed, direction, spread (radians)
+// launch(): a gentle random drift, plus the Launch settings.
+vec2 launchV(inout uint st){
+  vec2 v = (vec2(rnd(st), rnd(st)) - .5) * .4;
+  if (uLaunch.x <= 0.) return v;
+  float a = uLaunch.y + (rnd(st) - .5) * uLaunch.z;
+  float sp = uLaunch.x * (.6 + rnd(st) * .8);
+  return v + vec2(cos(a), sin(a)) * sp;
+}
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  vec4 S = texelFetch(uS, ip, 0);
+  vec4 A = texelFetch(uA, ip, 0);
+  vec4 C = texelFetch(uC, ip, 0);
+  if (abs(A.w - 2.) < .5) { o = S; o1 = C; return; }
+  int i = ip.y * uSide + ip.x;
+  uint st = pcg(uint(i)) ^ (uFrame * 2654435761u);
+  vec2 p = S.xy, v = S.zw;
+  // Keep fresh: a trickle picked to fade out and start over (by chance, at
+  // the CPU's rate).
+  if (uRenewP > 0. && C.y <= 0. && rnd(st) < uRenewP) C.y = C.x + uFadeOut;
+  C.x += uDt;
+  if (uLifeOn == 1 && (C.y <= 0. || C.x >= C.y)) {
+    if (C.y > 0.) {
+      // End of life: start again somewhere new.
+      p = vec2(rnd(st), rnd(st)) * uView;
+      C.x = 0.; C.w = rnd(st); C.y = uLife * (.5 + rnd(st));
+      v = launchV(st);
+    } else {
+      // Lifespan just switched on: stay visible, at a random point in life.
+      C.w = rnd(st); C.y = uLife * (.5 + rnd(st));
+      C.x = uFadeIn + rnd(st) * max(0., C.y - uFadeIn - uFadeOut);
+    }
+  } else if (uLifeOn == 0 && C.y > 0. && C.x >= C.y) {
+    // Faded out (keep fresh): starts again somewhere new and fades in.
+    p = vec2(rnd(st), rnd(st)) * uView;
+    C.x = 0.; C.w = rnd(st); C.y = 0.;
+    v = launchV(st);
+  }
+  if (!simMove(i, p, v, A, vec4(0.), st, C)) v = vec2(0.);
+  if (p.x < 0. || p.x >= uView.x || p.y < 0. || p.y >= uView.y) {
+    if (uEdge == 1) {
+      if (p.x < 0. || p.x >= uView.x) v.x = -v.x;
+      if (p.y < 0. || p.y >= uView.y) v.y = -v.y;
+      p = clamp(p, vec2(0.), uView - .5);
+    } else {
+      p -= uView * floor(p / uView);
+      p = mix(p, vec2(0.), vec2(greaterThanEqual(p, uView)));
+    }
+  }
   o = vec4(p, v);
-}`;
+  o1 = C;
+}
+#endif
+`;
 
 export class GpuSim {
   /** True once the device has shown it can't do this (no float targets, a software renderer). */
   failed = false;
   /** Run even on a software renderer (testing). */
   force = false;
+  /** The renderer's context, if there is one: resident particles are drawn from its textures. */
+  shared: WebGL2RenderingContext | null = null;
   private gl: WebGL2RenderingContext | null = null;
   private prog: WebGLProgram | null = null;
+  private rprog: WebGLProgram | null = null;
   private quad: WebGLVertexArrayObject | null = null;
   private u = new Map<string, WebGLUniformLocation | null>();
+  private ru = new Map<string, WebGLUniformLocation | null>();
   private texS: WebGLTexture | null = null;
   private texA: WebGLTexture | null = null;
   private texB: WebGLTexture | null = null;
@@ -332,41 +425,62 @@ export class GpuSim {
   B = new Float32Array(0);
   /** Where take() puts the moved place and speed (4 floats a particle). */
   R = new Float32Array(0);
+  /** Resident staging: age, span, tone, rnd; and gl, gone (4 floats a particle). */
+  C = new Float32Array(0);
+  G = new Float32Array(0);
   // The result is copied into this buffer on the GPU and fetched later, so
   // the CPU doesn't wait for the GPU to finish what it's already busy with.
   private pbo: WebGLBuffer | null = null;
   private sync: WebGLSync | null = null;
   private outLen = 0;
+  // Resident: place and speed, and age and the rest, each in two textures
+  // that take turns being read and written; homes and gl stay put.
+  private rS: (WebGLTexture | null)[] = [null, null];
+  private rC: (WebGLTexture | null)[] = [null, null];
+  private rG: WebGLTexture | null = null;
+  private rFbo: (WebGLFramebuffer | null)[] = [null, null];
+  private rCur = 0;
+  private rSide = 0;
+  /** Resident particles are on the GPU (until pull()). */
+  resident = false;
 
   private init() {
     if (this.gl || this.failed) return !!this.gl;
     try {
-      const cv = document.createElement('canvas');
-      cv.width = cv.height = 1;
-      const gl = cv.getContext('webgl2', { antialias: false, depth: false, stencil: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+      let gl = this.shared;
+      if (!gl) {
+        const cv = document.createElement('canvas');
+        cv.width = cv.height = 1;
+        gl = cv.getContext('webgl2', { antialias: false, depth: false, stencil: false, alpha: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+      }
       if (!gl || !gl.getExtension('EXT_color_buffer_float')) throw new Error('no float targets');
       // A software renderer runs shaders on the CPU, far slower than the JS step.
       const dbg = gl.getExtension('WEBGL_debug_renderer_info');
       const who = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : '';
       if (!this.force && /swiftshader|llvmpipe|softpipe|software|basic render/i.test(who)) throw new Error('software renderer: ' + who);
       const sh = (type: number, src: string) => {
-        const s = gl.createShader(type)!;
-        gl.shaderSource(s, src);
-        gl.compileShader(s);
-        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) ?? 'shader');
+        const s = gl!.createShader(type)!;
+        gl!.shaderSource(s, src);
+        gl!.compileShader(s);
+        if (!gl!.getShaderParameter(s, gl!.COMPILE_STATUS)) throw new Error(gl!.getShaderInfoLog(s) ?? 'shader');
         return s;
       };
-      const pr = gl.createProgram()!;
-      gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS));
-      gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS));
-      gl.bindAttribLocation(pr, 0, 'p');
-      gl.linkProgram(pr);
-      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr) ?? 'link');
-      const nU = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS) as number;
-      for (let k = 0; k < nU; k++) {
-        const info = gl.getActiveUniform(pr, k)!;
-        this.u.set(info.name, gl.getUniformLocation(pr, info.name));
-      }
+      const link = (fs: string, um: Map<string, WebGLUniformLocation | null>) => {
+        const pr = gl!.createProgram()!;
+        gl!.attachShader(pr, sh(gl!.VERTEX_SHADER, VS));
+        gl!.attachShader(pr, sh(gl!.FRAGMENT_SHADER, fs));
+        gl!.bindAttribLocation(pr, 0, 'p');
+        gl!.linkProgram(pr);
+        if (!gl!.getProgramParameter(pr, gl!.LINK_STATUS)) throw new Error(gl!.getProgramInfoLog(pr) ?? 'link');
+        const nU = gl!.getProgramParameter(pr, gl!.ACTIVE_UNIFORMS) as number;
+        for (let k = 0; k < nU; k++) {
+          const info = gl!.getActiveUniform(pr, k)!;
+          um.set(info.name, gl!.getUniformLocation(pr, info.name));
+        }
+        return pr;
+      };
+      this.prog = link(FS, this.u);
+      this.rprog = link(FS.replace('#version 300 es\n', '#version 300 es\n#define RESIDENT\n'), this.ru);
       const vao = gl.createVertexArray()!;
       gl.bindVertexArray(vao);
       const buf = gl.createBuffer();
@@ -374,12 +488,13 @@ export class GpuSim {
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0);
       gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-      cv.addEventListener('webglcontextlost', () => {
+      gl.bindVertexArray(null);
+      gl.canvas.addEventListener('webglcontextlost', () => {
         this.gl = null;
         this.failed = true;
+        this.resident = false;
       });
       this.gl = gl;
-      this.prog = pr;
       this.quad = vao;
       return true;
     } catch (e) {
@@ -394,6 +509,16 @@ export class GpuSim {
     return this.init();
   }
 
+  private mkTex(side: number) {
+    const gl = this.gl!;
+    const t = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, side, side);
+    return t;
+  }
+
   /** Make room for n particles; the staging arrays are then at least n × 4 long. */
   reserve(n: number) {
     if (!this.init()) return false;
@@ -404,18 +529,10 @@ export class GpuSim {
     const s = Math.ceil(side * 1.25);
     for (const t of [this.texS, this.texA, this.texB, this.texO]) if (t) gl.deleteTexture(t);
     if (this.fbo) gl.deleteFramebuffer(this.fbo);
-    const mk = () => {
-      const t = gl.createTexture()!;
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, s, s);
-      return t;
-    };
-    this.texS = mk();
-    this.texA = mk();
-    this.texB = mk();
-    this.texO = mk();
+    this.texS = this.mkTex(s);
+    this.texA = this.mkTex(s);
+    this.texB = this.mkTex(s);
+    this.texO = this.mkTex(s);
     this.fbo = gl.createFramebuffer()!;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texO, 0);
@@ -430,6 +547,8 @@ export class GpuSim {
     this.A = new Float32Array(s * s * 4);
     this.B = new Float32Array(s * s * 4);
     this.R = new Float32Array(s * s * 4);
+    this.C = new Float32Array(s * s * 4);
+    this.G = new Float32Array(s * s * 4);
     if (!this.pbo) this.pbo = gl.createBuffer();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, s * s * 16, gl.STREAM_READ);
@@ -437,35 +556,49 @@ export class GpuSim {
     return true;
   }
 
-  /**
-   * Start moving n particles one step (from S, A and B). The result is
-   * fetched with take(), ideally a frame later when the GPU has long finished.
-   */
-  send(n: number, F: SimForces) {
-    if (n <= 0 || !this.reserve(n)) return false;
-    this.drop();
+  // The context may be the renderer's: leave it as the renderer expects.
+  private state() {
     const gl = this.gl!;
-    const side = this.side;
-    const rows = Math.ceil(n / side);
-    const len = rows * side * 4;
-    const up = (t: WebGLTexture, a: Float32Array, unit: number) => {
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(gl.TEXTURE_2D, t);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, side, rows, gl.RGBA, gl.FLOAT, a.subarray(0, len));
-    };
+    const blend = gl.isEnabled(gl.BLEND);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    const pre = gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL) as boolean;
+    const flip = gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) as boolean;
+    const align = gl.getParameter(gl.UNPACK_ALIGNMENT) as number;
+    const vp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    up(this.texS!, this.S, 0);
-    up(this.texA!, this.A, 1);
-    if (F.aux) up(this.texB!, this.B, 2);
-    else {
-      gl.activeTexture(gl.TEXTURE2);
-      gl.bindTexture(gl.TEXTURE_2D, this.texB);
-    }
-    gl.useProgram(this.prog);
-    const U = (k: string) => this.u.get(k) ?? null;
+    gl.disable(gl.BLEND);
+    gl.disable(gl.SCISSOR_TEST);
+    return () => {
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pre);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, align);
+      if (blend) gl.enable(gl.BLEND);
+      if (scissor) gl.enable(gl.SCISSOR_TEST);
+      gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindVertexArray(null);
+      gl.useProgram(null);
+      gl.activeTexture(gl.TEXTURE0);
+    };
+  }
+
+  private upload(t: WebGLTexture, a: Float32Array, unit: number, side: number, rows: number) {
+    const gl = this.gl!;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, side, rows, gl.RGBA, gl.FLOAT, a.subarray(0, rows * side * 4));
+  }
+
+  // The forces' settings, for either program.
+  private forces(um: Map<string, WebGLUniformLocation | null>, F: SimForces, side: number) {
+    const gl = this.gl!;
+    const U = (k: string) => um.get(k) ?? null;
     gl.uniform1i(U('uS'), 0);
     gl.uniform1i(U('uA'), 1);
     gl.uniform1i(U('uB'), 2);
+    gl.uniform1i(U('uC'), 3);
     gl.uniform1i(U('uSide'), side);
     this.frame = (this.frame + 1) >>> 0;
     gl.uniform1ui(U('uFrame'), this.frame);
@@ -554,16 +687,41 @@ export class GpuSim {
     gl.uniform1i(U('uNPull'), Math.min(SIM_MAX_PULL, F.pulls.length / 4));
     gl.uniform1f(U('uRestHold'), F.restHold);
     gl.uniform1i(U('uAux'), F.aux ? 1 : 0);
+    gl.uniform1f(U('uLife'), F.life ?? 0);
+    gl.uniform1i(U('uSwallow'), F.swallow ? 1 : 0);
+    gl.uniform1i(U('uCoast'), F.coast ? 1 : 0);
+  }
+
+  /**
+   * Start moving n particles one step (from S, A and B). The result is
+   * fetched with take(), ideally a frame later when the GPU has long finished.
+   */
+  send(n: number, F: SimForces) {
+    if (n <= 0 || !this.reserve(n)) return false;
+    this.drop();
+    const gl = this.gl!;
+    const done = this.state();
+    const side = this.side;
+    const rows = Math.ceil(n / side);
+    const len = rows * side * 4;
+    this.upload(this.texS!, this.S, 0, side, rows);
+    this.upload(this.texA!, this.A, 1, side, rows);
+    if (F.aux) this.upload(this.texB!, this.B, 2, side, rows);
+    else {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this.texB);
+    }
+    gl.useProgram(this.prog);
+    this.forces(this.u, F, side);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.viewport(0, 0, side, rows);
-    gl.disable(gl.BLEND);
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
     gl.readPixels(0, 0, side, rows, gl.RGBA, gl.FLOAT, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    done();
     gl.flush();
     this.outLen = len;
     return true;
@@ -584,5 +742,117 @@ export class GpuSim {
   private drop() {
     if (this.sync) this.gl?.deleteSync(this.sync);
     this.sync = null;
+  }
+
+  // --- resident -------------------------------------------------------------
+
+  /**
+   * Hand n particles to the GPU to keep: S (place, speed), A (home, depth,
+   * flags), C (age, span, tone, rnd), G (gl, gone). Only with the renderer's context.
+   */
+  enter(n: number) {
+    if (!this.shared || n <= 0 || !this.reserve(n)) return false;
+    const gl = this.gl!;
+    if (this.rSide !== this.side) {
+      for (const t of [...this.rS, ...this.rC, this.rG]) if (t) gl.deleteTexture(t);
+      for (const f of this.rFbo) if (f) gl.deleteFramebuffer(f);
+      const s = this.side;
+      this.rS = [this.mkTex(s), this.mkTex(s)];
+      this.rC = [this.mkTex(s), this.mkTex(s)];
+      this.rG = this.mkTex(s);
+      this.rFbo = [0, 1].map((k) => {
+        const f = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.rS[k], 0);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.rC[k], 0);
+        return f;
+      });
+      const okFb = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (!okFb) {
+        this.failed = true;
+        return false;
+      }
+      this.rSide = s;
+    }
+    const done = this.state();
+    const side = this.side;
+    const rows = Math.ceil(n / side);
+    this.rCur = 0;
+    this.upload(this.rS[0]!, this.S, 0, side, rows);
+    this.upload(this.texA!, this.A, 1, side, rows);
+    this.upload(this.rC[0]!, this.C, 3, side, rows);
+    this.upload(this.rG!, this.G, 4, side, rows);
+    done();
+    this.resident = true;
+    return true;
+  }
+
+  /** New homes or flags for resident particles (from A). */
+  homes(n: number) {
+    if (!this.resident) return;
+    const done = this.state();
+    this.upload(this.texA!, this.A, 1, this.side, Math.ceil(n / this.side));
+    done();
+  }
+
+  /** One step for the resident particles, all on the GPU. */
+  step(n: number, F: SimForces, R: { edge: number; lifeOn: boolean; renewP: number; fadeIn: number; fadeOut: number; launch: [number, number, number] }) {
+    if (!this.resident || n <= 0) return false;
+    const gl = this.gl!;
+    const done = this.state();
+    const side = this.side;
+    const rows = Math.ceil(n / side);
+    const a = this.rCur;
+    const b = 1 - a;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.rS[a]);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.texA);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.texB);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, this.rC[a]);
+    gl.useProgram(this.rprog);
+    this.forces(this.ru, F, side);
+    const U = (k: string) => this.ru.get(k) ?? null;
+    gl.uniform1i(U('uEdge'), R.edge);
+    gl.uniform1i(U('uLifeOn'), R.lifeOn ? 1 : 0);
+    gl.uniform1f(U('uRenewP'), R.renewP);
+    gl.uniform1f(U('uFadeIn'), R.fadeIn);
+    gl.uniform1f(U('uFadeOut'), R.fadeOut);
+    gl.uniform3f(U('uLaunch'), R.launch[0], R.launch[1], R.launch[2]);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.rFbo[b]);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.viewport(0, 0, side, rows);
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.rCur = b;
+    done();
+    return true;
+  }
+
+  /** The resident particles' textures, to draw from. */
+  tex() {
+    return { S: this.rS[this.rCur]!, C: this.rC[this.rCur]!, A: this.texA!, G: this.rG!, side: this.side };
+  }
+
+  /** Bring the resident particles back: S and C are filled (waits for the GPU). */
+  pull(n: number) {
+    if (!this.resident) return false;
+    this.resident = false;
+    const gl = this.gl!;
+    if (n <= 0) return true;
+    const side = this.side;
+    const rows = Math.ceil(n / side);
+    const len = rows * side * 4;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.rFbo[this.rCur]);
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.readPixels(0, 0, side, rows, gl.RGBA, gl.FLOAT, this.S.subarray(0, len));
+    gl.readBuffer(gl.COLOR_ATTACHMENT1);
+    gl.readPixels(0, 0, side, rows, gl.RGBA, gl.FLOAT, this.C.subarray(0, len));
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return true;
   }
 }

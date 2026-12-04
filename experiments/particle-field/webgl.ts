@@ -50,6 +50,146 @@ void main() {
   alpha = turn.y;
   tcol = vec3(floor(tint / 65536.0), mod(floor(tint / 256.0), 256.0), mod(tint, 256.0)) / 255.0;
 }`;
+// Resident particles (gpusim.ts): each instance reads its particle from the
+// simulation's textures and works out what the CPU draw would have pushed:
+// its colour cell, size, fade, stretch and turn. Same outputs as VS.
+export const RES_SHADES = 64;
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn']);
+const RVS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 corner;
+uniform sampler2D rS, rC, rA, rG;
+uniform int side;
+uniform vec2 view; // canvas size in CSS px
+uniform vec2 light;
+uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
+uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots
+uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
+uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
+uniform int uniformSz;
+uniform float sizeVar, lifeSz;
+uniform vec3 bandSize;
+uniform int fadeQ, lifeOn, lifeFade;
+uniform float fadeIn, fadeOut, nowSec, outSec;
+uniform int colorBy, cyclic, ptrOn;
+uniform vec3 ptr; // x, y, reach
+uniform float tCol, level;
+uniform vec3 bandL;
+uniform float camA;
+out vec2 uv;
+out float alpha;
+out vec3 tcol;
+out vec2 lc;
+flat out vec3 ldir;
+float loopU(float u){ return cyclic == 1 ? u : 1. - abs(u * 2. - 1.); }
+void main(){
+  int i = gl_InstanceID;
+  ivec2 ip = ivec2(i % side, i / side);
+  vec4 S = texelFetch(rS, ip, 0), C = texelFetch(rC, ip, 0), A = texelFetch(rA, ip, 0), G = texelFetch(rG, ip, 0);
+  gl_Position = vec4(2., 2., 2., 1.);
+  uv = vec2(0.); alpha = 0.; tcol = vec3(1.); lc = vec2(0.); ldir = vec3(0., 0., 1.);
+  if (abs(A.w - 2.) < .5) return; // not alive
+  float age = C.x, span = C.y;
+  // fadeOf: leaving (fewer particles) and the life fade.
+  float out_ = G.y > 0. ? max(0., 1. - (nowSec - G.y) / outSec) : 1.;
+  bool flash = span > 0. && lifeFade == 3;
+  float f = age < fadeIn && !flash ? age / fadeIn : 1.;
+  if (span > 0.) {
+    f = min(f, (span - age) / fadeOut);
+    if (lifeOn == 0) f = max(0., f);
+    else {
+      float lt = age / span;
+      if (lifeFade == 1) f = min(f, 1. - lt);
+      else if (lifeFade == 2) f = min(f, sin(3.14159265 * min(1., lt)));
+      else if (lifeFade == 3) f = min(f, lt < .05 ? 1. : .3 + .7 * exp(-(lt - .05) * 8.));
+    }
+  }
+  float a = out_ * f;
+  if (!(a > 0.)) return;
+  // The CPU draws faders in six steps of alpha (sprites keep their own).
+  float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  vec2 p = S.xy, v = S.zw;
+  // shadeIndex
+  float u = C.z;
+  if (colorBy == 1) u = loopU((v.x == 0. && v.y == 0. ? 0. : atan(v.y, v.x)) / 6.28318531 + .5);
+  else if (colorBy == 2) u = ptrOn == 1 ? pow(max(0., 1. - length(p - ptr.xy) / ptr.z), 2.) : 0.;
+  else if (colorBy == 3) u = p.x / view.x;
+  else if (colorBy == 4) u = 1. - p.y / view.y;
+  else if (colorBy == 5) u = 1. - min(1., length(p - view * .5) / (length(view) / 2.));
+  else if (colorBy == 6) u = loopU(mod(p.x / view.x * .9 + p.y / view.y * .4 + C.z * .08 + tCol * .06, 1.));
+  else if (colorBy == 7) u = A.z;
+  else if (colorBy == 8) u = span > 0. ? min(1., age / span) : C.z;
+  else if (colorBy == 9) u = min(1., C.z * .3 + level * .85);
+  else if (colorBy == 10) { int b = i - (i / 3) * 3; u = (b == 0 ? .08 + bandL.x * .2 : b == 1 ? .4 + bandL.y * .2 : .72 + bandL.z * .25) + C.z * .06; }
+  int k = clamp(int(floor(u * ${RES_SHADES}.)), 0, ${RES_SHADES - 1});
+  // updateSizes
+  float z = 1.;
+  if (uniformSz == 0) {
+    float uu = C.w * 2. - 1.;
+    if (sizeVar > 0.) z = exp(uu * abs(uu) * sizeVar * 1.2);
+    if (lifeSz > 0. && span > 0.) {
+      float lt = min(1., age / span);
+      z *= lifeSz == 1. ? .3 + lt * 1.4 : lifeSz == 2. ? 1.7 - lt * 1.4 : .3 + sin(3.14159265 * lt) * 1.4;
+    }
+    int b = i - (i / 3) * 3;
+    z *= bandSize[b];
+  }
+  if (camA != 0.) {
+    vec2 c = view * .5, d = p - c; float cs = cos(camA), sn = sin(camA);
+    p = c + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
+  }
+  float d = d0 * z;
+  vec4 inst = vec4(p, d, d);
+  float ang = 0., al = alphaK;
+  vec2 cell = cellF[k];
+  if (kind == 2) {
+    // Dots (with motion blur).
+    al = A0;
+    float sp = mb > 0. ? length(v) : 0., len = sp * mb;
+    if (len > d * .12) { inst = vec4(p - v / sp * len * .5, d + len, d); ang = atan(v.y, v.x); al = A0 * sqrt(d / (d + len)); }
+    if (part != 0) return;
+  } else {
+    if (kind == 1) d *= .6 + .5 * (.55 + .45 * sin(tNow * (2. + C.w * 4.) + G.x * 6.28));
+    float sp = length(v), len = sp * mbS;
+    if (kind == 0 && mbS > 0. && len >= d * .12) {
+      // Motion blur: stretched back along its path, the whole sprite.
+      if (part != 0) return;
+      inst = vec4(p - v / sp * len * .5, d + len, d);
+      ang = atan(v.y, v.x);
+      al = alphaK * sqrt(d / (d + len));
+    } else {
+      inst = vec4(p, d, d);
+      bool big = splitPx > 0. && d > splitPx;
+      if (part == 1) { if (!big) return; cell = cellH[k]; }
+      else if (big) { if (haveCore < .5) return; cell = cellC[k]; inst.zw *= coreF; }
+    }
+  }
+  lc = corner * 2.0 - 1.0;
+  ldir = normalize(vec3((light - inst.xy) * vec2(1.0, -1.0) / max(view.x, view.y) * 2.5, 0.7));
+  vec2 l = (corner - 0.5) * inst.zw;
+  float c = cos(ang);
+  float s = sin(ang);
+  vec2 q = inst.xy + vec2(l.x * c - l.y * s, l.x * s + l.y * c);
+  gl_Position = vec4(q / view * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+  uv = cell + corner * ${(CELL / ATLAS).toFixed(8)};
+  alpha = al;
+  tcol = vec3(1.);
+}`;
+
+/** One resident batch: drawn straight from the simulation's textures. */
+export type ResJob = {
+  tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number };
+  n: number;
+  part: 0 | 1;
+  kind: 0 | 1 | 2;
+  /** Cells by shade: full, core and halo sprites (core and halo may repeat full). */
+  full: HTMLCanvasElement[];
+  core: HTMLCanvasElement[];
+  halo: HTMLCanvasElement[];
+  f: Record<string, number | number[]>;
+};
+
 const FS = `#version 300 es
 precision mediump float;
 in vec2 uv;
@@ -141,6 +281,9 @@ export class GLSprites {
   private haloW = 0;
   private haloH = 0;
   private cells = new Map<HTMLCanvasElement, number>();
+  private rprog: WebGLProgram;
+  private ru = new Map<string, WebGLUniformLocation | null>();
+  private rjobs: ResJob[] = [];
   private uView: WebGLUniformLocation;
   private fillProg: WebGLProgram;
   private uCol: WebGLUniformLocation;
@@ -190,6 +333,12 @@ export class GLSprites {
     this.prog = link(VS, FS);
     this.fillProg = link(QUAD_VS, FILL_FS);
     this.texProg = link(QUAD_VS, TEX_FS);
+    this.rprog = link(RVS, FS);
+    const nU = gl.getProgramParameter(this.rprog, gl.ACTIVE_UNIFORMS) as number;
+    for (let k = 0; k < nU; k++) {
+      const info = gl.getActiveUniform(this.rprog, k)!;
+      this.ru.set(info.name.replace(/\[0\]$/, ''), gl.getUniformLocation(this.rprog, info.name));
+    }
     this.uCol = gl.getUniformLocation(this.fillProg, 'col')!;
     this.uFlipFill = gl.getUniformLocation(this.fillProg, 'flip')!;
     this.uFlipTex = gl.getUniformLocation(this.texProg, 'flip')!;
@@ -311,7 +460,69 @@ export class GLSprites {
   }
 
   get pending() {
-    return this.count + this.hcount;
+    return this.count + this.hcount + this.rjobs.length;
+  }
+
+  /** Queue a batch of resident particles (drawn with the rest at flush). */
+  pushResident(job: ResJob) {
+    this.rjobs.push(job);
+  }
+
+  private cellUV(img: HTMLCanvasElement) {
+    const c = this.cellOf(img);
+    return [((c % PER_ROW) * SLOT + PAD) / ATLAS, (((c / PER_ROW) | 0) * SLOT + PAD) / ATLAS];
+  }
+
+  // A resident batch, into whatever is bound (the picture or the halo layer).
+  private drawJob(j: ResJob, vw: number, vh: number) {
+    const gl = this.gl;
+    gl.useProgram(this.rprog);
+    gl.bindVertexArray(this.quadVao);
+    const U = (k: string) => this.ru.get(k) ?? null;
+    const cells = (list: HTMLCanvasElement[]) => {
+      const a = new Float32Array(RES_SHADES * 2);
+      for (let k = 0; k < RES_SHADES; k++) a.set(this.cellUV(list[Math.min(k, list.length - 1)]), k * 2);
+      return a;
+    };
+    gl.uniform2fv(U('cellF'), cells(j.full));
+    gl.uniform2fv(U('cellC'), cells(j.core));
+    gl.uniform2fv(U('cellH'), cells(j.halo));
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.tex);
+    if (this.mipsDirty) {
+      gl.generateMipmap(gl.TEXTURE_2D);
+      this.mipsDirty = false;
+    }
+    const T = j.tex;
+    [T.S, T.C, T.A, T.G].forEach((t, k) => {
+      gl.activeTexture(gl.TEXTURE1 + k);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+    });
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(U('atlas'), 0);
+    gl.uniform1i(U('rS'), 1);
+    gl.uniform1i(U('rC'), 2);
+    gl.uniform1i(U('rA'), 3);
+    gl.uniform1i(U('rG'), 4);
+    gl.uniform1i(U('side'), T.side);
+    gl.uniform2f(U('view'), vw, vh);
+    gl.uniform2f(U('light'), this.lightAt[0], this.lightAt[1]);
+    gl.uniform3f(U('lightC'), this.lightAt[2], this.lightAt[3], this.lightAt[4]);
+    gl.uniform1i(U('sphMat'), this.env[0]);
+    gl.uniform1i(U('part'), j.part);
+    gl.uniform1i(U('kind'), j.kind);
+    for (const [k, v] of Object.entries(j.f)) {
+      const loc = U(k);
+      if (!loc) continue;
+      const info = typeof v === 'number' ? null : v;
+      if (info) {
+        if (info.length === 2) gl.uniform2fv(loc, info);
+        else if (info.length === 3) gl.uniform3fv(loc, info);
+        else gl.uniform1fv(loc, info);
+      } else if (INT_U.has(k)) gl.uniform1i(loc, v as number);
+      else gl.uniform1f(loc, v as number);
+    }
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, j.n);
   }
 
   private fit(cw: number, ch: number) {
@@ -468,12 +679,24 @@ export class GLSprites {
    * this canvas, then laid onto ctx (in its current composite mode).
    */
   flush(ctx: CanvasRenderingContext2D, w: number, h: number) {
-    if (!this.count && !this.hcount) return;
+    if (!this.count && !this.hcount && !this.rjobs.length) return;
     const gl = this.gl;
     const cw = ctx.canvas.width;
     const ch = ctx.canvas.height;
-    if (this.hcount) this.flushHalo(cw, ch, w, h);
-    if (!this.count) return;
+    // Resident batches only draw into the picture (only mode).
+    const jobs = this.only ? this.rjobs : [];
+    this.rjobs = [];
+    const hj = jobs.filter((j) => j.part === 1);
+    const mj = jobs.filter((j) => j.part === 0);
+    if (this.hcount || hj.length) this.flushHalo(cw, ch, w, h, hj);
+    if (!this.count && !mj.length) return;
+    if (!this.count) {
+      this.toPic(cw, ch);
+      gl.disable(gl.SCISSOR_TEST);
+      this.setBlend(this.blend);
+      for (const j of mj) this.drawJob(j, w, h);
+      return;
+    }
     if (this.only) this.toPic(cw, ch);
     else {
       this.fit(cw, ch);
@@ -503,6 +726,7 @@ export class GLSprites {
     this.setBlend(this.only ? this.blend : this.blend === 'add' ? 'add' : 'over');
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.count);
     this.count = 0;
+    for (const j of mj) this.drawJob(j, w, h);
     if (this.only) return;
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -512,7 +736,7 @@ export class GLSprites {
   }
 
   // The halos: onto a clear half-size layer, then that layer onto the picture.
-  private flushHalo(cw: number, ch: number, w: number, h: number) {
+  private flushHalo(cw: number, ch: number, w: number, h: number, jobs: ResJob[] = []) {
     const gl = this.gl;
     const hw = Math.max(1, Math.ceil(cw / 2));
     const hh = Math.max(1, Math.ceil(ch / 2));
@@ -549,8 +773,9 @@ export class GLSprites {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
     gl.bufferData(gl.ARRAY_BUFFER, this.hdata.subarray(0, this.hcount * STRIDE), gl.STREAM_DRAW);
     this.setBlend(this.blend === 'add' ? 'add' : 'over');
-    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.hcount);
+    if (this.hcount) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, this.hcount);
     this.hcount = 0;
+    for (const j of jobs) this.drawJob(j, (w * hw * 2) / cw, (h * hh * 2) / ch);
     // Lay it on the picture, stretched back to full size.
     this.toPic(cw, ch);
     gl.useProgram(this.texProg);

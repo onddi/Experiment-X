@@ -12,7 +12,7 @@ import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
 import { Recorder, canRecord, paintField, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
 import { Projector } from './projector.ts';
-import { GLSprites, type Blend } from './webgl.ts';
+import { GLSprites, RES_SHADES, type Blend } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
 import { TIPS as ABOUT, LENSES } from './tips.ts';
 import { GpuFx, type GpuFxParams, type GpuFxFrame } from './gpufx.ts';
@@ -32,7 +32,7 @@ import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, hslToRgb, type Rgb } from './palette.ts';
-import { GpuSim, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED } from './gpusim.ts';
+import { GpuSim, type SimForces, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -267,6 +267,173 @@ function simNote(ms: number) {
     else if (P.k >= 23) Object.assign(P, { phase: 'done', msG: P.msG / 20, gpu: P.msG / 20 < P.msC * 0.9 });
   }
 }
+// Resident: when nothing in the scene needs the CPU to touch each particle
+// (see step() and resLook()), they stay on the GPU between frames and are
+// drawn straight from there. Anything on the CPU that changes particles
+// first calls simSync(), which brings them back. Timed like the GPU step:
+// 40 frames each way, and kept only where it's quicker. ?sim=resident forces it.
+const RES_MIN = simParam === 'resident' ? 1 : 20000;
+if (simParam === 'resident') gpuSim.force = true;
+let resN = 0;
+const resPick = { phase: 'off' as 'off' | 'cpu' | 'res' | 'done', n: 0, k: 0, msC: 0, msR: 0, res: false };
+function resWanted() {
+  if (simParam === 'cpu' || n < RES_MIN || !resLook()) return false;
+  if (simParam === 'resident') return true;
+  if (performance.now() < resHold) return false;
+  const P = resPick;
+  if (P.phase === 'off' || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msR: 0 });
+  return P.phase === 'res' || (P.phase === 'done' && P.res);
+}
+// Whole frames are timed: on the GPU the work shows up as painting, not script.
+function resNote(ms: number) {
+  const P = resPick;
+  if (P.phase !== 'cpu' && P.phase !== 'res') return;
+  if (P.phase === 'cpu' && gpuSim.resident) return;
+  if (P.phase === 'res' && !gpuSim.resident) return;
+  P.k++;
+  if (P.k <= 5) return;
+  if (P.phase === 'cpu') {
+    P.msC += ms;
+    if (P.k >= 45) Object.assign(P, { phase: 'res', k: 0, msC: P.msC / 40 });
+  } else {
+    P.msR += ms;
+    if (P.k >= 45) Object.assign(P, { phase: 'done', msR: P.msR / 40, res: P.msR / 40 < P.msC * 0.95 });
+  }
+}
+let lastLight = false;
+const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles']);
+const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10 };
+// The look can be drawn from the GPU's copy: one of these styles, added
+// light (any order sums the same), no depth, light or camera colours.
+function resLook() {
+  const S = settings;
+  if (!glr || !glOnly || !RES_STYLES.has(S.render) || !S.glow || lastLight) return false;
+  if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
+  if (S.render === 'bubbles' && S.lifespan > 0) return false;
+  if (S.depth > 0 || lightOn || !(S.colorBy in RES_COLOR)) return false;
+  if (S.predLook === 'bigger' && huntersNow() > 0) return false;
+  return true;
+}
+// Hand the particles to the GPU (false: some can't go, so the CPU keeps them).
+function resEnter() {
+  if (!gpuSim.reserve(n)) return false;
+  const S = gpuSim.S, A = gpuSim.A, C = gpuSim.C, G = gpuSim.G;
+  for (let i = 0, q = 0; i < n; i++, q += 4) {
+    if (free[i] || kid[i] || rest[i]) return false;
+    S[q] = px[i];
+    S[q + 1] = py[i];
+    S[q + 2] = vx[i];
+    S[q + 3] = vy[i];
+    A[q] = hx[i];
+    A[q + 1] = hy[i];
+    A[q + 2] = pz[i];
+    A[q + 3] = dead[i] ? 2 : 0;
+    C[q] = age[i];
+    C[q + 1] = span[i];
+    C[q + 2] = tone[i];
+    C[q + 3] = rnd[i];
+    G[q] = gl[i];
+    G[q + 1] = gone[i];
+    G[q + 2] = G[q + 3] = 0;
+  }
+  if (!gpuSim.enter(n)) return false;
+  resN = n;
+  resEnteredAt = performance.now();
+  resHomesDirty = false;
+  return true;
+}
+// New homes (a shape moving): sent with the next resident step.
+let resHomesDirty = false;
+function resHomes() {
+  if (gpuSim.resident) resHomesDirty = true;
+}
+// Something keeps changing particles on the CPU right after they went to the
+// GPU: wait longer each time before handing them over again.
+let resEnteredAt = 0;
+let resHold = 0;
+let resHoldMs = 1000;
+// Bring resident particles back to the CPU (before anything there changes them).
+function simSync() {
+  if (!gpuSim.resident) return;
+  const now = performance.now();
+  if (now - resEnteredAt < 500) {
+    resHold = now + resHoldMs;
+    resHoldMs = Math.min(30000, resHoldMs * 2);
+  } else if (now - resEnteredAt > 10000) resHoldMs = 1000;
+  const m = Math.min(resN, n);
+  if (!gpuSim.pull(resN)) return;
+  const S = gpuSim.S, C = gpuSim.C;
+  for (let i = 0, q = 0; i < m; i++, q += 4) {
+    px[i] = ox[i] = S[q];
+    py[i] = oy[i] = S[q + 1];
+    vx[i] = S[q + 2];
+    vy[i] = S[q + 3];
+    age[i] = C[q];
+    span[i] = C[q + 1];
+    tone[i] = C[q + 2];
+    rnd[i] = C[q + 3];
+  }
+}
+// Queue the resident particles for drawing, as drawStyle would (s: size).
+function resDraw(s: number) {
+  const st = settings.render as SpriteStyle | 'dots';
+  const dots = st === 'dots';
+  const sprite = dots ? null : SPRITES[st];
+  const kind = dots ? 2 : FLICKER.has(st) ? 1 : 0;
+  const full: HTMLCanvasElement[] = [];
+  for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : spriteFor(st as SpriteStyle, k));
+  let core = full;
+  let halo = full;
+  let splitPx = 0;
+  let coreF = 1;
+  let haveCore = 1;
+  if (kind === 0 && glOnly && halfHalos && HALO_CUT[st as SpriteStyle] !== undefined) {
+    const sp = full.map((img) => splitFor(img)!);
+    halo = sp.map((e) => e.halo);
+    core = sp.map((e, k) => e.core ?? full[k]);
+    haveCore = sp[0].core ? 1 : 0;
+    coreF = sp[0].f;
+    splitPx = 14 / dpr;
+  }
+  const S = settings;
+  const ls = S.lifespan > 0 ? S.lifeSize : 'none';
+  const bands = reacting() ? S.audioBands : 0;
+  const L = audio.levels;
+  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0;
+  const f: Record<string, number | number[]> = {
+    d0: dots ? s : s * sprite!.scale,
+    alphaK: sprite ? sprite.alpha : 1,
+    splitPx,
+    coreF,
+    haveCore,
+    mb: S.motionBlur * 6,
+    mbS: kind === 0 && S.motionBlur > 0 ? 6 * S.motionBlur : 0,
+    tNow: t,
+    uniformSz: uni ? 1 : 0,
+    sizeVar: S.sizeVar,
+    lifeSz: ls === 'none' ? 0 : ls === 'grow' ? 1 : ls === 'shrink' ? 2 : 3,
+    bandSize: bands > 0 ? [1 + (0.5 + L.bass * 0.8) * bands, 1 + (L.mid - 0.3) * 0.6 * bands, 1 + (L.treble * 0.8 - 0.45) * bands] : [1, 1, 1],
+    fadeQ: dots ? 1 : 0,
+    lifeOn: S.lifespan > 0 ? 1 : 0,
+    lifeFade: S.lifeFade === 'out' ? 1 : S.lifeFade === 'swell' ? 2 : S.lifeFade === 'flash' ? 3 : 0,
+    fadeIn: FADE_IN,
+    fadeOut: FADE_OUT,
+    nowSec: fadeClock,
+    outSec: OUT_SEC,
+    colorBy: RES_COLOR[S.colorBy] ?? 0,
+    cyclic: pal().cyclic ? 1 : 0,
+    ptrOn: pointer.active ? 1 : 0,
+    ptr: [pointer.x, pointer.y, S.radius * 3],
+    tCol: t,
+    level: L.level,
+    bandL: [L.bass, L.mid, L.treble],
+    camA,
+  };
+  const tex = gpuSim.tex();
+  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2, full, core, halo, f });
+  if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f });
+}
+
 // The particle count with the Density macro applied.
 const countNow = () => {
   const c = settings.count * densityK;
@@ -287,6 +454,7 @@ function growCap(full: number) {
   return Math.round(growFx.from * Math.pow(Math.max(1, full / growFx.from), u));
 }
 function ensureCount(want = countNow()) {
+  simSync();
   if (want > cap) {
     const grow = (a: Float32Array) => {
       const b = new Float32Array(want);
@@ -319,6 +487,7 @@ function ensureCount(want = countNow()) {
 // faded, instead of vanishing. More: any that were fading come back first.
 const OUT_SEC = 0.9;
 function setCount(want: number) {
+  simSync();
   for (let i = 0; i < Math.min(want, n); i++) gone[i] = 0;
   if (want >= n) return ensureCount(want);
   const now = performance.now() / 1000;
@@ -335,6 +504,7 @@ function trimGone() {
 let fadeClock = 0;
 
 function spawn(i: number, x: number, y: number) {
+  simSync();
   if (sndOn) sndBorn++;
   px[i] = ox[i] = x;
   py[i] = oy[i] = y;
@@ -347,6 +517,7 @@ function spawn(i: number, x: number, y: number) {
 
 // Starting velocity: a gentle random drift, plus the Launch settings.
 function launch(i: number) {
+  simSync();
   vx[i] = (Math.random() - 0.5) * 0.4;
   vy[i] = (Math.random() - 0.5) * 0.4;
   const v = settings.launchSpeed;
@@ -359,6 +530,7 @@ function launch(i: number) {
 }
 
 function rebirth(i: number) {
+  simSync();
   age[i] = 0;
   rest[i] = 0;
   rnd[i] = Math.random();
@@ -417,6 +589,7 @@ try {
   autoQuality = localStorage.getItem('pf-autoq') !== '0';
 } catch {}
 function resize() {
+  simSync();
   // Auto: phones at their native density (a stretched canvas measured slower
   // on iPhones than drawing every pixel), desktop at most 2× as before.
   const cap = densityPref || (PHONE ? 3 : 2);
@@ -1678,6 +1851,90 @@ function step(dt: number) {
   const restHold = (0.3 + jitterNow * 0.6) ** 2;
   const swarm = swarmForces();
   const depthOn = settings.depth > 0;
+  // The forces and the move run on the GPU when they can (gpusim.ts), the
+  // bookkeeping before and the edges after stay here. Anything the GPU step
+  // can't take (more waves, wells or camera points than it has room for)
+  // keeps the whole step on the CPU, so a scene never changes with the path.
+  simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
+  // Everything the GPU step needs to know this frame.
+  const simF = (aux = false): SimForces => {
+    const wv: number[] = [];
+    for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
+    const wl: number[] = [];
+    for (const p of wellsNow) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
+    const hop = hopKick > 0.02 && hopMax > hopMin ? hopKick * hopAmt * 1.2 : 0;
+    return {
+      w, h, dt, t,
+      jitter: jitterNow,
+      gravX: swayF,
+      gravY: gravNow * 0.05,
+      windX, windY,
+      flowType: SIM_FLOWS[settings.flowType] ?? 2,
+      flow: flowNow,
+      flowScale: settings.flowScale,
+      tt: t * settings.flowSpeed,
+      fk: [fk.x1, fk.y1, fk.x2, fk.y2],
+      tick: tickNow,
+      homeK, homeDamp, wordScale, hop, hopMin, hopMax, hopLetters, hopIdx,
+      shiver: homeK > 0 ? wordShiver : 0,
+      ent: entK,
+      wells: wl, wellF, wellReach,
+      tension, kick, kickBand: kickBand as [number, number, number], swirl, swirlBand: swirlBand as [number, number, number],
+      ptr: [pointer.x, pointer.y, radius, force, usePointer ? (pointerMode === 'repel' ? 1 : pointerMode === 'attract' ? 2 : 3) : 0],
+      whirl: whirlK,
+      gather: [gathering ? 1 : 0, gx, gy, gatherR, gatherMin, gatherCore, holdGather ? 1 : 0, holdImplode ? 1 : 0, cf],
+      waves: wv,
+      damp,
+      speed: speedNow,
+      depth: depthOn ? settings.depth : 0,
+      place: [place.on ? 1 : 0, place.cx, place.cy, place.ox, place.oy, place.c, place.s],
+      hands: handPts.flatMap((q) => [q.x, q.y]),
+      handR, handF,
+      handMode: settings.camHands === 'attract' ? 1 : settings.camHands === 'repel' ? 2 : 3,
+      pinches: pinchPts.flatMap((q) => [q.x, q.y]),
+      sweeps: sweepPts.flatMap((q) => [q.x, q.y, q.vx, q.vy, q.r]),
+      sweepK: settings.poseSweep,
+      pulls: pullPts.flatMap((q) => [q.x, q.y, q.r, q.f]),
+      restHold: sticky && blastK === 0 ? restHold : 0,
+      swarm: !!swarm,
+      aux,
+    };
+  };
+  // Resident: nothing here needs the CPU to touch each particle, so they
+  // stay on the GPU between frames and are drawn from there (no copy back).
+  const resGo =
+    simElig && resWanted() && !emitting && hitW === 'none' && !ob && !stones.length && !swarm && !sticky && !(kidTo > kidFrom) &&
+    !(deathKids && lifeOn) && !(sndOn && (settings.edges === 'bounce' || settings.sndHitFrom === 'edge')) && !(settings.edges === 'enter' && flow > 0);
+  if (resGo && (gpuSim.resident ? resN === n : resEnter())) {
+    let renewP = 0;
+    if (settings.renew > 0 && !lifeOn && !emitting && settings.shape === 'none' && n > 0) {
+      // The CPU picks this many at random a frame; here each has that chance.
+      renewAcc += (n * settings.renew * dt) / 1200;
+      const k = Math.floor(renewAcc);
+      renewAcc -= k;
+      renewP = k / n;
+    }
+    if (resHomesDirty) {
+      resHomesDirty = false;
+      const A = gpuSim.A;
+      for (let i = 0, q = 0; i < n; i++, q += 4) {
+        A[q] = hx[i];
+        A[q + 1] = hy[i];
+        A[q + 2] = pz[i];
+      }
+      gpuSim.homes(n);
+    }
+    gpuSim.step(n, { ...simF(), life: settings.lifespan * 60, swallow: settings.shape === 'none' && !emitting, coast }, {
+      edge: settings.edges === 'bounce' ? 1 : 0,
+      lifeOn,
+      renewP,
+      fadeIn: FADE_IN,
+      fadeOut: FADE_OUT,
+      launch: [settings.launchSpeed, (settings.launchDir / 180) * Math.PI, (settings.launchSpread / 360) * Math.PI * 2],
+    });
+    return;
+  }
+  simSync();
   // Keep fresh: mark a trickle of particles to fade out and start over, so
   // flows and forces can't pull the whole field into a few lines for good.
   if (settings.renew > 0 && !lifeOn && !emitting && settings.shape === 'none' && n > 0) {
@@ -1688,11 +1945,6 @@ function step(dt: number) {
       if (!dead[i] && span[i] <= 0) span[i] = age[i] + FADE_OUT;
     }
   }
-  // The forces and the move run on the GPU when they can (gpusim.ts), the
-  // bookkeeping before and the edges after stay here. Anything the GPU step
-  // can't take (more waves, wells or camera points than it has room for)
-  // keeps the whole step on the CPU, so a scene never changes with the path.
-  simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
   const gpuGo = simElig && simWantGpu() && gpuSim.reserve(n);
   const gS = gpuSim.S;
   const gA = gpuSim.A;
@@ -2228,47 +2480,7 @@ function step(dt: number) {
     afterMove(i);
   }
   if (gpuGo) {
-    const wv: number[] = [];
-    for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
-    const wl: number[] = [];
-    for (const p of wellsNow) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
-    const hop = hopKick > 0.02 && hopMax > hopMin ? hopKick * hopAmt * 1.2 : 0;
-    const moved = gpuSim.send(n, {
-      w, h, dt, t,
-      jitter: jitterNow,
-      gravX: swayF,
-      gravY: gravNow * 0.05,
-      windX, windY,
-      flowType: SIM_FLOWS[settings.flowType] ?? 2,
-      flow: flowNow,
-      flowScale: settings.flowScale,
-      tt: t * settings.flowSpeed,
-      fk: [fk.x1, fk.y1, fk.x2, fk.y2],
-      tick: tickNow,
-      homeK, homeDamp, wordScale, hop, hopMin, hopMax, hopLetters, hopIdx,
-      shiver: homeK > 0 ? wordShiver : 0,
-      ent: entK,
-      wells: wl, wellF, wellReach,
-      tension, kick, kickBand: kickBand as [number, number, number], swirl, swirlBand: swirlBand as [number, number, number],
-      ptr: [pointer.x, pointer.y, radius, force, usePointer ? (pointerMode === 'repel' ? 1 : pointerMode === 'attract' ? 2 : 3) : 0],
-      whirl: whirlK,
-      gather: [gathering ? 1 : 0, gx, gy, gatherR, gatherMin, gatherCore, holdGather ? 1 : 0, holdImplode ? 1 : 0, cf],
-      waves: wv,
-      damp,
-      speed: speedNow,
-      depth: depthOn ? settings.depth : 0,
-      place: [place.on ? 1 : 0, place.cx, place.cy, place.ox, place.oy, place.c, place.s],
-      hands: handPts.flatMap((q) => [q.x, q.y]),
-      handR, handF,
-      handMode: settings.camHands === 'attract' ? 1 : settings.camHands === 'repel' ? 2 : 3,
-      pinches: pinchPts.flatMap((q) => [q.x, q.y]),
-      sweeps: sweepPts.flatMap((q) => [q.x, q.y, q.vx, q.vy, q.r]),
-      sweepK: settings.poseSweep,
-      pulls: pullPts.flatMap((q) => [q.x, q.y, q.r, q.f]),
-      restHold: sticky && blastK === 0 ? restHold : 0,
-      swarm: !!swarm,
-      aux: gAux,
-    });
+    const moved = gpuSim.send(n, simF(gAux));
     if (!moved) gpuSimOn = false;
     // Alive but not given to the GPU: moved on the CPU in the first pass.
     for (let i = 0, q = 3; i < n; i++, q += 4) if (gA[q] === 2 && !dead[i]) gA[q] = 6;
@@ -3312,6 +3524,7 @@ function assignFace() {
   const mode = settings.camMode;
   const key = `${mode}|${n}|${settings.camMix}`;
   if (key === faceKey && faceEdge.length >= n) return;
+  simSync();
   faceKey = key;
   faceEdge = new Int32Array(n);
   faceSrc = new Uint8Array(n);
@@ -3334,6 +3547,7 @@ function assignFace() {
 function faceHomes() {
   const faces = cam.faces;
   if (!faces.length || !cam.mesh.length) return;
+  resHomes();
   assignFace();
   // Smooth the landmarks a little so the shape doesn't jitter (less when
   // following tightly).
@@ -3417,6 +3631,7 @@ function faceExpressions() {
 function mouthStream(amt: number) {
   const f = cam.on ? cam.face : null;
   if (!f || amt < 0.12) return;
+  simSync();
   const mx = toSx((f.x[13] + f.x[14]) / 2);
   const my = toSy((f.y[13] + f.y[14]) / 2);
   const loud = reacting() ? 0.4 + audio.levels.level * 1.2 : 1;
@@ -3776,6 +3991,7 @@ function handForces() {
 
 // A flick on release: what the pinch held flies off with the hand's speed.
 function throwFrom(p: { x: number; y: number; vx: number; vy: number }) {
+  simSync();
   // A cap, so a tracking jump can't fling everything off screen.
   const sp = Math.hypot(p.vx, p.vy);
   const cap = Math.min(1, 30 / sp);
@@ -3797,6 +4013,7 @@ function throwFrom(p: { x: number; y: number; vx: number; vy: number }) {
 }
 
 function eraseAt(x: number, y: number, r: number) {
+  simSync();
   const r2 = r * r;
   for (let i = 0; i < n; i++) {
     if (dead[i]) continue;
@@ -3808,6 +4025,7 @@ function eraseAt(x: number, y: number, r: number) {
 
 // The next particle for drawing: the oldest drawn one (or a parked one).
 function nextInk(x: number, y: number, tn = -1) {
+  simSync();
   const i = drawIdx++ % n;
   px[i] = ox[i] = x;
   py[i] = oy[i] = y;
@@ -3821,6 +4039,7 @@ function nextInk(x: number, y: number, tn = -1) {
 }
 
 function drawStroke(a: Pt2, b: Pt2, wide = 1, tn = -1) {
+  simSync();
   const d = Math.hypot(b.x - a.x, b.y - a.y);
   const steps = Math.min(120, Math.max(2, Math.round((d / 2) * Math.max(1, wide * 0.7))));
   const thick = (1 + settings.size * 1.5) * wide;
@@ -3833,6 +4052,7 @@ function drawStroke(a: Pt2, b: Pt2, wide = 1, tn = -1) {
 }
 
 function sprayFrom(x: number, y: number, dx: number, dy: number) {
+  simSync();
   const k = Math.max(2, Math.round(n / 300));
   const sp = Math.min(w, h) / 800;
   for (let q = 0; q < k; q++) {
@@ -3914,6 +4134,7 @@ function skelHomes() {
   const edges = pose ? cam.poseEdges.filter((e) => e.start > 10 || e.end > 10) : cam.handEdges;
   const list: { x: Float32Array; y: Float32Array }[] = pose ? cam.poses : cam.hands;
   if (!edges.length || !list.length) return;
+  resHomes();
   const key = `${settings.camMode}|${n}`;
   if (key !== skelKey || skelEdge.length < n) {
     skelKey = key;
@@ -4021,6 +4242,7 @@ function syncPool() {
   const want = cam.on && cam.face && (S.maskFx !== 'none' || S.voice) ? Math.round(n * S.maskShare) : 0;
   const from = n - want;
   if (from === poolFrom && n === poolTo) return;
+  simSync();
   for (let i = poolFrom; i < Math.min(poolTo, free.length); i++) {
     if (!free[i]) continue;
     free[i] = 0;
@@ -4041,6 +4263,7 @@ function syncPool() {
 function fxEmit(x: number, y: number, vX: number, vY: number, life: number, tn: number) {
   const size = poolTo - poolFrom;
   if (size <= 0) return;
+  simSync();
   let i = -1;
   for (let q = 0; q < size; q++) {
     const j = poolFrom + ((poolIdx + q) % size);
@@ -4257,6 +4480,7 @@ let paintParked = false;
 function syncPaint() {
   const want = handsOn() && isPaint() && cam.on;
   if (want === paintParked) return;
+  simSync();
   paintParked = want;
   if (want) {
     for (let i = 0; i < n; i++) dead[i] = 1;
@@ -5179,6 +5403,7 @@ function paramPoint(kind: string, u: number, v: number, t: number, R: number, ou
   }
 }
 function buildParamShape() {
+  simSync();
   const S = settings;
   const kind = S.shape === 'geo' ? 'geo' : S.shape === 'solid' ? 'solid' : S.shapeLive === 'ring' ? 'ring' : 'bars';
   const R = (Math.min(w, h) / 2) * S.shapeSize;
@@ -5214,6 +5439,7 @@ let settingsShapeBefore = '';
 function animateShape(now: number) {
   const S = settings;
   if (S.shape === 'none') return;
+  resHomes();
   // Things that change the traced shapes: the next item in a sequence, the
   // clock's seconds, a new tempo.
   if (S.shape === 'sequence') {
@@ -5412,6 +5638,7 @@ function buildShape() {
   const sz = animBase.shapeSize ?? S.shapeSize;
   const key = [S.shape, S.shapeText, S.shapeFont, S.imageMode, sz, w, h, n, shapeImage?.src ?? '', shapeMedia ? `${shapeMedia.src}#${mediaFrameNo}` : '', S.imageMode === 'person' ? cam.mediaGen : '', S.shape === 'camera' ? `${S.camMode}${S.camMirror}${camFrameNo}` : '', shapeDetail()].join('|');
   if (S.shape === 'none' || key === shapeKey) return;
+  simSync();
   if (S.shape === 'camera' && trackMode()) {
     // Face, hand and body modes: the homes follow the tracking every frame.
     shapeKey = key;
@@ -5555,6 +5782,7 @@ function buildShape() {
 // later than others, so the word builds up instead of swarming in.
 let entrance: { start: number; dur: number } | null = null;
 function playEntrance() {
+  simSync();
   const S = settings;
   if (S.shape === 'none' || S.emitter !== 'none' || S.entrance === 'scatter') return;
   if ((S.shape === 'image' && !shapeImage && !shapeMedia) || S.shape === 'camera') return;
@@ -5633,6 +5861,7 @@ function playEntrance() {
 // fresh random spot ten times a second kept them all travelling: the shape
 // never filled in and swirled.) Returns false to rebuild from scratch.
 function keepOnPicture(): boolean {
+  simSync();
   const M = imgWt!;
   const free: number[] = [];
   // Coverage in cells of 4×4 samples: how many particles stay in each.
@@ -5840,6 +6069,7 @@ function matchCurve(tx: Float32Array, ty: Float32Array, fx: ArrayLike<number> = 
 // rounds of swaps between neighbours undo the worst greedy choices.
 // Returns owner[target] = particle.
 function matchNearest(tx: Float32Array, ty: Float32Array): Int32Array {
+  simSync();
   const m = tx.length;
   const cell = Math.max(4, Math.sqrt((w * h) / Math.max(1, m)) * 1.5);
   const gw = Math.ceil(w / cell) + 1;
@@ -5952,6 +6182,7 @@ function syncKids() {
   const want = spawnOn() ? Math.round(end * S.spawnShare) : 0;
   const from = end - want;
   if (from === kidFrom && end === kidTo) return;
+  simSync();
   // Slots leaving the pool become ordinary particles again, fading in.
   for (let i = kidFrom; i < Math.min(kidTo, n); i++) {
     if (i >= from && i < end) continue;
@@ -5975,6 +6206,7 @@ function syncKids() {
   for (let i = from; i < end; i++) if (dead[i]) kidStack[kidTop++] = i;
 }
 function kidDied(i: number) {
+  simSync();
   if (dead[i]) return;
   dead[i] = 1;
   rest[i] = 0;
@@ -5982,6 +6214,7 @@ function kidDied(i: number) {
 }
 // A child at x, y; false once the pool is busy.
 function kidEmit(x: number, y: number, vX: number, vY: number, tn: number, z: number, gen: number) {
+  simSync();
   let i = -1;
   while (kidTop > 0) {
     const j = kidStack[--kidTop];
@@ -6099,6 +6332,7 @@ let emitNext = 0;
 
 // Put particle i on the emitter shape and give it a starting velocity.
 function emitOne(i: number) {
+  simSync();
   const S = settings;
   const ex = S.emitX * w;
   const ey = S.emitY * h;
@@ -6223,12 +6457,14 @@ function runEmitter(dt: number, beat: boolean) {
 // Switching the emitter on empties the screen so it fills from the emitter;
 // switching it off scatters everyone back.
 function emitterChanged() {
+  simSync();
   if (settings.emitter !== 'none') for (let i = 0; i < n; i++) dead[i] = 1;
   else for (let i = 0; i < n; i++) if (dead[i]) spawn(i, Math.random() * w, Math.random() * h), (dead[i] = 0);
   burstClock = settings.burstEvery; // first burst right away
 }
 
 function enterFromEdge(i: number) {
+  simSync();
   for (let tries = 0; tries < 12; tries++) {
     const side = (Math.random() * 4) | 0;
     const x = side === 0 ? 0.5 : side === 1 ? w - 0.5 : Math.random() * w;
@@ -6258,6 +6494,7 @@ function enterFromEdge(i: number) {
 let emitCarry = 0;
 let emitCursor = 0;
 function emit(dt: number) {
+  simSync();
   emitCarry += n * 0.006 * settings.clickForce * dt;
   while (emitCarry >= 1 && n > 0) {
     emitCarry--;
@@ -6811,6 +7048,7 @@ function buildGlyphs() {
 // Called once per frame: glyph changes over time.
 function updateGlyphs() {
   if (settings.render !== 'glyphs') return;
+  simSync();
   const { glyphChange, glyphRate } = settings;
   if (glyphChange === 'flicker' && glyphRate > 0) {
     // Expected number of changes this frame, without looping over all.
@@ -6939,6 +7177,7 @@ const RENDERER = (() => {
   return r === '2d' || r === 'copy' ? r : 'only';
 })();
 const glr = RENDERER === '2d' ? null : GLSprites.create();
+if (glr) gpuSim.shared = glr.gl;
 let glOnly = false;
 // Something was drawn on the 2D canvas that the GPU picture hasn't taken yet.
 let glDirty2d = false;
@@ -8498,6 +8737,7 @@ let cocZ = new Float32Array(0);
 let cocTmp = new Float32Array(0);
 /** How out of focus each spot is, from the nearest particle around it, for the FX. */
 function buildCoc() {
+  simSync();
   const C = 14;
   const gw = Math.max(1, Math.ceil(w / C)), gh = Math.max(1, Math.ceil(h / C));
   const N = gw * gh;
@@ -8711,6 +8951,7 @@ let maskImg: HTMLCanvasElement | null = null;
 let maskImgGen = 0;
 // White where it shows: the picture's own see-through parts, or its dark parts if it has none.
 function setMaskImage(im: HTMLImageElement) {
+  simSync();
   const k = Math.min(1, 1024 / Math.max(im.width, im.height));
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(im.width * k));
@@ -9829,11 +10070,16 @@ function draw() {
   for (const bk of buckets) bk.length = 0;
   for (const lv of fadeBuckets) for (const bk of lv) bk.length = 0;
   fadeClock = performance.now() / 1000;
-  updateSizes();
-  for (let i = 0; i < n; i++) {
-    const a = fadeOf(i);
-    if (a >= 0.99) buckets[shadeIndex(i)].push(i);
-    else if (a > 0) fadeBuckets[Math.min(FADE_LEVELS - 1, (a * FADE_LEVELS) | 0)][shadeIndex(i)].push(i);
+  lastLight = light;
+  if (gpuSim.resident && !(glOnly && resLook())) simSync();
+  const res = gpuSim.resident;
+  if (!res) {
+    updateSizes();
+    for (let i = 0; i < n; i++) {
+      const a = fadeOf(i);
+      if (a >= 0.99) buckets[shadeIndex(i)].push(i);
+      else if (a > 0) fadeBuckets[Math.min(FADE_LEVELS - 1, (a * FADE_LEVELS) | 0)][shadeIndex(i)].push(i);
+    }
   }
 
   const s = settings.size * audioSizeBoost() * handDial.size * linkRun.out.amounts.size * macro.size;
@@ -9844,7 +10090,7 @@ function draw() {
   // the far ones (with 3D depth); drawn from moved copies, put back after.
   const orbit = settings.depth > 0 && settings.depthOrbit > 0;
   if (orbit) orbitT += (1 / 60) * settings.depthOrbit;
-  const spin = camA !== 0 || orbit;
+  const spin = (camA !== 0 || orbit) && !res;
   if (spin) {
     // Camera spin: rotate positions about the centre just for drawing.
     if (spinX.length < n) {
@@ -9890,8 +10136,11 @@ function draw() {
       py[i] = cy + dx * sn + dy * c;
     }
   }
-  if (settings.render === 'links') drawLinks();
-  if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
+  if (res) resDraw(s);
+  else if (settings.render === 'links') drawLinks();
+  if (res) {
+    // Drawn from the GPU's copy (queued above).
+  } else if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
   else if (SCENE_STYLES.has(settings.render)) drawScene(settings.render, s, light);
   else {
     drawBuckets(buckets, s);
@@ -10608,6 +10857,7 @@ function frame(now: number) {
     else simLand();
     const t1 = performance.now();
     if (stepped) simNote(t1 - t0);
+    resNote(rawMs);
     if (bare) {
       glSetOnly(false);
       drawOutline();
@@ -14320,6 +14570,7 @@ function tlQueue(i: number) {
   tlRedraw?.();
 }
 function tlGo(i: number) {
+  simSync();
   const n = tl.clips.length;
   // Skip clips whose scene is gone (a deleted My scene).
   for (let k = 0; k < n; k++) {
@@ -15366,6 +15617,7 @@ function tickMorph(now: number, beat: boolean) {
       buildShades();
     } else if (palMix.tick++ % 4 === 0) buildShades();
   }
+  if (homeGlide) resHomes();
   if (homeGlide) {
     const hg = homeGlide;
     const u = Math.min(1, (now - hg.start) / hg.dur);
@@ -22773,6 +23025,7 @@ function toggleGather() {
 // clump bursts like a firework. Then the look's own forces take over again.
 let blastUntil = 0;
 function explode(cx = w / 2, cy = h / 2, power = 1) {
+  simSync();
   if (gatherAll) toggleGather();
   const k = (Math.min(w, h) / 800) * power;
   const reach = Math.hypot(w, h) / 2;
@@ -22797,6 +23050,7 @@ function explode(cx = w / 2, cy = h / 2, power = 1) {
 }
 
 function scatter() {
+  simSync();
   if (gatherAll) toggleGather();
   for (let i = 0; i < n; i++) spawn(i, Math.random() * w, Math.random() * h);
   clear();
@@ -26174,6 +26428,7 @@ function stopTyping(keep: boolean) {
 // look runs slowly or forms slowly.
 let debugTimer = 0;
 function toggleDebug() {
+  simSync();
   let el = document.getElementById('debug');
   if (el) {
     el.remove();
@@ -27373,3 +27628,4 @@ if (FEED && !TOP_LAYER) {
   });
   setTimeout(() => shuffleSound(true), 300);
 }
+
