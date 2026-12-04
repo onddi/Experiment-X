@@ -77,11 +77,15 @@ uniform vec3 ptr; // x, y, reach
 uniform float tCol, level;
 uniform vec3 bandL;
 uniform float camA;
+uniform float depth, fog, soft, focus, dof; // 3D depth: amount, fog, soft focus, its distance, real depth of field
+uniform vec3 par; // parallax: camera x, y, amount
+uniform vec4 orb; // orbit: on, angle, reach
 out vec2 uv;
 out float alpha;
 out vec3 tcol;
 out vec2 lc;
 flat out vec3 ldir;
+float depthK(float base, float d){ return d <= 1. ? 1. + (base - 1.) * d : pow(base, d); }
 float loopU(float u){ return cyclic == 1 ? u : 1. - abs(u * 2. - 1.); }
 void main(){
   int i = gl_InstanceID;
@@ -106,6 +110,11 @@ void main(){
     }
   }
   float a = out_ * f;
+  if (depth > 0.) {
+    a *= depthK(.3 + A.z * .7, depth);
+    if (fog > 0.) { float ff = clamp((1. - A.z - .2) / .55, 0., 1.); a *= 1. - fog * .95 * ff * ff * (3. - 2. * ff); }
+    if (soft > 0. && dof < .5) a /= 1. + soft * max(0., abs(A.z - focus) - .15) * 5.;
+  }
   if (!(a > 0.)) return;
   // The CPU draws faders in six steps of alpha (sprites keep their own).
   float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
@@ -132,9 +141,16 @@ void main(){
       float lt = min(1., age / span);
       z *= lifeSz == 1. ? .3 + lt * 1.4 : lifeSz == 2. ? 1.7 - lt * 1.4 : .3 + sin(3.14159265 * lt) * 1.4;
     }
+    if (depth > 0.) {
+      z *= depthK(.3 + A.z * 1.4, depth);
+      if (soft > 0. && dof < .5) z *= 1. + soft * max(0., abs(A.z - focus) - .15) * 3.;
+    }
     int b = i - (i / 3) * 3;
     z *= bandSize[b];
   }
+  // Parallax and orbit move each depth layer, just for drawing.
+  if (par.z != 0.) p -= par.xy * (A.z - .5) * par.z;
+  if (orb.x > .5) p.x = view.x * .5 + (p.x - view.x * .5) * cos(orb.y) + (A.z - .5) * orb.z * sin(orb.y);
   if (camA != 0.) {
     vec2 c = view * .5, d = p - c; float cs = cos(camA), sn = sin(camA);
     p = c + vec2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);

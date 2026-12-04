@@ -311,7 +311,7 @@ function resLook() {
   if (!glr || !glOnly || !RES_STYLES.has(S.render) || !S.glow || lastLight) return false;
   if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
   if (S.render === 'bubbles' && S.lifespan > 0) return false;
-  if (S.depth > 0 || lightOn) return false;
+  if (lightOn) return false;
   // Image colours only differ from the palette's with an image shape.
   if (!(S.colorBy in RES_COLOR) && !(S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image'))) return false;
   if (S.predLook === 'bigger' && huntersNow() > 0) return false;
@@ -404,7 +404,7 @@ function resDraw(s: number) {
   const ls = S.lifespan > 0 ? S.lifeSize : 'none';
   const bands = reacting() ? S.audioBands : 0;
   const L = audio.levels;
-  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0;
+  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0;
   const f: Record<string, number | number[]> = {
     d0: dots ? s : s * sprite!.scale,
     alphaK: sprite ? sprite.alpha : 1,
@@ -433,6 +433,13 @@ function resDraw(s: number) {
     level: L.level,
     bandL: [L.bass, L.mid, L.treble],
     camA,
+    depth: S.depth,
+    fog: S.depth > 0 ? Math.min(1, S.depthFog + macro.fog) : 0,
+    soft: S.depth > 0 ? S.depthSoft : 0,
+    focus: S.depthFocus,
+    dof: dofOn() ? 1 : 0,
+    par: [camX, camY, parAmt],
+    orb: [S.depth > 0 && S.depthOrbit > 0 ? 1 : 0, Math.sin(orbitT * 0.5) * 0.75, w * 0.7 * Math.min(1.5, S.depth)],
   };
   const tex = gpuSim.tex();
   glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2, full, core, halo, f });
@@ -10130,13 +10137,13 @@ function draw() {
     camX += (tx - camX) * 0.05;
     camY += (ty - camY) * 0.05;
     parAmt = 40 * settings.depthParallax * macro.parallax * settings.depth;
-    for (let i = 0; i < n; i++) {
+    if (!res) for (let i = 0; i < n; i++) {
       const k = (pz[i] - 0.5) * parAmt;
       px[i] -= camX * k;
       py[i] -= camY * k;
     }
   } else parAmt = 0;
-  if (orbit) {
+  if (orbit && !res) {
     const a = Math.sin(orbitT * 0.5) * 0.75;
     const c = Math.cos(a);
     const sn = Math.sin(a);
@@ -10147,7 +10154,7 @@ function draw() {
       px[i] = cx + dx * c + (pz[i] - 0.5) * D * sn;
     }
   }
-  if (camA !== 0) {
+  if (camA !== 0 && !res) {
     const c = Math.cos(camA);
     const sn = Math.sin(camA);
     const cx = w / 2;
@@ -10193,7 +10200,7 @@ function draw() {
   if (spin) {
     px.set(spinX.subarray(0, n));
     py.set(spinY.subarray(0, n));
-  } else if (par) {
+  } else if (par && !res) {
     for (let i = 0; i < n; i++) {
       const k = (pz[i] - 0.5) * parAmt;
       px[i] += camX * k;
