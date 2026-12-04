@@ -3343,3 +3343,10 @@ html.feed body > :not(#app):not(svg), html.feed #panel, html.feed .stage > :not(
 
 /* A dark color-scheme makes the browser paint the iframe opaque over a light parent page. */
 html:has(body.see-through) { color-scheme: normal; }
+/* Moves and snapshots (Moving settings card) */
+.anim-moves, .anim-snaps { display: flex; flex-direction: column; gap: 10px; }
+.anim-moves .row.kn, .anim-snaps .row.kn { margin-block: 2px; }
+.snap-row .snap-chip { min-width: 46px; justify-content: center; font-variant-numeric: tabular-nums; }
+.snap-row .snap-chip i { font-style: normal; font-size: 10px; opacity: 0.7; }
+.snap-row .snap-add { border-style: dashed; color: var(--text); }
+.snap-row .snap-chip.now { border-color: var(--accent); color: var(--text); }

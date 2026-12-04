@@ -103,3 +103,100 @@ export function thin(pts: [number, number][], tol = 0.02): [number, number][] {
   walk(0, pts.length - 1);
   return pts.filter((_, i) => keep[i]).map(([t, v]) => [+t.toFixed(4), +v.toFixed(4)] as [number, number]);
 }
+
+// Moves: ready-made motion that drives several settings at once. Each track
+// names the settings it could move, best first; the first one the scene uses
+// gets it. The macros (Energy, Order, Dream, Heat, Density) always count, so
+// every move does something in any scene. Amount scales every track (1 is
+// as written).
+// scale: a per-setting multiplier, for a fallback setting with a much wider range.
+export type MoveTrack = { keys: string[]; a: Anim; scale?: Record<string, number> };
+export type MoveDef = { id: string; name: string; about: string; tracks: MoveTrack[] };
+const W = (s: Wave, b: number, d: number, p?: number): WaveAnim => (p ? { m: 'wave', s, b, d, p } : { m: 'wave', s, b, d });
+const K = (b: number, e: Ease, k: [number, number][]): KeysAnim => ({ m: 'keys', b, e, k });
+export const MOVES: MoveDef[] = [
+  { id: 'breathe', name: 'Breathe', about: 'Slow in and out: softer and bigger, then crisp again.', tracks: [
+    { keys: ['mDream'], a: W('sine', 4, 0.22) },
+    { keys: ['mEnergy'], a: W('sine', 4, 0.12, 0.5) },
+    { keys: ['size'], a: W('sine', 4, 0.03) },
+  ] },
+  { id: 'pulse', name: 'Pulse', about: 'A kick on every beat that falls away.', tracks: [
+    { keys: ['mEnergy'], a: K(0.25, 'line', [[0, 0.35], [0.6, 0]]) },
+    { keys: ['size'], a: K(0.25, 'line', [[0, 0.05], [0.5, 0]]) },
+  ] },
+  { id: 'heartbeat', name: 'Heartbeat', about: 'Two quick beats, then rest, once a bar.', tracks: [
+    { keys: ['size'], a: K(1, 'line', [[0, 0.06], [0.08, 0], [0.18, 0.045], [0.28, 0], [0.99, 0]]) },
+    { keys: ['mHeat'], a: K(1, 'line', [[0, 0.25], [0.12, 0], [0.18, 0.2], [0.3, 0], [0.99, 0]]) },
+  ] },
+  { id: 'gather', name: 'Gather', about: 'Pulls together into its shape, then lets go to chaos.', tracks: [
+    { keys: ['mOrder'], a: K(8, 'smooth', [[0, -0.4], [0.4, 0.45], [0.6, 0.45], [0.9, -0.4]]) },
+    { keys: ['mEnergy'], a: K(8, 'smooth', [[0, 0.25], [0.4, -0.2], [0.6, -0.2], [0.9, 0.25]]) },
+  ] },
+  { id: 'build', name: 'Build and drop', about: 'Rises for most of the loop, peaks, and falls back at once.', tracks: [
+    { keys: ['mEnergy'], a: K(8, 'smooth', [[0, -0.3], [0.85, 0.45], [0.875, -0.3]]) },
+    { keys: ['mDensity'], a: K(8, 'smooth', [[0, -0.2], [0.85, 0.3], [0.875, -0.2]]) },
+    { keys: ['mDream'], a: K(8, 'line', [[0, 0], [0.85, -0.25], [0.875, 0.35], [0.95, 0]]) },
+  ] },
+  { id: 'sweep', name: 'Colour sweep', about: 'Colours roll round the wheel, warm then cool.', tracks: [
+    { keys: ['hueShift'], a: W('ramp', 8, 0.5) },
+    { keys: ['mHeat'], a: W('sine', 8, 0.3) },
+  ] },
+  { id: 'drift', name: 'Drift', about: 'Wanders slowly, never quite repeating.', tracks: [
+    { keys: ['windDir', 'flowSpeed'], a: W('drift', 8, 0.35) },
+    { keys: ['wind', 'flow'], a: W('drift', 4, 0.2, 0.3) },
+    { keys: ['mEnergy'], a: W('drift', 8, 0.15, 0.6) },
+  ] },
+  { id: 'stutter', name: 'Stutter', about: 'Jumps between fast and slow on the off-beats.', tracks: [
+    { keys: ['speed'], a: K(1, 'step', [[0, 0.3], [0.25, -0.3], [0.5, 0.3], [0.625, -0.3], [0.75, 0.3], [0.875, -0.3]]) },
+    { keys: ['mOrder'], a: K(1, 'step', [[0, 0], [0.5, 0.3], [0.75, 0]]) },
+  ] },
+  { id: 'sway', name: 'Sway', about: 'The shape rocks and turns (solids and shapes), otherwise the view turns.', tracks: [
+    { keys: ['shapeTilt', 'viewRot'], a: W('sine', 4, 0.25), scale: { viewRot: 0.2 } },
+    { keys: ['shapeFacing', 'shapeAngle'], a: W('sine', 8, 0.12, 0.25) },
+  ] },
+  { id: 'daynight', name: 'Day and night', about: 'A long slow change from warm and clear to cool and hazy.', tracks: [
+    { keys: ['mHeat'], a: W('sine', 16, 0.4) },
+    { keys: ['mDream'], a: W('sine', 16, 0.3, 0.5) },
+    { keys: ['palLight'], a: W('sine', 16, 0.12) },
+  ] },
+];
+
+// A move at an amount, as the animations to write.
+export function moveAnims(def: MoveDef, amount: number, usable: (k: string) => boolean): AnimMap {
+  const out: AnimMap = {};
+  for (const t of def.tracks) {
+    const k = t.keys.find((x) => usable(x) && !(x in out));
+    if (!k) continue;
+    const a = t.a;
+    const f = amount * (t.scale?.[k] ?? 1);
+    out[k] = a.m === 'wave' ? { ...a, d: +(a.d * f).toFixed(4) } : { ...a, k: a.k.map(([x, v]) => [x, +(v * f).toFixed(4)] as [number, number]) };
+  }
+  return out;
+}
+
+// Snapshots: whole-scene keyframes. Each snapshot is every setting's knob
+// value; the ones that differ become keyframes, the first snapshot is the
+// knob, and the loop visits them in turn, holding a while at each (hold 0..1
+// of each step) and wrapping back to the first.
+export function snapAnims(snaps: Record<string, number>[], span: (k: string) => number, bars: number, e: Ease, hold: number): { anims: AnimMap; base: Record<string, number> } {
+  const anims: AnimMap = {};
+  const base: Record<string, number> = {};
+  const n = snaps.length;
+  if (n < 2) return { anims, base };
+  const step = 1 / n;
+  for (const k of Object.keys(snaps[0])) {
+    const vs = snaps.map((s) => s[k] ?? snaps[0][k]);
+    if (vs.every((v) => Math.abs(v - vs[0]) < 1e-9)) continue;
+    const sp = span(k);
+    if (!(sp > 0)) continue;
+    const pts: [number, number][] = [];
+    vs.forEach((v, i) => {
+      const off = +((v - vs[0]) / sp).toFixed(4);
+      pts.push([+(i * step).toFixed(4), off]);
+      if (hold > 0.01 && e !== 'step') pts.push([+((i + Math.min(0.95, hold)) * step).toFixed(4), off]);
+    });
+    anims[k] = { m: 'keys', b: bars, e, k: pts };
+    base[k] = vs[0];
+  }
+  return { anims, base };
+}
