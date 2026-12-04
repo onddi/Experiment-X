@@ -543,7 +543,7 @@ export interface SoundParams {
   padOct?: number; // -1, 0, 1
   // Sound quality (each 0 = off, exactly as before).
   polish?: number; // Mix polish: a better reverb, ducking under the kick, EQ, tape warmth, glue, width and a limiter
-  verb?: 'classic' | 'room' | 'hall' | 'plate'; // the reverb's kind (classic = the original)
+  verb?: 'classic' | 'room' | 'hall' | 'plate' | 'spring'; // the reverb's kind (classic = the original)
   unison?: number; // pads and leads (Steps, Strings) as a stack of detuned voices
   wave?: number; // wavetable motion: pads and leads morph between waveforms
   human?: number; // humanise: timing, accents, ghost notes, chord inversions
@@ -614,6 +614,56 @@ interface NoteOpts {
 /** The layers, in the order the sound studio lists them. */
 export const LAYERS = ['chords', 'bass', 'drums', 'strings', 'steps', 'pad', 'chimes', 'scan', 'grains', 'touch', 'accents'] as const;
 export type Layer = (typeof LAYERS)[number];
+// Where each layer stands in a modelled room (see ParticleSound.zones).
+type Zone = 'near' | 'mid' | 'far';
+const ZONE_OF: Partial<Record<Layer, Zone>> = { strings: 'mid', steps: 'mid', touch: 'mid', chimes: 'far', grains: 'far', scan: 'far', accents: 'far' };
+// The modelled spaces: length (s), RT60 (s) and each band's share of it (low,
+// mid, high), how bright the tail is, how fast it swells in, and for a room or
+// hall its size (m), how much each wall gives back and how loud the early
+// reflections are against the tail.
+const SPACES: Record<string, { sec: number; rt: number; bands: [number, number, number]; air: number; build: number; dims?: [number, number, number]; wall: number; er: number }> = {
+  room: { sec: 1.2, rt: 0.55, bands: [1, 1, 0.6], air: 0.35, build: 0.004, dims: [6, 4.5, 3], wall: 0.75, er: 2.2 },
+  hall: { sec: 3.4, rt: 2.4, bands: [1.35, 1, 0.5], air: 0.3, build: 0.02, dims: [30, 20, 12], wall: 0.8, er: 1.6 },
+  plate: { sec: 2.6, rt: 1.9, bands: [0.7, 1, 0.9], air: 0.6, build: 0.001, wall: 0, er: 0 },
+  spring: { sec: 2.4, rt: 1.6, bands: [1, 1, 1], air: 1, build: 0, wall: 0, er: 0 },
+};
+/** A second-order Butterworth low- or high-pass over a whole buffer (RBJ), into a new one. */
+function biquad(x: Float32Array, type: 'lp' | 'hp', fc: number, sr: number) {
+  const w = (2 * Math.PI * fc) / sr, cs = Math.cos(w), al = Math.sin(w) / Math.SQRT2;
+  const b1 = type === 'lp' ? 1 - cs : -(1 + cs), b0 = type === 'lp' ? b1 / 2 : -b1 / 2, a0 = 1 + al;
+  const B0 = b0 / a0, B1 = b1 / a0, B2 = b0 / a0, A1 = (-2 * cs) / a0, A2 = (1 - al) / a0;
+  const y = new Float32Array(x.length);
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = B0 * x[i] + B1 * x1 + B2 * x2 - A1 * y1 - A2 * y2;
+    x2 = x1; x1 = x[i]; y2 = y1; y1 = v; y[i] = v;
+  }
+  return y;
+}
+/** A spring tank: a click round a loop of all-passes (the spring's dispersion: highs arrive first, a chirp), dulled and fed back. */
+function springIr(d: Float32Array, sr: number, c: number) {
+  const D = Math.round(sr * (c ? 0.0371 : 0.0333));
+  const line = new Float32Array(D);
+  const N = 36, a = c ? 0.62 : 0.58;
+  const ap = new Float32Array(N), apx = new Float32Array(N);
+  const lpA = 1 - Math.exp((-2 * Math.PI * 4200) / sr), hpA = 1 - Math.exp((-2 * Math.PI * 140) / sr);
+  let lp = 0, hp = 0, w = 0;
+  for (let i = 0; i < d.length; i++) {
+    let v = (i === 0 ? 1 : 0) + line[w] * 0.8;
+    for (let k = 0; k < N; k++) {
+      // First-order all-pass: y = -a·x + x[n-1] + a·y[n-1].
+      const y = -a * v + apx[k] + a * ap[k];
+      apx[k] = v;
+      ap[k] = y;
+      v = y;
+    }
+    lp += lpA * (v - lp);
+    line[w] = lp;
+    w = (w + 1) % D;
+    hp += hpA * (lp - hp);
+    d[i] = lp - hp;
+  }
+}
 const LI = Object.fromEntries(LAYERS.map((l, i) => [l, i])) as Record<Layer, number>;
 const LOG = 1024;
 
@@ -834,6 +884,11 @@ export class ParticleSound {
   // The open hat still ringing, so a closed one can choke it.
   private openHat: { g: GainNode; t: number; end: number } | null = null;
   private wet: GainNode;
+  // Staging (with a modelled Reverb type): each instrument's place in the room.
+  // Its reverb send goes through its zone: near (drums, bass) with a long gap
+  // before the reflections and less of them; far (pad, chimes, grains) with
+  // almost no gap, more of them and duller. Classic: all three neutral.
+  private zones!: Record<Zone, { in: GainNode; pre: DelayNode; lp: BiquadFilterNode; out: GainNode }>;
   private noise: AudioBuffer;
   // Struck and bass voices still sounding, by the time each one ends. Counted from
   // the clock, not from onended: a source that isn't wired to the output (the
@@ -1068,6 +1123,16 @@ export class ParticleSound {
     this.wet = ctx.createGain();
     this.wet.connect(verb);
     verb.connect(this.master);
+    const zone = () => {
+      const z = { in: ctx.createGain(), pre: ctx.createDelay(0.1), lp: ctx.createBiquadFilter(), out: ctx.createGain() };
+      z.pre.delayTime.value = 0;
+      z.lp.type = 'lowpass';
+      z.lp.frequency.value = ctx.sampleRate / 2;
+      z.lp.Q.value = 0.5;
+      z.in.connect(z.pre).connect(z.lp).connect(z.out).connect(this.wet);
+      return z;
+    };
+    this.zones = { near: zone(), mid: zone(), far: zone() };
     // The bass goes through one gain, so the kick can duck it (Low end), then
     // Mix polish's sidechain (a plain 1 unless that's on).
     this.bassDuck = ctx.createGain();
@@ -1075,7 +1140,7 @@ export class ParticleSound {
     this.bassDuck.connect(this.scBass).connect(this.dry);
     const bw = ctx.createGain();
     bw.gain.value = 0.12;
-    this.scBass.connect(bw).connect(this.wet);
+    this.scBass.connect(bw).connect(this.zones.near.in);
 
     this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const nd = this.noise.getChannelData(0);
@@ -1106,7 +1171,7 @@ export class ParticleSound {
     // Mix polish's sidechain (a plain 1 unless that's on).
     this.scPad = ctx.createGain();
     this.padDuck.connect(this.scPad);
-    this.send(this.scPad, 0.9);
+    this.send(this.scPad, 0.9, true, 'far');
     for (let k = 0; k < 8; k++) {
       const o = ctx.createOscillator();
       o.type = k % 2 ? 'triangle' : 'sine';
@@ -1934,6 +1999,7 @@ export class ParticleSound {
     const t = ctx.currentTime;
     const cur = this.verb2?.kind ?? 'classic';
     if (kind === cur) return;
+    this.stage(kind !== 'classic', t);
     if (!this.verb2) {
       const pre = ctx.createDelay(0.2);
       const verb = ctx.createConvolver();
@@ -1946,7 +2012,9 @@ export class ParticleSound {
     V.kind = kind;
     if (kind === 'classic') return void this.wet.connect(this.verb);
     V.verb.buffer = this.impulse2(kind);
-    V.pre.delayTime.setTargetAtTime(kind === 'room' ? 0.008 : kind === 'plate' ? 0.012 : 0.03, t, 0.05);
+    // The modelled spaces carry their own early reflections; the pre-delay is
+    // the gap before them (a plate and a spring have none of their own).
+    V.pre.delayTime.setTargetAtTime(kind === 'plate' ? 0.012 : kind === 'spring' ? 0.006 : 0.002, t, 0.05);
     this.wet.connect(V.pre);
   }
   // Mix polish: pad, bass and the leads duck under the kick; low cuts on the pad
@@ -1981,7 +2049,7 @@ export class ParticleSound {
       leadHp.Q.value = 0.6;
       const leadWet = ctx.createGain();
       lead.connect(leadHp).connect(this.dry);
-      leadHp.connect(leadWet).connect(this.wet);
+      leadHp.connect(leadWet).connect(this.zones.mid.in);
       const eq = ctx.createBiquadFilter();
       eq.type = 'peaking';
       eq.frequency.value = 3400;
@@ -2057,12 +2125,27 @@ export class ParticleSound {
     duck(this.scBass, 0.55 * a);
     duck(this.pol.lead, 0.3 * a);
   }
-  /** A generated reverb: early reflections, then a tail whose highs die first. */
+  /** Staging on or off: each zone's gap before the reflections, its share and its dullness. */
+  private stage(on: boolean, t: number) {
+    const S: Record<Zone, [number, number, number]> = on
+      ? { near: [0.024, 0.6, 9000], mid: [0.012, 1, 7000], far: [0.002, 1.45, 4200] }
+      : { near: [0, 1, this.ctx.sampleRate / 2], mid: [0, 1, this.ctx.sampleRate / 2], far: [0, 1, this.ctx.sampleRate / 2] };
+    for (const k of ['near', 'mid', 'far'] as Zone[]) {
+      const z = this.zones[k], [pre, g, lp] = S[k];
+      z.pre.delayTime.setTargetAtTime(pre, t, 0.03);
+      z.out.gain.setTargetAtTime(g, t, 0.05);
+      z.lp.frequency.setTargetAtTime(lp, t, 0.05);
+    }
+  }
+  /**
+   * A modelled space. Room and hall: a shoebox's early reflections (image
+   * sources, both ears), then a tail whose lows, mids and highs die away at
+   * their own rates. Plate: no walls, dense and bright from the start. Spring:
+   * a click sent round a dispersive loop, so each echo comes back as a chirp.
+   */
   private impulse2(kind: string) {
     const sr = this.ctx.sampleRate;
-    const K = kind === 'room' ? { sec: 1.1, damp: 0.6, bright: 0.45, er: [0.011, 0.017, 0.023, 0.031, 0.043], build: 0.01 }
-      : kind === 'plate' ? { sec: 2.3, damp: 0.2, bright: 0.85, er: [] as number[], build: 0.002 }
-      : { sec: 3.2, damp: 0.4, bright: 0.6, er: [0.019, 0.029, 0.043, 0.061, 0.083], build: 0.03 };
+    const K = SPACES[kind] ?? SPACES.hall;
     const len = Math.floor(sr * K.sec);
     const b = this.ctx.createBuffer(2, len, sr);
     // Match the loudness of the plain reverb, so the Reverb amount means the same.
@@ -2071,16 +2154,43 @@ export class ParticleSound {
     if (ref) for (let i = 0; i < ref.length; i++) refE += ref[i] * ref[i];
     for (let c = 0; c < 2; c++) {
       const d = b.getChannelData(c);
-      let lp = 0;
-      for (let i = 0; i < len; i++) {
-        const x = i / len;
-        const a = 0.06 + 0.94 * K.bright * Math.pow(1 - x, 1 + K.damp * 4);
-        lp += a * (Math.random() * 2 - 1 - lp);
-        d[i] = lp * Math.exp(-6.9 * x) * Math.min(1, i / (K.build * sr + 1));
-      }
-      for (const er of K.er) {
-        const i = Math.floor((er + c * 0.0013) * sr);
-        if (i < len) d[i] += (Math.random() < 0.5 ? -1 : 1) * 0.6 * Math.exp(-er * 10);
+      if (kind === 'spring') springIr(d, sr, c);
+      else {
+        // The tail: three bands of noise (split steeply), each dying at its own rate.
+        const n = new Float32Array(len);
+        for (let i = 0; i < len; i++) n[i] = Math.random() * 2 - 1;
+        const lo = biquad(biquad(n, 'lp', 450, sr), 'lp', 450, sr);
+        const hi = biquad(biquad(n, 'hp', 4000, sr), 'hp', 4000, sr);
+        const mid = biquad(biquad(biquad(biquad(n, 'hp', 450, sr), 'hp', 450, sr), 'lp', 4000, sr), 'lp', 4000, sr);
+        const start = K.dims ? (0.6 * Math.cbrt(K.dims[0] * K.dims[1] * K.dims[2])) / 343 : 0;
+        const kL = -6.9 / (K.rt * K.bands[0]), kM = -6.9 / (K.rt * K.bands[1]), kH = -6.9 / (K.rt * K.bands[2]);
+        for (let i = 0; i < len; i++) {
+          const x = i / sr;
+          const v = lo[i] * Math.exp(kL * x) + mid[i] * Math.exp(kM * x) + hi[i] * K.air * Math.exp(kH * x);
+          // It swells in as the reflections thicken.
+          d[i] = v * Math.min(1, Math.max(0, (x - start * 0.5) / (start * 0.5 + K.build)));
+        }
+        if (K.dims) {
+          // Early reflections: the walls, floor and ceiling (and their second
+          // bounces), each ear hearing them at its own time.
+          const [X, Y, Z] = K.dims;
+          const src = [X * 0.5, Y * 0.35, 1.5], ear = [X * 0.5 + (c ? 0.09 : -0.09), Y * 0.7, 1.4];
+          const direct = Math.hypot(src[0] - ear[0], src[1] - ear[1], src[2] - ear[2]);
+          for (let nx = -2; nx <= 2; nx++) for (let ny = -2; ny <= 2; ny++) for (let nz = -1; nz <= 1; nz++) {
+            const ord = Math.abs(nx) + Math.abs(ny) + Math.abs(nz);
+            if (ord === 0 || ord > 3) continue;
+            const ix = nx % 2 ? (nx + 1) * X - src[0] : nx * X + src[0];
+            const iy = ny % 2 ? (ny + 1) * Y - src[1] : ny * Y + src[1];
+            const iz = nz % 2 ? (nz + 1) * Z - src[2] : nz * Z + src[2];
+            const dist = Math.hypot(ix - ear[0], iy - ear[1], iz - ear[2]);
+            const at = Math.floor(((dist - direct) / 343) * sr);
+            if (at <= 0 || at + 8 >= len) continue;
+            const g = (Math.pow(K.wall, ord) * direct) / dist * (Math.random() < 0.5 ? -1 : 1);
+            // Each bounce a little duller: a short smear, wider for later ones.
+            const w = 1 + ord * 2;
+            for (let k = 0; k < w; k++) d[at + k] += (g * K.er) / w;
+          }
+        }
       }
       let e = 0;
       for (let i = 0; i < len; i++) e += d[i] * d[i];
@@ -2227,14 +2337,15 @@ export class ParticleSound {
     into.connect(lp).connect(mk).connect(this.dry);
   }
 
-  private send(node: AudioNode, wet = 1, echo = true) {
+  private send(node: AudioNode, wet = 1, echo = true, zone?: Zone) {
     node.connect(this.hitRow ? this.drumBus : this.dry);
     if (echo && this.echoIn && this.p.echo > 0) node.connect(this.echoIn);
-    if (wet === 1) node.connect(this.wet);
+    const into = this.zones[zone ?? (this.hitRow ? 'near' : ZONE_OF[this.cur] ?? 'mid')].in;
+    if (wet === 1) node.connect(into);
     else {
       const g = this.ctx.createGain();
       g.gain.value = wet;
-      node.connect(g).connect(this.wet);
+      node.connect(g).connect(into);
     }
   }
 

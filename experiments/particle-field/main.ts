@@ -11986,7 +11986,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndBend', label: 'Bend', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'sndArp', label: 'Arpeggio', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.sndStrings > 0 },
   { kind: 'range', key: 'sndReverb', label: 'Reverb', min: 0, max: 1, step: 0.05, format: pct },
-  { kind: 'select', key: 'sndVerb', label: 'Reverb type', options: [['classic', 'Classic'], ['room', 'Room'], ['hall', 'Hall'], ['plate', 'Plate']] },
+  { kind: 'select', key: 'sndVerb', label: 'Reverb type', options: [['classic', 'Classic'], ['room', 'Room'], ['hall', 'Hall'], ['plate', 'Plate'], ['spring', 'Spring']] },
   { kind: 'range', key: 'sndShimmer', label: 'Shimmer', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'sndEcho', label: 'Echo (in time)', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'toggle', key: 'sndPing', label: 'Ping-pong echo', show: () => settings.sndEcho > 0 },
