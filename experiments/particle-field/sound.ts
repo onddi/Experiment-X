@@ -232,6 +232,7 @@ interface BassDef {
   scoop?: number; // cents the note starts flat and rises from (a hoover's swoop)
   vib?: [perBeat: number, cents: number]; // pitch swings in time with the beat (a dub siren)
   sweep?: number; // filter drifts slowly up and down, Hz (a neuro reese moving)
+  cab?: number; // a speaker cabinet's tone after the dirt (set by Drive)
   gain: number;
 }
 const BASSES: Record<BassSound, BassDef> = {
@@ -268,6 +269,63 @@ const BASSES: Record<BassSound, BassDef> = {
   siren: { osc: [['sawtooth', 1, 0, 0.5], ['sine', 1, 0, 0.5]], sub: 0.7, cut: 700, env: 2, fdec: 0.2, q: 3, poles: 2, open: 1, vib: [2, 120], drive: 1.6, attack: 0.02, decay: 0.6, sustain: 0.85, release: 0.2, gain: 1 },
   '808': { osc: [['sine', 1, 0, 1]], sub: 0, cut: 2000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, drive: 3, punch: 2.2, attack: 0.002, decay: 1.2, sustain: 0.6, release: 0.2, gain: 1.0 },
 };
+
+// Bass shape (Snap, Resonance, Drive, Decay, Width): the sound's own patch,
+// pushed either way. All 0 is the patch exactly as it comes.
+const shaped = new Map<string, BassDef>();
+function shapeBass(B: BassDef, S?: [number, number, number, number, number]): BassDef {
+  if (!S || S.every((v) => !v)) return B;
+  const key = `${Object.keys(BASSES).find((k) => BASSES[k as BassSound] === B)}:${S.join(',')}`;
+  let o = shaped.get(key);
+  if (o) return o;
+  const [snap, res, grit, dec, wide] = S;
+  o = { ...B };
+  // Snap: the filter opens wider and closes faster on each note (or hardly moves).
+  o.env = Math.max(1, 1 + (B.env - 1) * 2 ** (snap * 1.5));
+  if (snap > 0) o.env = Math.max(o.env, 1 + 9 * snap);
+  o.fdec = B.fdec * 2 ** (-snap * 0.9);
+  // A filter that barely closes can't be heard to snap: pull its resting point down.
+  if (snap > 0 && B.cut > 1500) o.cut = B.cut * 2 ** (-snap * 2);
+  // Resonance: the filter's peak.
+  o.q = Math.min(20, Math.max(0.3, B.q * 2 ** (res * 2), res > 0 ? 1 + 10 * res : 0));
+  if (res > 0 && B.cut > 1500) o.cut = Math.min(o.cut, B.cut * 2 ** (-res * 1.5));
+  // Drive: dirt before the filter (and after it, when the patch has fuzz), a
+  // speaker cabinet with it; cleaner the other way. Louder dirt is evened out.
+  const d0 = B.drive ?? 1;
+  if (grit >= 0) {
+    o.drive = Math.max(1, d0) * 2 ** (grit * 2.5);
+    if (B.fuzz || grit > 0.5) o.fuzz = Math.max(1, B.fuzz ?? 1) * 2 ** (Math.max(0, grit - 0.3) * 1.5);
+    o.cab = grit;
+    o.gain = B.gain * (1 - grit * 0.3);
+  } else {
+    o.drive = d0 > 1 ? 1 + (d0 - 1) * (1 + grit) : undefined;
+    o.fuzz = B.fuzz ? 1 + (B.fuzz - 1) * (1 + grit) : undefined;
+  }
+  // Decay: how long a held note rings, and how much of it stays.
+  o.decay = B.decay * 2 ** (dec * 1.8);
+  o.sustain = dec > 0 ? B.sustain + (1 - B.sustain) * dec * 0.6 : B.sustain * (1 + dec * 0.8);
+  o.release = B.release * 2 ** (dec * 1.2);
+  if (B.ring) o.ring = B.ring * 2 ** (dec * 1.5);
+  // Width: the voices further apart in pitch and spread across the stereo
+  // field. A lone voice stays in the middle and gets a detuned pair either
+  // side (an octave up for a sine or triangle, so the deep note doesn't beat).
+  if (wide > 0 && B.osc.length === 1) {
+    const [type, r, c, gn] = B.osc[0];
+    const smooth = type === 'sine' || type === 'triangle';
+    const r2 = smooth ? r * 2 : r;
+    const g2 = gn * wide * (smooth ? 0.3 : 0.5);
+    o.osc = [B.osc[0], [type, r2, c - wide * 12, g2, -wide * 0.7], [type, r2, c + wide * 12, g2, wide * 0.7]];
+  } else {
+    const k = wide > 0 ? 1 + wide * 1.5 : 1 + wide;
+    o.osc = B.osc.map(([type, r, c, gn, pan]) => [type, r, c * k, gn, pan !== undefined ? Math.max(-1, Math.min(1, pan * k)) : wide > 0 && c ? Math.sign(c) * wide * 0.6 : undefined] as BassOsc);
+  }
+  // Rounded, so the saturation curves (cached per amount) stay few.
+  if (o.drive) o.drive = Math.round(o.drive * 10) / 10;
+  if (o.fuzz) o.fuzz = Math.round(o.fuzz * 10) / 10;
+  shaped.set(key, o);
+  if (shaped.size > 64) shaped.delete(shaped.keys().next().value!);
+  return o;
+}
 
 // The safety soft clip (after a ×0.5 gain): straight up to 0.7, then rounds
 // off towards 0.89 (about -1 dB); inputs up to twice full scale stay smooth.
@@ -438,6 +496,7 @@ export interface SoundParams {
   bass: number;
   bassSound: BassSound;
   bassTone: number; // -1 dark … 1 bright
+  bassShape?: [snap: number, res: number, grit: number, decay: number, width: number]; // each -1 … 1, 0 = the sound as it comes
   bassMove?: number; // 0 root only … 1 octave jumps, fifths and passing notes
   bassPattern?: 'beat' | 'hold' | 'pump' | 'walk' | 'arp' | 'offbeat';
   bassWalk?: number; // how often it steps into the next chord
@@ -2125,7 +2184,11 @@ export class ParticleSound {
     const V = VOICES[voice];
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
-    const f = this.freq(deg) * 2 ** ((V.octave ?? 0) + so);
+    // Humanise: each note a little different, as a player's are: a touch
+    // louder or softer, a few cents off, brighter when played harder.
+    const hum = P.human ?? 0;
+    if (hum > 0) vel *= 1 + (Math.random() - 0.5) * 0.2 * hum;
+    const f = this.freq(deg) * 2 ** ((V.octave ?? 0) + so + (hum > 0 ? (hum * 5 * (Math.random() * 2 - 1)) / 1200 : 0));
     // Low notes ring longer, like real bars and strings.
     const decay = V.decay * (1.3 - Math.min(1, f / 1600) * 0.6) * P.length * this.lenK;
     const end = t + decay + 0.05;
@@ -2146,6 +2209,7 @@ export class ParticleSound {
       }
     }
     const g = ctx.createGain();
+    g.gain.value = 0;
     const g2 = ctx.createGain();
     const peak = vel * 0.22 * (V.gain ?? 1);
     // Attack: from struck to bowed, notes swelling in.
@@ -2161,8 +2225,9 @@ export class ParticleSound {
       g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
     }
     // The overtone dies first, so the strike is bright and the tail pure.
-    g2.gain.setValueAtTime(V.level, t);
-    g2.gain.exponentialRampToValueAtTime(0.001, t + Math.max(0.02, decay * V.fade));
+    const lv = V.level * (1 + hum * (vel - 0.6));
+    g2.gain.setValueAtTime(lv, t);
+    if (lv > 0.001) g2.gain.exponentialRampToValueAtTime(0.001, t + Math.max(0.02, decay * V.fade));
     const nodes: AudioScheduledSourceNode[] = [o1, o2];
     let fmDepth: GainNode | null = null;
     let ksSrc: [AudioBuffer, number] | null = null;
@@ -2321,6 +2386,7 @@ export class ParticleSound {
       // Unison: more copies of the note, detuned and spread across the stereo field.
       const n = this.voices > 18 ? 2 : this.voices > 10 ? 4 : 6;
       const gu = ctx.createGain();
+      gu.gain.value = 0;
       gu.gain.setValueAtTime(0, t);
       gu.gain.linearRampToValueAtTime((peak * uni * 1.1) / Math.sqrt(n), t + atk);
       gu.gain.exponentialRampToValueAtTime(0.0001, t + decay);
@@ -2373,7 +2439,8 @@ export class ParticleSound {
       extra.push(gu);
     }
     for (const nd of nodes) {
-      nd.start(t);
+      // Humanise: oscillators start somewhere in their cycle, not always at zero.
+      nd.start(hum > 0 && nd instanceof OscillatorNode ? t - Math.random() / f : t);
       nd.stop(end);
     }
     o1.onended = () => {
@@ -3105,9 +3172,13 @@ export class ParticleSound {
     if (!this.audible('bass')) return;
     // The bass note too, for the field's bass reactions (Bass moves the field).
     if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'bass', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len });
-    const B = BASSES[this.p.bassSound] ?? BASSES.synth;
+    const B = shapeBass(BASSES[this.p.bassSound] ?? BASSES.synth, this.p.bassShape);
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
+    // Humanise: each note a little different, as a player's are: a touch
+    // louder or softer, slightly off pitch, brighter when played harder.
+    const hum = this.p.human ?? 0;
+    if (hum > 0) vel *= 1 + (Math.random() - 0.5) * 0.2 * hum;
     let f = this.freq(deg, 36);
     while (f < 38) f *= 2;
     while (f > 200) f /= 2;
@@ -3129,7 +3200,7 @@ export class ParticleSound {
     };
     const nodes: AudioScheduledSourceNode[] = [];
     const mix = ctx.createGain();
-    const drift = (B.drift ?? 0) * (Math.random() * 2 - 1);
+    const drift = ((B.drift ?? 0) + hum * 4) * (Math.random() * 2 - 1);
     const voices: OscillatorNode[] = [];
     for (const [type, ratio, cents, gain, pan] of B.osc) {
       const o = ctx.createOscillator();
@@ -3181,7 +3252,7 @@ export class ParticleSound {
       pre = mix.connect(ws);
     }
     // The filter: snaps open with the note (harder when played harder) and closes.
-    const cut = Math.min(12000, B.cut * Math.sqrt(f / 55) * (1 + this.energy * B.open) * 2 ** (this.p.bassTone * 1.5));
+    const cut = Math.min(12000, B.cut * Math.sqrt(f / 55) * (1 + this.energy * B.open) * 2 ** (this.p.bassTone * 1.5) * (1 + hum * (vel - 0.7) * 0.8));
     const top = Math.min(16000, cut * (1 + (B.env - 1) * (0.5 + vel * 0.6)));
     const filters: BiquadFilterNode[] = [];
     let out: AudioNode = pre;
@@ -3220,8 +3291,22 @@ export class ParticleSound {
       ws.curve = satCurve(B.fuzz);
       out = out.connect(ws);
     }
+    if (B.cab) {
+      // Drive's speaker cabinet: a growl in the low mids, the fizz rolled off.
+      const pk = ctx.createBiquadFilter();
+      pk.type = 'peaking';
+      pk.frequency.value = 750;
+      pk.Q.value = 1;
+      pk.gain.value = B.cab * 5;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 5500 - B.cab * 2000;
+      lp.Q.value = 0.5;
+      out = out.connect(pk).connect(lp);
+    }
     const g = ctx.createGain();
     const lvl = vel * B.gain * 0.24;
+    g.gain.value = 0;
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(lvl, t + B.attack);
     g.gain.setTargetAtTime(lvl * B.sustain, t + B.attack, B.decay / 3);
@@ -3261,7 +3346,8 @@ export class ParticleSound {
     }
     g.connect(this.bassDuck);
     for (const nd of nodes) {
-      nd.start(t);
+      // Humanise: each oscillator starts somewhere in its cycle, not always at zero.
+      nd.start(hum > 0 && nd instanceof OscillatorNode ? t - Math.random() / f : t);
       nd.stop(end);
     }
     nodes[0].onended = () => {
@@ -3274,6 +3360,14 @@ export class ParticleSound {
   private body(when: number, f0: number, f1: number, drop: number, decay: number, amp: number, type: OscillatorType = 'sine', wet = 0.1) {
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
+    // Humanise: no two hits quite alike (pitch, length).
+    const hum = this.p.human ?? 0;
+    if (hum > 0) {
+      const p = 1 + (Math.random() - 0.5) * 0.05 * hum;
+      f0 *= p;
+      f1 *= p;
+      decay *= 1 + (Math.random() - 0.5) * 0.2 * hum;
+    }
     const o = ctx.createOscillator();
     o.type = type;
     o.frequency.setValueAtTime(f0, t);
@@ -3293,6 +3387,13 @@ export class ParticleSound {
   private hiss(when: number, type: BiquadFilterType, f: number, q: number, attack: number, decay: number, amp: number, pan = 0, wet = 0.2) {
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
+    // Humanise: no two hits quite alike (colour, length, level).
+    const hum = this.p.human ?? 0;
+    if (hum > 0) {
+      f *= 1 + (Math.random() - 0.5) * 0.16 * hum;
+      decay *= 1 + (Math.random() - 0.5) * 0.25 * hum;
+      amp *= 1 + (Math.random() - 0.5) * 0.2 * hum;
+    }
     const src = ctx.createBufferSource();
     src.buffer = this.noise;
     const fl = ctx.createBiquadFilter();

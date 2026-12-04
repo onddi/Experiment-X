@@ -228,6 +228,12 @@ export interface Settings {
   sndPadHold: boolean;
   sndPadOct: 'low' | 'mid' | 'high';
   sndBassTone: number;
+  /** Bass shape, each -1 … 1 (0: the sound as it comes). */
+  sndBassSnap: number;
+  sndBassRes: number;
+  sndBassGrit: number;
+  sndBassDecay: number;
+  sndBassWidth: number;
   sndBassMove: number;
   sndBassPattern: 'beat' | 'hold' | 'pump' | 'walk' | 'arp' | 'offbeat';
   sndBassWalk: number;
@@ -940,6 +946,11 @@ export const DEFAULTS: Settings = {
   sndPadHold: false,
   sndPadOct: 'mid',
   sndBassTone: 0,
+  sndBassSnap: 0,
+  sndBassRes: 0,
+  sndBassGrit: 0,
+  sndBassDecay: 0,
+  sndBassWidth: 0,
   sndBassMove: 0.3,
   sndBassPattern: 'beat',
   sndBassWalk: 0.5,
