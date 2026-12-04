@@ -111,53 +111,178 @@ export function thin(pts: [number, number][], tol = 0.02): [number, number][] {
 // as written).
 // scale: a per-setting multiplier, for a fallback setting with a much wider range.
 export type MoveTrack = { keys: string[]; a: Anim; scale?: Record<string, number> };
-export type MoveDef = { id: string; name: string; about: string; tracks: MoveTrack[] };
+export type MoveGroup = 'beat' | 'slow' | 'colour' | 'camera' | 'texture';
+export const MOVE_GROUPS: [MoveGroup, string][] = [['beat', 'On the beat'], ['slow', 'Slow'], ['colour', 'Colour and light'], ['camera', 'Camera'], ['texture', 'Texture']];
+export type MoveDef = { id: string; name: string; group: MoveGroup; about: string; tracks: MoveTrack[] };
 const W = (s: Wave, b: number, d: number, p?: number): WaveAnim => (p ? { m: 'wave', s, b, d, p } : { m: 'wave', s, b, d });
 const K = (b: number, e: Ease, k: [number, number][]): KeysAnim => ({ m: 'keys', b, e, k });
 export const MOVES: MoveDef[] = [
-  { id: 'breathe', name: 'Breathe', about: 'Slow in and out: softer and bigger, then crisp again.', tracks: [
+  { id: 'breathe', group: 'slow', name: 'Breathe', about: 'Slow in and out: softer and bigger, then crisp again.', tracks: [
     { keys: ['mDream'], a: W('sine', 4, 0.22) },
     { keys: ['mEnergy'], a: W('sine', 4, 0.12, 0.5) },
     { keys: ['size'], a: W('sine', 4, 0.03) },
   ] },
-  { id: 'pulse', name: 'Pulse', about: 'A kick on every beat that falls away.', tracks: [
+  { id: 'pulse', group: 'beat', name: 'Pulse', about: 'A kick on every beat that falls away.', tracks: [
     { keys: ['mEnergy'], a: K(0.25, 'line', [[0, 0.35], [0.6, 0]]) },
     { keys: ['size'], a: K(0.25, 'line', [[0, 0.05], [0.5, 0]]) },
   ] },
-  { id: 'heartbeat', name: 'Heartbeat', about: 'Two quick beats, then rest, once a bar.', tracks: [
+  { id: 'heartbeat', group: 'beat', name: 'Heartbeat', about: 'Two quick beats, then rest, once a bar.', tracks: [
     { keys: ['size'], a: K(1, 'line', [[0, 0.06], [0.08, 0], [0.18, 0.045], [0.28, 0], [0.99, 0]]) },
     { keys: ['mHeat'], a: K(1, 'line', [[0, 0.25], [0.12, 0], [0.18, 0.2], [0.3, 0], [0.99, 0]]) },
   ] },
-  { id: 'gather', name: 'Gather', about: 'Pulls together into its shape, then lets go to chaos.', tracks: [
+  { id: 'gather', group: 'slow', name: 'Gather', about: 'Pulls together into its shape, then lets go to chaos.', tracks: [
     { keys: ['mOrder'], a: K(8, 'smooth', [[0, -0.4], [0.4, 0.45], [0.6, 0.45], [0.9, -0.4]]) },
     { keys: ['mEnergy'], a: K(8, 'smooth', [[0, 0.25], [0.4, -0.2], [0.6, -0.2], [0.9, 0.25]]) },
   ] },
-  { id: 'build', name: 'Build and drop', about: 'Rises for most of the loop, peaks, and falls back at once.', tracks: [
+  { id: 'build', group: 'beat', name: 'Build and drop', about: 'Rises for most of the loop, peaks, and falls back at once.', tracks: [
     { keys: ['mEnergy'], a: K(8, 'smooth', [[0, -0.3], [0.85, 0.45], [0.875, -0.3]]) },
     { keys: ['mDensity'], a: K(8, 'smooth', [[0, -0.2], [0.85, 0.3], [0.875, -0.2]]) },
     { keys: ['mDream'], a: K(8, 'line', [[0, 0], [0.85, -0.25], [0.875, 0.35], [0.95, 0]]) },
   ] },
-  { id: 'sweep', name: 'Colour sweep', about: 'Colours roll round the wheel, warm then cool.', tracks: [
+  { id: 'sweep', group: 'colour', name: 'Colour sweep', about: 'Colours roll round the wheel, warm then cool.', tracks: [
     { keys: ['hueShift'], a: W('ramp', 8, 0.5) },
     { keys: ['mHeat'], a: W('sine', 8, 0.3) },
   ] },
-  { id: 'drift', name: 'Drift', about: 'Wanders slowly, never quite repeating.', tracks: [
+  { id: 'drift', group: 'slow', name: 'Drift', about: 'Wanders slowly, never quite repeating.', tracks: [
     { keys: ['windDir', 'flowSpeed'], a: W('drift', 8, 0.35) },
     { keys: ['wind', 'flow'], a: W('drift', 4, 0.2, 0.3) },
     { keys: ['mEnergy'], a: W('drift', 8, 0.15, 0.6) },
   ] },
-  { id: 'stutter', name: 'Stutter', about: 'Jumps between fast and slow on the off-beats.', tracks: [
+  { id: 'stutter', group: 'beat', name: 'Stutter', about: 'Jumps between fast and slow on the off-beats.', tracks: [
     { keys: ['speed'], a: K(1, 'step', [[0, 0.3], [0.25, -0.3], [0.5, 0.3], [0.625, -0.3], [0.75, 0.3], [0.875, -0.3]]) },
     { keys: ['mOrder'], a: K(1, 'step', [[0, 0], [0.5, 0.3], [0.75, 0]]) },
   ] },
-  { id: 'sway', name: 'Sway', about: 'The shape rocks and turns (solids and shapes), otherwise the view turns.', tracks: [
+  { id: 'sway', group: 'camera', name: 'Sway', about: 'The shape rocks and turns (solids and shapes), otherwise the view turns.', tracks: [
     { keys: ['shapeTilt', 'viewRot'], a: W('sine', 4, 0.25), scale: { viewRot: 0.2 } },
     { keys: ['shapeFacing', 'shapeAngle'], a: W('sine', 8, 0.12, 0.25) },
   ] },
-  { id: 'daynight', name: 'Day and night', about: 'A long slow change from warm and clear to cool and hazy.', tracks: [
+  { id: 'daynight', group: 'colour', name: 'Day and night', about: 'A long slow change from warm and clear to cool and hazy.', tracks: [
     { keys: ['mHeat'], a: W('sine', 16, 0.4) },
     { keys: ['mDream'], a: W('sine', 16, 0.3, 0.5) },
     { keys: ['palLight'], a: W('sine', 16, 0.12) },
+  ] },
+
+  // --- On the beat ---
+  { id: 'bounce', group: 'beat', name: 'Bounce', about: 'The view punches in on every beat.', tracks: [
+    { keys: ['viewZoom'], a: K(0.25, 'line', [[0, 0.03], [0.55, 0]]) },
+    { keys: ['size'], a: K(0.25, 'line', [[0, 0.03], [0.5, 0]]) },
+  ] },
+  { id: 'offbeat', group: 'beat', name: 'Off-beat', about: 'Lifts on the "and" between the beats.', tracks: [
+    { keys: ['mEnergy'], a: K(0.25, 'smooth', [[0, 0], [0.5, 0.35], [0.85, 0]]) },
+    { keys: ['palLight'], a: K(0.25, 'smooth', [[0, 0], [0.5, 0.08], [0.85, 0]]) },
+  ] },
+  { id: 'strobe', group: 'beat', name: 'Strobe', about: 'A bright flash on every beat.', tracks: [
+    { keys: ['palLight'], a: K(0.25, 'step', [[0, 0.3], [0.15, 0]]) },
+    { keys: ['gfxBloom', 'mDream'], a: K(0.25, 'line', [[0, 0.2], [0.3, 0]]), scale: { mDream: 0.6 } },
+  ] },
+  { id: 'swing', group: 'beat', name: 'Swing groove', about: 'A long-short bounce, like a shuffle beat.', tracks: [
+    { keys: ['size'], a: K(0.5, 'line', [[0, 0.05], [0.12, 0], [0.33, 0.035], [0.42, 0], [0.5, 0.05], [0.62, 0], [0.83, 0.035], [0.92, 0]]) },
+    { keys: ['mEnergy'], a: K(0.5, 'line', [[0, 0.3], [0.15, 0], [0.33, 0.2], [0.45, 0], [0.5, 0.3], [0.65, 0], [0.83, 0.2], [0.95, 0]]) },
+  ] },
+  { id: 'halftime', group: 'beat', name: 'Half-time', about: 'One big slow swell every two bars.', tracks: [
+    { keys: ['mEnergy'], a: K(2, 'smooth', [[0, 0.4], [0.5, -0.3]]) },
+    { keys: ['size'], a: K(2, 'smooth', [[0, 0.05], [0.5, -0.02]]) },
+    { keys: ['trail'], a: K(2, 'smooth', [[0, -0.15], [0.5, 0.2]]) },
+  ] },
+  { id: 'impact', group: 'beat', name: 'Impact', about: 'One huge hit at the top of every 4 bars, then it settles.', tracks: [
+    { keys: ['mEnergy'], a: K(4, 'line', [[0, 0.5], [0.2, 0.05], [0.9, 0]]) },
+    { keys: ['viewZoom'], a: K(4, 'line', [[0, 0.06], [0.15, 0], [0.99, 0]]) },
+    { keys: ['palLight'], a: K(4, 'line', [[0, 0.25], [0.08, 0], [0.99, 0]]) },
+  ] },
+  { id: 'riser', group: 'beat', name: 'Riser', about: 'Climbs for 4 bars, then snaps back to start again.', tracks: [
+    { keys: ['mEnergy'], a: K(4, 'line', [[0, -0.3], [0.96, 0.4], [0.985, -0.3]]) },
+    { keys: ['mDensity'], a: K(4, 'line', [[0, -0.15], [0.96, 0.25], [0.985, -0.15]]) },
+    { keys: ['hueShift'], a: K(4, 'line', [[0, 0], [0.96, 0.15], [0.985, 0]]) },
+  ] },
+  // --- Slow ---
+  { id: 'float', group: 'slow', name: 'Float', about: 'Bobs gently up and down, like it is under water.', tracks: [
+    { keys: ['viewY'], a: W('sine', 8, 0.05) },
+    { keys: ['viewX'], a: W('sine', 16, 0.03, 0.25) },
+    { keys: ['gravity'], a: W('sine', 8, 0.1, 0.5) },
+  ] },
+  { id: 'swirl', group: 'slow', name: 'Swirl', about: 'The currents turn and change size.', tracks: [
+    { keys: ['flowSpeed'], a: W('sine', 4, 0.25) },
+    { keys: ['flowScale'], a: W('sine', 16, 0.15, 0.25) },
+    { keys: ['windDir'], a: W('ramp', 16, 0.5) },
+    { keys: ['mEnergy'], a: W('sine', 8, 0.1) },
+  ] },
+  { id: 'gusts', group: 'slow', name: 'Gusts', about: 'Wind comes in gusts and turns.', tracks: [
+    { keys: ['wind', 'flow'], a: K(2, 'smooth', [[0, 0], [0.12, 0.45], [0.45, 0.1], [0.6, 0]]) },
+    { keys: ['windDir'], a: W('drift', 8, 0.2) },
+    { keys: ['mEnergy'], a: K(2, 'smooth', [[0, 0], [0.12, 0.25], [0.6, 0]]) },
+  ] },
+  { id: 'melt', group: 'slow', name: 'Melt', about: 'Slowly comes apart into haze, then gathers again.', tracks: [
+    { keys: ['mOrder'], a: W('sine', 16, 0.4) },
+    { keys: ['mDream'], a: W('sine', 16, 0.3, 0.5) },
+    { keys: ['trail'], a: W('sine', 16, 0.2, 0.5) },
+  ] },
+  { id: 'swarm', group: 'slow', name: 'Swarm', about: 'Clumps together and scatters, like birds.', tracks: [
+    { keys: ['flockCohesion', 'flock'], a: W('sine', 4, 0.35) },
+    { keys: ['flockSep', 'space'], a: W('sine', 4, 0.3, 0.5) },
+    { keys: ['mOrder'], a: W('sine', 4, 0.2) },
+  ] },
+  { id: 'risefall', group: 'slow', name: 'Rise and fall', about: 'Gravity slowly turns over: falling, then floating up.', tracks: [
+    { keys: ['gravity', 'viewY'], a: K(8, 'smooth', [[0, -0.35], [0.5, 0.35]]), scale: { viewY: 0.2 } },
+    { keys: ['launchDir'], a: W('sine', 8, 0.1) },
+    { keys: ['mEnergy'], a: K(8, 'smooth', [[0, 0.1], [0.25, -0.1], [0.5, 0.1], [0.75, -0.1]]) },
+  ] },
+  // --- Colour and light ---
+  { id: 'flicker', group: 'colour', name: 'Flicker', about: 'An uneven flicker, like a failing neon sign.', tracks: [
+    { keys: ['palLight'], a: K(2, 'step', [[0, 0], [0.31, -0.35], [0.34, 0], [0.37, -0.25], [0.4, 0], [0.81, -0.4], [0.83, 0]]) },
+    { keys: ['palSat'], a: K(2, 'step', [[0, 0], [0.31, -0.2], [0.4, 0]]) },
+  ] },
+  { id: 'washout', group: 'colour', name: 'Wash out', about: 'Colour drains away to grey and floods back.', tracks: [
+    { keys: ['palSat'], a: K(8, 'smooth', [[0, 0.1], [0.5, -0.35]]) },
+    { keys: ['palLight'], a: K(8, 'smooth', [[0, 0], [0.5, 0.1]]) },
+  ] },
+  { id: 'steps', group: 'colour', name: 'Colour steps', about: 'Jumps to a new colour every beat of the bar.', tracks: [
+    { keys: ['hueShift'], a: K(1, 'step', [[0, 0], [0.25, 0.25], [0.5, 0.5], [0.75, 0.75]]) },
+  ] },
+  { id: 'warmkick', group: 'colour', name: 'Warm kick', about: 'A warm glow on every beat that cools off.', tracks: [
+    { keys: ['mHeat'], a: K(0.25, 'line', [[0, 0.35], [0.65, 0]]) },
+    { keys: ['palLight'], a: K(0.25, 'line', [[0, 0.1], [0.5, 0]]) },
+  ] },
+  { id: 'glow', group: 'colour', name: 'Glow swell', about: 'The glow swells and fades over two bars.', tracks: [
+    { keys: ['gfxBloom', 'lensGlow'], a: W('sine', 2, 0.25) },
+    { keys: ['mDream'], a: W('sine', 2, 0.2) },
+    { keys: ['palLight'], a: W('sine', 2, 0.06) },
+  ] },
+  // --- Camera ---
+  { id: 'pushin', group: 'camera', name: 'Push in', about: 'Slowly zooms in, then back out.', tracks: [
+    { keys: ['viewZoom'], a: K(8, 'smooth', [[0, 0], [0.5, 0.1]]) },
+    { keys: ['depthFocus', 'mDream'], a: K(8, 'smooth', [[0, 0], [0.5, 0.15]]) },
+  ] },
+  { id: 'spin', group: 'camera', name: 'Slow spin', about: 'Turns all the way round over 16 bars.', tracks: [
+    { keys: ['shapeFacing', 'viewRot'], a: W('ramp', 16, 0.5) },
+  ] },
+  { id: 'pan', group: 'camera', name: 'Pan', about: 'Glides from side to side.', tracks: [
+    { keys: ['viewX'], a: W('sine', 8, 0.12) },
+    { keys: ['shapeTilt', 'viewRot'], a: W('sine', 8, 0.06, 0.25), scale: { viewRot: 0.3 } },
+  ] },
+  { id: 'handheld', group: 'camera', name: 'Handheld', about: 'A small, restless wobble, like a hand-held camera.', tracks: [
+    { keys: ['viewX'], a: W('drift', 1, 0.012) },
+    { keys: ['viewY'], a: W('drift', 1, 0.012, 0.5) },
+    { keys: ['viewRot'], a: W('drift', 2, 0.006) },
+  ] },
+  { id: 'focus', group: 'camera', name: 'Focus pull', about: 'Focus shifts between near and far (3D scenes), otherwise it goes soft and sharp.', tracks: [
+    { keys: ['depthFocus', 'mDream'], a: W('sine', 4, 0.35), scale: { mDream: 0.6 } },
+    { keys: ['depthSoft'], a: W('sine', 4, 0.2, 0.5) },
+  ] },
+  // --- Texture ---
+  { id: 'glitch', group: 'texture', name: 'Glitch', about: 'Short bursts of glitch and shake.', tracks: [
+    { keys: ['gfxGlitch', 'lensGlitch', 'jitter'], a: K(2, 'step', [[0, 0], [0.37, 0.6], [0.4, 0], [0.87, 0.8], [0.9, 0]]), scale: { jitter: 0.4 } },
+    { keys: ['hueShift'], a: K(2, 'step', [[0, 0], [0.37, 0.3], [0.4, 0], [0.87, -0.3], [0.9, 0]]) },
+  ] },
+  { id: 'smear', group: 'texture', name: 'Smear', about: 'Trails stretch long and pull back in.', tracks: [
+    { keys: ['trail'], a: W('sine', 4, 0.25) },
+    { keys: ['motionBlur', 'ribbonLen'], a: W('sine', 4, 0.3) },
+  ] },
+  { id: 'shiver', group: 'texture', name: 'Shiver', about: 'A shudder on every beat.', tracks: [
+    { keys: ['jitter'], a: K(0.25, 'line', [[0, 0.15], [0.35, 0]]) },
+    { keys: ['mOrder'], a: K(0.25, 'line', [[0, -0.2], [0.4, 0]]) },
+  ] },
+  { id: 'twirl', group: 'texture', name: 'Twirl', about: 'Twists the picture one way and back (with a lens), otherwise the shape turns.', tracks: [
+    { keys: ['lensTwirl', 'gfxSpin', 'shapeAngle', 'viewRot'], a: W('sine', 8, 0.35), scale: { viewRot: 0.15, shapeAngle: 0.3 } },
   ] },
 ];
 

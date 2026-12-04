@@ -23,7 +23,7 @@ import { GENRES as DRUM_GENRES, KIT_OPTIONS, genreById as drumGenre, type DrumKi
 import { GENRE_FEEL } from './beatlearn.ts';
 import { GROOVE_CREDIT, closestGroove, dressFor, grooveById, grooveStyles, grooves, groovesNow, type Groove } from './grooves.ts';
 import type { SoundStudio, StudioMode, StudioTab } from './soundview.ts';
-import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLES, cycleLabel, MOVES, moveAnims, snapAnims, type AnimMap, type Anim, type Wave as AWave, type Ease } from './animate.ts';
+import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLES, cycleLabel, MOVES, MOVE_GROUPS, moveAnims, snapAnims, type MoveGroup, type AnimMap, type Anim, type Wave as AWave, type Ease } from './animate.ts';
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
@@ -21637,6 +21637,7 @@ function animSwap(was: AnimMap, now: AnimMap, back: AnimMap = {}) {
 // back: what those settings did before (the scene's own moves), put back when it stops.
 let moveNow: { id: string; amount: number; wrote: AnimMap; back: AnimMap } | null = null;
 let moveAmount = 1;
+let moveGroup: MoveGroup = 'beat';
 function moveLive() {
   if (moveNow && Object.keys(moveNow.wrote).some((k) => !sameAnim(animMap()[k], moveNow!.wrote[k]))) moveNow = null;
   return moveNow;
@@ -21669,18 +21670,40 @@ function renderMoves(): HTMLElement {
       const mv = moveLive();
       if (mv) playMove(mv.id, moveAmount);
     }), () => 1);
+  // Which group of moves shows: the one playing, else the last picked.
+  const tabs = document.createElement('div');
+  tabs.className = 'anim-chips move-groups';
   const paint = () => {
     const mv = moveLive();
+    const playing = mv && MOVES.find((x) => x.id === mv.id)?.group;
+    for (const b of tabs.querySelectorAll<HTMLButtonElement>('button')) {
+      const on = b.dataset.g === moveGroup;
+      b.classList.toggle('on', on);
+      b.classList.toggle('live', b.dataset.g === playing);
+      b.setAttribute('aria-pressed', String(on));
+    }
+    for (const b of chips.querySelectorAll<HTMLButtonElement>('button')) b.hidden = MOVES.find((x) => x.id === b.dataset.id)!.group !== moveGroup;
     for (const b of chips.querySelectorAll<HTMLButtonElement>('button')) {
       const on = b.dataset.id === mv?.id;
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', String(on));
     }
     const def = mv && MOVES.find((x) => x.id === mv.id);
-    about.textContent = def ? `${def.about} Moves ${Object.keys(mv!.wrote).map((k) => rangeCtl(k)!.label.replace(/ \(.*\)$/, '')).join(', ')}.` : 'One tap sets several settings moving together, in time with the music. Tap it again to stop.';
+    about.textContent = def ? `${def.name}: ${def.about} Moves ${Object.keys(mv!.wrote).map((k) => rangeCtl(k)!.label.replace(/ \(.*\)$/, '')).join(', ')}.` : 'One tap sets several settings moving together, in time with the music. Tap it again to stop.';
     amt.el.hidden = !mv;
     amt.update();
   };
+  for (const [g, label] of MOVE_GROUPS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.g = g;
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      moveGroup = g;
+      paint();
+    });
+    tabs.append(b);
+  }
   for (const def of MOVES) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -21693,7 +21716,9 @@ function renderMoves(): HTMLElement {
     });
     chips.append(b);
   }
-  box.append(chips, amt.el, about);
+  box.append(tabs, chips, amt.el, about);
+  const mv0 = moveLive();
+  if (mv0) moveGroup = MOVES.find((x) => x.id === mv0.id)?.group ?? moveGroup;
   paint();
   let sig = '';
   const timer = window.setInterval(() => {

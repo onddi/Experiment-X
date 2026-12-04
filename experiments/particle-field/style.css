@@ -3354,3 +3354,7 @@ html:has(body.see-through) { color-scheme: normal; }
 .anim-tempo[hidden] { display: none; }
 .anim-tempo > .row { flex: 1; min-width: 0; margin: 0; }
 .anim-tap { height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.move-groups { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.move-groups button { flex: none; border-color: transparent; }
+.move-groups button.live::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.anim-moves .anim-chips button[hidden] { display: none; }
