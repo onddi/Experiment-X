@@ -9288,7 +9288,7 @@ function gpuFrame(now: number) {
   }
   const fxP: GpuFxParams = {
     bloom: S.gfxBloom * macro.bloom * (S.gfxBloomKick ? (music ? Math.min(1, gfxDrive[S.gfxLightBy === 'off' ? 'kick' : S.gfxLightBy] * 1.4 * S.gfxLightAmt) : 0.5 + 0.5 * Math.sin(t * 4)) : 1),
-    spread: S.gfxSpread, split: S.gfxSplit, rays: S.gfxRays, flare: S.gfxFlare, tint: GFX_TINTS[S.gfxTint] ?? GFX_TINTS.white,
+    spread: S.gfxSpread, split: S.gfxSplit, rays: S.gfxRays, raySmooth: S.gfxRaySmooth, flare: S.gfxFlare, tint: GFX_TINTS[S.gfxTint] ?? GFX_TINTS.white,
     feedback: S.gfxFeedback, zoom: S.gfxZoom, spin: S.gfxSpin, flow: S.gfxFlow, length: S.gfxLength, warp: S.gfxWarp, warpBy: S.gfxWarpBy,
     lens: S.gfxLens, lensSize: S.gfxLensSize, bend: S.gfxBend, shock: S.gfxShock, slices: S.gfxSlices, lensMix: S.gfxLensMix, count: S.gfxCount,
     surface: S.gfxSurface, cell: S.gfxCell * (under.width / Math.max(1, w)), surfMix: S.gfxSurfMix,
@@ -12372,7 +12372,7 @@ const CONTROLS: Control[] = [
   { kind: 'fxlooks' },
   { kind: 'section', id: 'gfxlight', label: 'Light', tab: 'fx',
     about: 'Bloom lets bright particles glow into their neighbours and add up to light instead of flat white. Colour split pulls red, green and blue apart toward the edges. Light rays stream out of bright spots, away from where you touch (or a drifting point). Film flare stretches bright spots into long sideways streaks, like an anamorphic lens. Runs on the graphics chip.',
-    lock: ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxRays', 'gfxFlare', 'gfxTint', 'gfxBloomKick'],
+    lock: ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxRays', 'gfxRaySmooth', 'gfxFlare', 'gfxTint', 'gfxBloomKick'],
     power: { on: () => settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxRays > 0 || settings.gfxFlare > 0, off: { gfxBloom: 0, gfxSplit: 0, gfxRays: 0, gfxFlare: 0 }, start: { gfxBloom: 1.1 } },
     summary: () => [settings.gfxBloom > 0 ? 'bloom' : '', settings.gfxSplit > 0 ? 'colour split' : '', settings.gfxRays > 0 ? 'rays' : '', settings.gfxFlare > 0 ? 'flare' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'note', text: 'FX need WebGL 2, which this browser has turned off.', show: () => !gpuFx.ok },
@@ -12381,6 +12381,7 @@ const CONTROLS: Control[] = [
   { kind: 'toggle', key: 'gfxBloomKick', label: 'Bloom only on the beat', show: () => settings.gfxBloom > 0 },
   { kind: 'range', key: 'gfxSplit', label: 'Colour split', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v / 2)) },
   { kind: 'range', key: 'gfxRays', label: 'Light rays', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'range', key: 'gfxRaySmooth', label: 'Ray smoothing', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'rings' : v === 1 ? 'smooth' : pct(v)), show: () => settings.gfxRays > 0 },
   { kind: 'range', key: 'gfxFlare', label: 'Film flare', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'gfxTint', label: 'Glow colour', options: [['white', 'As it is'], ['warm', 'Warm'], ['cool', 'Cool'], ['gold', 'Gold'], ['amber', 'Amber'], ['red', 'Red'], ['rose', 'Rose'], ['pink', 'Pink'], ['violet', 'Violet'], ['blue', 'Deep blue'], ['ice', 'Ice'], ['teal', 'Teal'], ['mint', 'Mint'], ['green', 'Green'], ['lime', 'Lime']], show: () => settings.gfxBloom > 0 || settings.gfxFlare > 0 },
   { kind: 'section', id: 'gfxfeed', label: 'Feedback', tab: 'fx',
