@@ -5,7 +5,7 @@
 // own buffer, so it keeps the look before light and surface are added.
 
 export type GpuFxParams = {
-  bloom: number; spread: number; split: number; rays: number; flare: number; tint: [number, number, number];
+  bloom: number; spread: number; split: number; rays: number; /** 0 keeps the rings, 1 fills them into a smooth beam. */ raySmooth: number; flare: number; tint: [number, number, number];
   feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
   lens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom';
   lensSize: number; bend: number; shock: number; slices: number; lensMix: number; count: number;
@@ -124,7 +124,7 @@ void main(){
 const FS_MAIN = COMMON + `
 uniform sampler2D uSrc, uGlyph, uE0, uE1, uE2, uE3, uE4, uE5;
 uniform int uLens, uSurf, uGrade, uCount, uEcho;
-uniform float uBloom, uSpread, uSplit, uRays, uFlare, uSize, uBend, uShock, uSlices, uLensMix, uCell, uSurfMix, uGradeAmt, uGrain, uVig;
+uniform float uBloom, uSpread, uSplit, uRays, uRaySmooth, uFlare, uSize, uBend, uShock, uSlices, uLensMix, uCell, uSurfMix, uGradeAmt, uGrain, uVig;
 uniform float uPoster, uHue, uInvert, uDisp, uHaze, uEchoSpread, uGlitch, uBlock, uSeed;
 uniform float uKick, uKickL, uKickS, uKickF;
 uniform int uBlurMode; uniform float uBlur, uExp, uCon, uSat; uniform vec2 uBlurC, uBlurDir;
@@ -305,9 +305,17 @@ vec4 shade(vec2 uv, int lens){
   if (uRays > 0.) {
     // Light rays: bright spots smeared toward the light, fading as they go.
     // From the light when one is set (Light & material), else from your finger.
-    vec2 st = (q - (uMat > 0 || uLit == 1 || uShadow > 0. ? uLightP : uPtr)) * .022; vec2 s = q; vec3 acc = vec3(0.); float wt = 1.;
-    for (int i = 0; i < 24; i++) { s -= st; acc += max(px(s).rgb - .3, 0.) * wt; wt *= .93; }
-    vec3 add = acc * uRays * .12 * (1. + uKick * 1.5);
+    // The rays are copies of the frame scaled toward the light, one per step.
+    // At 24 steps a small bright dot leaves 24 separate copies: the rings.
+    // Smooth takes more, shorter steps and starts each pixel at a dithered
+    // point between them, so the copies join into one continuous beam.
+    int n = 24 + int(uRaySmooth * 40. + .5); float k = 24. / float(n);
+    vec2 st = (q - (uMat > 0 || uLit == 1 || uShadow > 0. ? uLightP : uPtr)) * .022 * k;
+    float j = uRaySmooth * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
+    vec2 s = q - st * j; vec3 acc = vec3(0.); float wt = 1., dec = pow(.93, k);
+    for (int i = 0; i < 64; i++) { if (i >= n) break; s -= st; acc += max(px(s).rgb - .3, 0.) * wt; wt *= dec; }
+    // The beam spreads the same light over the gaps, so lift it to read as bright.
+    vec3 add = acc * k * (1. + uRaySmooth * .6) * uRays * .12 * (1. + uKick * 1.5);
     c.rgb += add; c.a = max(c.a, min(1., lumOf(add)));
   }
   if (uFlare > 0.) {
@@ -1119,6 +1127,7 @@ export class GpuFx {
     gl.uniform1i(u('main.uGrade'), GRADE_ID[P.grade]);
     gl.uniform1i(u('main.uCount'), Math.max(1, Math.min(4, Math.round(P.count))));
     gl.uniform1f(u('main.uRays'), P.rays);
+    gl.uniform1f(u('main.uRaySmooth'), P.raySmooth);
     gl.uniform1f(u('main.uLensMix'), P.lensMix);
     gl.uniform1f(u('main.uSurfMix'), P.surfMix);
     gl.uniform1f(u('main.uGradeAmt'), P.gradeAmt);
