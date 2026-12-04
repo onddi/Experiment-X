@@ -505,7 +505,7 @@ const macroFmt = (v: number) => (Math.abs(v - 0.5) < 0.01 ? 'as set' : `${v > 0.
 // What plays: each layer on or off; off remembers its level for when it comes back.
 const SND_LAYER_CHIPS: [string, keyof Settings][] = [['Strings', 'sndStrings'], ['Pad', 'sndDrone'], ['Steps', 'sndSeq'], ['Chimes', 'sndHits'], ['Grains', 'sndGrain'], ['Scanline', 'sndScan'], ['Touch', 'sndTouch'], ['Bass', 'sndBass'], ['Drums', 'sndDrums'], ['Accents', 'sndAccents']];
 const SND_MEM_KEY = 'particle-field:sound-layer-levels';
-const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
+const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
 const SND_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 let sndOn = false;
 const sndHitQ: number[] = [];
@@ -11934,6 +11934,10 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndBass', label: 'Bass line', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'sndBassSound', label: 'Bass sound', options: BASS_SOUNDS, show: () => settings.sndBass > 0 },
   { kind: 'range', key: 'sndBassTone', label: 'Bass tone', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'normal' : v < 0 ? `darker ${pct(-v)}` : `brighter ${pct(v)}`), show: () => settings.sndBass > 0 },
+  // Bass shape: each starts at the sound's own (0) and pushes it either way.
+  ...([['sndBassSnap', 'Snap', 'rounder', 'snappier'], ['sndBassRes', 'Resonance', 'smoother', 'squelchier'], ['sndBassGrit', 'Drive', 'cleaner', 'dirtier'], ['sndBassDecay', 'Decay', 'shorter', 'longer'], ['sndBassWidth', 'Width', 'narrower', 'wider']] as const).map(
+    ([key, label, lo, hi]): Control => ({ kind: 'range', key, label, min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as the sound' : v < 0 ? `${lo} ${pct(-v)}` : `${hi} ${pct(v)}`), show: () => settings.sndBass > 0 }),
+  ),
   { kind: 'toggle', key: 'sndAccScene', label: 'Strum on a new scene', show: () => settings.sndAccents > 0 },
   { kind: 'toggle', key: 'sndAccShape', label: 'Whoosh when a shape forms', show: () => settings.sndAccents > 0 },
   { kind: 'toggle', key: 'sndAccBirth', label: 'Sparkle on a burst of births', show: () => settings.sndAccents > 0 },
@@ -11951,6 +11955,11 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndDrums', label: 'Drums', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'sndKit', label: 'Drum kit', options: KIT_OPTIONS, show: () => settings.sndDrums > 0 },
   { kind: 'range', key: 'sndKickPunch', label: 'Kick punch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'kit only' : pct(v)), show: () => settings.sndDrums > 0 },
+  // Kit shape: each starts at the kit's own (0) and pushes it either way.
+  ...([['sndKickTune', 'Kick tune', 'lower', 'higher'], ['sndKickLen', 'Kick length', 'tighter', 'boomier'], ['sndSnareTune', 'Snare tune', 'lower', 'higher'], ['sndSnap', 'Snare snap', 'softer', 'snappier'], ['sndHats', 'Hats', 'short, dark', 'long, bright'], ['sndRoom', 'Room', 'drier', 'bigger']] as const).map(
+    ([key, label, lo, hi]): Control => ({ kind: 'range', key, label, min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as the kit' : v < 0 ? `${lo} ${pct(-v)}` : `${hi} ${pct(v)}`), show: () => settings.sndDrums > 0 }),
+  ),
+  { kind: 'range', key: 'sndCrunch', label: 'Crunch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.sndDrums > 0 },
   { kind: 'range', key: 'sndGrooveTight', label: 'Feel', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as played' : v === 1 ? 'on the grid' : `${pct(v)} to the grid`), show: () => settings.sndDrumSrc === 'live' },
   { kind: 'range', key: 'sndGrooveDyn', label: 'Dynamics', min: 0, max: 1, step: 0.05, format: (v) => (v === 1 ? 'as played' : v === 0 ? 'even' : pct(v)), show: () => settings.sndDrumSrc === 'live' },
   { kind: 'range', key: 'sndVary', label: 'Variation', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as written' : pct(v)), show: () => !!settings.sndGenre && settings.sndDrumSrc !== 'live' },
@@ -19117,14 +19126,14 @@ function paintTrackLights(s: ParticleSound) {
   }
 }
 const SND_TRACKS: SndTrack[] = [
-  { name: 'Drums', how: 'The screen is read left to right in 16 columns, one per sixteenth note. Particles crowding low in a column add a kick, in the middle a snare, high up a hi-hat, and a faster field plays more. A beat from the library plays as written, and a lively field adds to it.', key: 'sndDrums', dot: '#e9e9f0', beats: true, keys: ['sndKit', 'sndKickPunch', 'sndGrooveTight', 'sndGrooveDyn', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndSwing'],
+  { name: 'Drums', how: 'The screen is read left to right in 16 columns, one per sixteenth note. Particles crowding low in a column add a kick, in the middle a snare, high up a hi-hat, and a faster field plays more. A beat from the library plays as written, and a lively field adds to it.', key: 'sndDrums', dot: '#e9e9f0', beats: true, keys: ['sndKit', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndGrooveTight', 'sndGrooveDyn', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndSwing'],
     sub: () => {
       const g = drumGenre(settings.sndGenre);
       const kit = optLabel(KIT_OPTIONS, settings.sndKit);
       if (settings.sndDrumSrc === 'live') return `MIDI · ${grooveById(settings.sndGroove)?.name ?? 'groove'} · ${kit}`;
       return g ? `${g.beats[settings.sndBeat]?.name ?? g.name} · ${kit}` : `follows the field · ${kit}`;
     } },
-  { name: 'Bass', how: 'Plays the root of the chord, low. A calm field holds one long note a bar. As the particles speed up it walks between root and fifth, then plays eighth notes.', key: 'sndBass', dot: '#f0a46a', keys: ['sndBassPattern', 'sndBassMove', 'sndBassWalk', 'sndBassSound', 'sndBassOct', 'sndSub', 'sndBassTone', 'sndBassGlide', 'sndBassLen', 'sndBassGhost'], sub: () => optLabel(BASS_SOUNDS, settings.sndBassSound) },
+  { name: 'Bass', how: 'Plays the root of the chord, low. A calm field holds one long note a bar. As the particles speed up it walks between root and fifth, then plays eighth notes.', key: 'sndBass', dot: '#f0a46a', keys: ['sndBassPattern', 'sndBassMove', 'sndBassWalk', 'sndBassSound', 'sndBassOct', 'sndSub', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassGlide', 'sndBassLen', 'sndBassGhost'], sub: () => optLabel(BASS_SOUNDS, settings.sndBassSound) },
   { name: 'Strings', how: 'Invisible strings run up and down the screen. A particle crossing one plucks it. Strings further right play higher in the chord, and the top half of the screen plays higher still. The more particles cross at once, the louder the note.', key: 'sndStrings', dot: '#7fb3ff', keys: ['sndTimbre', 'sndStringCount', 'sndArp', 'sndStringOct', 'sndRange', 'sndLength', 'sndAttack', 'sndDyn', 'sndBend'], sub: () => `${optLabel(TIMBRES, settings.sndTimbre)} · ${settings.sndStringCount} strings` },
   { name: 'Pad', how: 'Holds the chord underneath. It swells as the field gets busier, spreads wider in stereo as the particles spread out, and gets brighter as they speed up. Births and bursts make it bloom.', key: 'sndDrone', dot: '#b48cff', keys: ['sndPadSound', 'sndPadHold', 'sndPadOct', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadPump'], sub: () => optLabel(PAD_SOUNDS, settings.sndPadSound) + (settings.sndPadPump > 0 ? ' · pumping' : '') },
   { name: 'Steps', how: 'A step sequencer that reads the screen left to right, one column per sixteenth note. Where particles crowd in the current column, that height plays a note: higher on the screen, higher note.', key: 'sndSeq', dot: '#6fd3b0', keys: ['sndSeqSound', 'sndSeqStyle', 'sndSeqVary', 'sndSeqRate', 'sndSeqOct', 'sndSeqNotes', 'sndSeqSens'], sub: () => `${optLabel(STEP_RATES, settings.sndSeqRate)} notes on ${(settings.sndSeqSound === 'same' ? optLabel(TIMBRES, settings.sndTimbre) : optLabel(STEP_SOUNDS, settings.sndSeqSound)).toLowerCase()}` },
@@ -19150,37 +19159,37 @@ function styleVars(st: Style): string[] {
 }
 // Each genre's signature on top of its songs: a Pulse that suits it and one or
 // two touches of character. Kept light, so a song is easy to build on.
-type Flavor = Partial<Pick<Settings, 'sndTick' | 'sndTickPattern' | 'sndSeqTickSound' | 'sndSeqStyle' | 'sndSeqRate' | 'sndSeqVary' | 'sndPadPump' | 'sndPadBreath' | 'sndBassGlide' | 'sndBassGhost' | 'sndShimmer' | 'sndSub' | 'sndKickPunch' | 'sndHumanAmt'>>;
+type Flavor = Partial<Pick<Settings, 'sndTick' | 'sndTickPattern' | 'sndSeqTickSound' | 'sndSeqStyle' | 'sndSeqRate' | 'sndSeqVary' | 'sndPadPump' | 'sndPadBreath' | 'sndBassGlide' | 'sndBassGhost' | 'sndShimmer' | 'sndSub' | 'sndKickPunch' | 'sndHumanAmt' | 'sndBassSnap' | 'sndBassRes' | 'sndBassGrit' | 'sndBassDecay' | 'sndBassWidth' | 'sndWaveAmt' | 'sndCrunch' | 'sndRoom' | 'sndKickLen'>>;
 const GENRE_FLAVOR: Record<string, Flavor> = {
   ambient: { sndTick: 0, sndShimmer: 0.35, sndPadBreath: 0.6 },
-  world: { sndTick: 0.25, sndTickPattern: 'eighths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.3 },
-  band: { sndTick: 0, sndSeqStyle: 'strum', sndHumanAmt: 0.4 },
-  synth: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'hat', sndSeqStyle: 'up' },
-  lofi: { sndTick: 0.2, sndTickPattern: 'eighths', sndSeqTickSound: 'shuffle', sndHumanAmt: 0.5 },
-  house: { sndTick: 0.3, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.5 },
-  techno: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'rim', sndKickPunch: 0.4 },
-  dub: { sndTick: 0.2, sndTickPattern: 'offbeat', sndSeqTickSound: 'rim', sndSeqRate: '2' },
-  dubstep: { sndTick: 0, sndSub: 0.5, sndBassGlide: 0.3 },
-  rap: { sndTick: 0, sndHumanAmt: 0.4 },
-  trap: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'hat', sndBassGlide: 0.5, sndSub: 0.4 },
-  drill: { sndTick: 0.25, sndTickPattern: 'gallop', sndSeqTickSound: 'hat', sndBassGlide: 0.6, sndSub: 0.4 },
-  dnb: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndSub: 0.3 },
-  dancehall: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'rim' },
-  afro: { sndTick: 0.3, sndTickPattern: 'clave', sndSeqTickSound: 'wood', sndHumanAmt: 0.3 },
-  breaks: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'tamb', sndBassGhost: 0.4 },
-  idm: { sndTick: 0.2, sndTickPattern: 'field', sndSeqTickSound: 'glass', sndSeqStyle: 'random', sndSeqVary: 0.5 },
-  trance: { sndTick: 0.2, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.6, sndSeqStyle: 'up' },
-  triphop: { sndTick: 0, sndHumanAmt: 0.4, sndPadBreath: 0.5 },
-  phonk: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'cowbell', sndBassGlide: 0.4 },
-  jersey: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'clap' },
-  synthwave: { sndTick: 0.2, sndTickPattern: 'eighths', sndSeqTickSound: 'hat', sndPadPump: 0.3, sndSeqStyle: 'up' },
-  jazz: { sndTick: 0.25, sndTickPattern: 'quarters', sndSeqTickSound: 'shuffle', sndHumanAmt: 0.5 },
-  garage: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndBassGhost: 0.3 },
-  disco: { sndTick: 0.3, sndTickPattern: 'offbeat', sndSeqTickSound: 'tamb', sndPadPump: 0.2 },
-  hyperpop: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'blip', sndSeqStyle: 'bounce' },
-  baile: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'tamb' },
-  gqom: { sndTick: 0.2, sndTickPattern: 'tresillo', sndSeqTickSound: 'wood', sndSub: 0.4 },
-  psy: { sndTick: 0.25, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.4 },
+  world: { sndTick: 0.25, sndTickPattern: 'eighths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.3, sndBassSnap: -0.2 },
+  band: { sndTick: 0, sndSeqStyle: 'strum', sndHumanAmt: 0.4, sndBassDecay: 0.2 },
+  synth: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'hat', sndSeqStyle: 'up', sndWaveAmt: 0.4, sndBassWidth: 0.2 },
+  lofi: { sndTick: 0.2, sndTickPattern: 'eighths', sndSeqTickSound: 'shuffle', sndHumanAmt: 0.5, sndBassSnap: -0.4, sndBassDecay: -0.2, sndBassGrit: 0.2, sndCrunch: 0.4 },
+  house: { sndTick: 0.3, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.5, sndBassSnap: 0.2, sndHumanAmt: 0.15 },
+  techno: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'rim', sndKickPunch: 0.4, sndBassSnap: 0.3, sndBassRes: 0.2, sndHumanAmt: 0.1, sndCrunch: 0.15 },
+  dub: { sndTick: 0.2, sndTickPattern: 'offbeat', sndSeqTickSound: 'rim', sndSeqRate: '2', sndBassSnap: -0.5, sndBassDecay: 0.3, sndBassRes: -0.3, sndHumanAmt: 0.3, sndRoom: 0.4 },
+  dubstep: { sndTick: 0, sndSub: 0.5, sndBassGlide: 0.3, sndBassGrit: 0.4, sndBassRes: 0.3, sndBassWidth: 0.3 },
+  rap: { sndTick: 0, sndHumanAmt: 0.4, sndBassSnap: -0.2, sndCrunch: 0.3 },
+  trap: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'hat', sndBassGlide: 0.5, sndSub: 0.4, sndBassDecay: 0.4, sndBassGrit: 0.2, sndKickLen: 0.2 },
+  drill: { sndTick: 0.25, sndTickPattern: 'gallop', sndSeqTickSound: 'hat', sndBassGlide: 0.6, sndSub: 0.4, sndBassDecay: 0.3, sndBassGrit: 0.3 },
+  dnb: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndSub: 0.3, sndBassWidth: 0.4, sndBassGrit: 0.3, sndWaveAmt: 0.4 },
+  dancehall: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'rim', sndBassDecay: 0.2, sndHumanAmt: 0.2 },
+  afro: { sndTick: 0.3, sndTickPattern: 'clave', sndSeqTickSound: 'wood', sndHumanAmt: 0.3, sndBassSnap: 0.1 },
+  breaks: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'tamb', sndBassGhost: 0.4, sndBassSnap: 0.3, sndHumanAmt: 0.3, sndCrunch: 0.25 },
+  idm: { sndTick: 0.2, sndTickPattern: 'field', sndSeqTickSound: 'glass', sndSeqStyle: 'random', sndSeqVary: 0.5, sndWaveAmt: 0.4, sndBassRes: 0.2 },
+  trance: { sndTick: 0.2, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.6, sndSeqStyle: 'up', sndBassSnap: 0.3, sndWaveAmt: 0.3 },
+  triphop: { sndTick: 0, sndHumanAmt: 0.4, sndPadBreath: 0.5, sndBassGrit: 0.3, sndBassSnap: -0.3, sndCrunch: 0.3, sndRoom: 0.2 },
+  phonk: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'cowbell', sndBassGlide: 0.4, sndBassGrit: 0.5, sndBassDecay: 0.3, sndCrunch: 0.4 },
+  jersey: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'clap', sndBassDecay: 0.2 },
+  synthwave: { sndTick: 0.2, sndTickPattern: 'eighths', sndSeqTickSound: 'hat', sndPadPump: 0.3, sndSeqStyle: 'up', sndWaveAmt: 0.5, sndBassWidth: 0.3 },
+  jazz: { sndTick: 0.25, sndTickPattern: 'quarters', sndSeqTickSound: 'shuffle', sndHumanAmt: 0.5, sndBassDecay: 0.2, sndRoom: 0.2 },
+  garage: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndBassGhost: 0.3, sndBassWidth: 0.2, sndBassGrit: 0.2, sndHumanAmt: 0.2 },
+  disco: { sndTick: 0.3, sndTickPattern: 'offbeat', sndSeqTickSound: 'tamb', sndPadPump: 0.2, sndBassSnap: 0.2, sndHumanAmt: 0.3 },
+  hyperpop: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'blip', sndSeqStyle: 'bounce', sndBassGrit: 0.5, sndCrunch: 0.3 },
+  baile: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'tamb', sndBassGrit: 0.4, sndBassDecay: 0.2 },
+  gqom: { sndTick: 0.2, sndTickPattern: 'tresillo', sndSeqTickSound: 'wood', sndSub: 0.4, sndBassSnap: -0.3, sndBassDecay: 0.3 },
+  psy: { sndTick: 0.25, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.4, sndBassSnap: 0.6, sndBassDecay: -0.4 },
   folktronica: { sndTick: 0.25, sndTickPattern: 'eighths', sndSeqTickSound: 'shaker', sndSeqStyle: 'up', sndHumanAmt: 0.3 },
 };
 // A rolled song ('~' and its seed): the genre's recipe, from one of its written beats.
@@ -21685,7 +21694,7 @@ function sndParams(): SoundParams {
   return { vol: sndMute ? 0 : S.sndVol, scale: S.sndScale, root: sndRoot(), timbre: S.sndTimbre, prog: S.sndProg, tempo: S.sndTempo, strings: S.sndStrings, stringCount: S.sndStringCount, stringOct: S.sndStringOct, seqOct: S.sndSeqOct, octave: S.sndOctave, range: S.sndRange, pad: S.sndDrone, seq: S.sndSeq, accents: S.sndAccents, accScene: S.sndAccScene, accShape: S.sndAccShape, accBirth: S.sndAccBirth, accBurst: S.sndAccBurst, accVoice: S.sndAccVoice, hits: S.sndHits, hitSound: S.sndHitSound, hitFrom: S.sndHitFrom, seqSound: S.sndSeqSound, seqRate: Number(S.sndSeqRate), seqNotes: S.sndSeqNotes, seqSens: S.sndSeqSens, seqStyle: S.sndSeqStyle, seqVary: S.sndSeqVary, seqTick: S.sndSeqTickSound === 'off' ? 'soft' : S.sndSeqTickSound, tick: tickLevelNow(), tickPattern: S.sndTickPattern, tickMove: S.sndTickMove, grainSound: S.sndGrainSound, grainFrom: S.sndGrainFrom, grainGrid: S.sndGrainGrid, grainRate: S.sndGrainRate, grainLen: S.sndGrainLen, grain: S.sndGrain, scan: S.sndScan, scanSecs: S.sndScanSecs, scanDir: S.sndScanDir, scanSound: S.sndScanSound, scanNotes: S.sndScanNotes, touch: S.sndTouch, touchSound: S.sndTouchSound, touchMode: S.sndTouchMode, touchGlide: S.sndTouchGlide, touchVib: S.sndTouchVib, touchAxis: S.sndTouchAxis, touchOctave: S.sndTouchOct, reverb: S.sndReverb, music: S.sndMusic,
     progList: sndProgList(S.sndProgText), chordMove: S.sndChordMove, chordBars: S.sndChordBars,
     length: S.sndLength, dyn: S.sndDyn, bend: S.sndBend, swing: liveG ? liveG.swing : S.sndSwing, arp: S.sndArp,
-    echo: S.sndEcho, sweep: S.sndSweep, field: S.sndField, chorus: S.sndChorus, depth: S.sndDepth, bass: S.sndBass, bassSound: S.sndBassSound, bassTone: S.sndBassTone, bassMove: S.sndBassMove, bassPattern: S.sndBassPattern, bassWalk: S.sndBassWalk, bassOct: S.sndBassOct === 'sub' ? -1 : S.sndBassOct === 'mid' ? 1 : 0, bassGlide: S.sndBassGlide, bassLen: S.sndBassLen, bassGhost: S.sndBassGhost, drums: S.sndDrums, kit: S.sndKit, genre: S.sndGenre, beat: S.sndBeat, vary: S.sndVary, fills: S.sndFills, follow: S.sndFollow, beatChange: S.sndBeatChange, padSound: S.sndPadSound, padPump: S.sndPadPump, padTone: S.sndPadTone, padWidth: S.sndPadWidth, padBreath: S.sndPadBreath, padGlide: S.sndPadGlide, padHold: S.sndPadHold, padOct: S.sndPadOct === 'low' ? -1 : S.sndPadOct === 'high' ? 1 : 0, attack: S.sndAttack, bright: S.sndBright, drive: S.sndDrive, lofi: S.sndLofi, lofiMode: S.sndLofiMode, ping: S.sndPing, phaser: S.sndPhaser, trem: S.sndTrem, tremMode: S.sndTremMode, shimmer: S.sndShimmer, glue: S.sndGlue, lowEnd: S.sndLowEnd, kickPunch: S.sndKickPunch, sub: S.sndSub, tape: S.sndTape, groove: liveG, grooveTight: S.sndGrooveTight, grooveDyn: S.sndGrooveDyn, grid: S.sndGrid, polish: S.sndPolishAmt, verb: S.sndVerb, unison: S.sndUnisonAmt, wave: S.sndWaveAmt, human: S.sndHumanAmt };
+    echo: S.sndEcho, sweep: S.sndSweep, field: S.sndField, chorus: S.sndChorus, depth: S.sndDepth, bass: S.sndBass, bassSound: S.sndBassSound, bassTone: S.sndBassTone, bassShape: [S.sndBassSnap, S.sndBassRes, S.sndBassGrit, S.sndBassDecay, S.sndBassWidth], bassMove: S.sndBassMove, bassPattern: S.sndBassPattern, bassWalk: S.sndBassWalk, bassOct: S.sndBassOct === 'sub' ? -1 : S.sndBassOct === 'mid' ? 1 : 0, bassGlide: S.sndBassGlide, bassLen: S.sndBassLen, bassGhost: S.sndBassGhost, drums: S.sndDrums, kit: S.sndKit, genre: S.sndGenre, beat: S.sndBeat, vary: S.sndVary, fills: S.sndFills, follow: S.sndFollow, beatChange: S.sndBeatChange, padSound: S.sndPadSound, padPump: S.sndPadPump, padTone: S.sndPadTone, padWidth: S.sndPadWidth, padBreath: S.sndPadBreath, padGlide: S.sndPadGlide, padHold: S.sndPadHold, padOct: S.sndPadOct === 'low' ? -1 : S.sndPadOct === 'high' ? 1 : 0, attack: S.sndAttack, bright: S.sndBright, drive: S.sndDrive, lofi: S.sndLofi, lofiMode: S.sndLofiMode, ping: S.sndPing, phaser: S.sndPhaser, trem: S.sndTrem, tremMode: S.sndTremMode, shimmer: S.sndShimmer, glue: S.sndGlue, lowEnd: S.sndLowEnd, kickPunch: S.sndKickPunch, kitShape: [S.sndKickTune, S.sndKickLen, S.sndSnareTune, S.sndSnap, S.sndHats, S.sndRoom], crunch: S.sndCrunch, sub: S.sndSub, tape: S.sndTape, groove: liveG, grooveTight: S.sndGrooveTight, grooveDyn: S.sndGrooveDyn, grid: S.sndGrid, polish: S.sndPolishAmt, verb: S.sndVerb, unison: S.sndUnisonAmt, wave: S.sndWaveAmt, human: S.sndHumanAmt };
 }
 // Your chords: "1 5 6 4" (or 1-5-6-4, I V vi IV) to scale degrees from 0.
 const ROMAN: Record<string, number> = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7 };

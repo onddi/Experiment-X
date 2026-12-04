@@ -228,6 +228,12 @@ export interface Settings {
   sndPadHold: boolean;
   sndPadOct: 'low' | 'mid' | 'high';
   sndBassTone: number;
+  /** Bass shape, each -1 … 1 (0: the sound as it comes). */
+  sndBassSnap: number;
+  sndBassRes: number;
+  sndBassGrit: number;
+  sndBassDecay: number;
+  sndBassWidth: number;
   sndBassMove: number;
   sndBassPattern: 'beat' | 'hold' | 'pump' | 'walk' | 'arp' | 'offbeat';
   sndBassWalk: number;
@@ -251,6 +257,14 @@ export interface Settings {
   sndGlue: number;
   sndLowEnd: number;
   sndKickPunch: number;
+  /** Kit shape, each -1 … 1 (0: the kit as it comes), and Crunch 0 … 1. */
+  sndKickTune: number;
+  sndKickLen: number;
+  sndSnareTune: number;
+  sndSnap: number;
+  sndHats: number;
+  sndRoom: number;
+  sndCrunch: number;
   sndSub: number;
   sndTape: number;
   sndGrid: string;
@@ -940,6 +954,11 @@ export const DEFAULTS: Settings = {
   sndPadHold: false,
   sndPadOct: 'mid',
   sndBassTone: 0,
+  sndBassSnap: 0,
+  sndBassRes: 0,
+  sndBassGrit: 0,
+  sndBassDecay: 0,
+  sndBassWidth: 0,
   sndBassMove: 0.3,
   sndBassPattern: 'beat',
   sndBassWalk: 0.5,
@@ -963,6 +982,13 @@ export const DEFAULTS: Settings = {
   sndGlue: 0,
   sndLowEnd: 0,
   sndKickPunch: 0,
+  sndKickTune: 0,
+  sndKickLen: 0,
+  sndSnareTune: 0,
+  sndSnap: 0,
+  sndHats: 0,
+  sndRoom: 0,
+  sndCrunch: 0,
   sndSub: 0,
   sndTape: 0,
   sndGrid: '',
