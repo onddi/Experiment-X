@@ -32,6 +32,7 @@ import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, hslToRgb, type Rgb } from './palette.ts';
+import { Fluid } from './fluid.ts';
 import { GpuSim, type SimForces, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
@@ -1515,8 +1516,25 @@ function updateFlowFreqs() {
 // and never pile up into streams. Its waves also tile in wrap mode.
 let fvx = 0;
 let fvy = 0;
+// Flow type Fluid: a real fluid underneath (fluid.ts), stepped once a frame.
+const fluid = new Fluid();
+let fluidPtr = { x: -1e4, y: -1e4 };
+function fluidStep(dt: number, kick: number) {
+  const S = settings;
+  const p = pointer;
+  const had = fluidPtr.x > -1e3 && p.x > -1e3 && (p.active || p.down);
+  const ptr = had ? { x: p.x, y: p.y, dx: Math.max(-30, Math.min(30, p.x - fluidPtr.x)), dy: Math.max(-30, Math.min(30, p.y - fluidPtr.y)), r: S.radius * 0.6 } : null;
+  fluidPtr = { x: p.active || p.down ? p.x : -1e4, y: p.y };
+  fluid.step({ w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2], wrap: S.edges === 'wrap', ptr, kick });
+}
 function flowVec(x: number, y: number) {
   const type = settings.flowType;
+  if (type === 'fluid') {
+    fluid.sample(x, y);
+    fvx = fluid.fx;
+    fvy = fluid.fy;
+    return;
+  }
   if (type === 'waves') {
     const a = flowAngle(x, y);
     fvx = Math.cos(a);
@@ -1730,6 +1748,7 @@ function step(dt: number) {
   const lk = linkRun.out.amounts;
   if (lk.flow > 1 && flowNow < 0.15) flowNow = 0.15;
   flowNow *= (1 - blastK) * handDial.flow * lk.flow;
+  if (flowNow > 0 && S.flowType === 'fluid') fluidStep(dt, on && A.beat ? 0.4 + A.pulse * 0.6 : 0);
   speedNow *= handDial.speed * lk.speed;
   // Energy shake: the field trembles harder as the music lifts.
   const jitterNow = jitter + (on ? A.liftLevel * S.audioEnergyShake * 2.5 * I + hatJitA * S.audioHatJitter * 3 * I : 0);
@@ -1908,6 +1927,7 @@ function step(dt: number) {
   simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
   // Everything the GPU step needs to know this frame.
   const simF = (aux = false): SimForces => {
+    const fl = S.flowType === 'fluid' ? fluid : null;
     const wv: number[] = [];
     for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
     const wl: number[] = [];
@@ -1948,6 +1968,7 @@ function step(dt: number) {
       restHold: sticky && blastK === 0 ? restHold : 0,
       swarm: !!swarm,
       aux,
+      fluid: fl && { W: fl.W, H: fl.H, cell: fl.cell, wrap: S.edges === 'wrap', u: fl.u, v: fl.v, gen: fl.gen },
     };
   };
   // Resident: nothing here needs the CPU to touch each particle, so they

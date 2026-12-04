@@ -8,6 +8,7 @@
 
 /** One frame of forces, in the CPU step's units (CSS px, per 60 fps tick). */
 export type SimForces = {
+  fluid?: SimFluid | null;
   w: number;
   h: number;
   dt: number;
@@ -82,7 +83,9 @@ export type SimForces = {
   aux: boolean;
 };
 
-export const SIM_FLOWS: Record<string, number> = { curl: 0, tide: 1, waves: 2, vortex: 3, wind: 4, cells: 5, rise: 6, spiral: 7 };
+export const SIM_FLOWS: Record<string, number> = { curl: 0, tide: 1, waves: 2, vortex: 3, wind: 4, cells: 5, rise: 6, spiral: 7, fluid: 8 };
+/** The Fluid flow's grid (fluid.ts): velocities per cell, cell size in px, wrapping or walled. */
+export type SimFluid = { W: number; H: number; cell: number; wrap: boolean; u: Float32Array; v: Float32Array; gen: number };
 export const SIM_WAVES: Record<string, number> = { shockwave: 0, ripple: 1, implode: 2, twist: 3, star: 4, sweep: 5 };
 export const SIM_MAX_WAVES = 16;
 export const SIM_MAX_WELLS = 8;
@@ -169,6 +172,14 @@ vec2 placed(vec2 q){ vec2 d = q - uPl.xy; return uPl.xy + uPl.zw + vec2(d.x * uP
 uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 float rnd(inout uint s){ s = pcg(s); return float(s >> 8u) / 16777216.; }
 
+uniform sampler2D uFluid;
+uniform float uFluidC;
+uniform int uFluidWrap;
+vec2 fluidAt(ivec2 c){
+  ivec2 n = textureSize(uFluid, 0);
+  c = uFluidWrap == 1 ? ((c % n) + n) % n : clamp(c, ivec2(0), n - 1);
+  return texelFetch(uFluid, c, 0).xy;
+}
 vec2 flowAt(vec2 q){
   float x = q.x, y = q.y, tt = uTT;
   vec2 c = uView * .5, d = q - c; float r = length(d) + 1.; vec2 u = d / r;
@@ -208,6 +219,13 @@ vec2 flowAt(vec2 q){
     float ang = atan(d.y, d.x);
     float ridge = sin(2. * ang - log(r) * 2.5 * (uFScale / .005) + tt * .6);
     return vec2(-u.y * .85 + u.x * ridge * .55, u.x * .85 + u.y * ridge * .55);
+  }
+  if (uFlowT == 8) {
+    // The fluid's grid, bilinear as Fluid.sample does it.
+    vec2 g = q / uFluidC - .5, f = floor(g), s = g - f;
+    ivec2 i0 = ivec2(f);
+    vec2 a = fluidAt(i0), b = fluidAt(i0 + ivec2(1, 0)), c = fluidAt(i0 + ivec2(0, 1)), e = fluidAt(i0 + ivec2(1, 1));
+    return (a + (b - a) * s.x) * (1. - s.y) + (c + (e - c) * s.x) * s.y;
   }
   return vec2(0.);
 }
@@ -783,6 +801,9 @@ export class GpuSim {
   waiting = 0;
   private rFbo: (WebGLFramebuffer | null)[] = [null, null];
   private obTex: WebGLTexture | null = null;
+  private flTex: WebGLTexture | null = null;
+  private flGen = -1;
+  private flBuf = new Float32Array(0);
   private obSrc: object | null = null;
   private stTex: WebGLTexture | null = null;
   private stBuf = new Float32Array(RES_MAX_STONES * 4);
@@ -952,6 +973,12 @@ export class GpuSim {
     gl.uniform1i(U('uS'), 0);
     gl.uniform1i(U('uA'), 1);
     gl.uniform1i(U('uB'), 2);
+    this.fluid(F.flowType === 8 ? F.fluid ?? null : null);
+    gl.uniform1i(U('uFluid'), 7);
+    if (F.fluid) {
+      gl.uniform1f(U('uFluidC'), F.fluid.cell);
+      gl.uniform1i(U('uFluidWrap'), F.fluid.wrap ? 1 : 0);
+    }
     gl.uniform1i(U('uC'), 3);
     gl.uniform1i(U('uSide'), side);
     this.frame = (this.frame + 1) >>> 0;
@@ -1352,6 +1379,29 @@ export class GpuSim {
     gl.uniform1f(U('uSep'), W.sep);
     pass(this.fOut.f, this.side, Math.ceil(n / this.side));
     return true;
+  }
+
+  // The Fluid flow's grid on unit 7 (sent again when it has moved on).
+  private fluid(f: SimFluid | null) {
+    const gl = this.gl!;
+    gl.activeTexture(gl.TEXTURE7);
+    if (!this.flTex) {
+      this.flTex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, this.flTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, 1, 1, 0, gl.RG, gl.FLOAT, new Float32Array(2));
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.flTex);
+    if (!f || f.gen === this.flGen) return;
+    this.flGen = f.gen;
+    const N = f.W * f.H;
+    if (this.flBuf.length < N * 2) this.flBuf = new Float32Array(N * 2);
+    for (let o = 0; o < N; o++) {
+      this.flBuf[o * 2] = f.u[o];
+      this.flBuf[o * 2 + 1] = f.v[o];
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, f.W, f.H, 0, gl.RG, gl.FLOAT, this.flBuf.subarray(0, N * 2));
   }
 
   // The obstacle field (sent again only when it changes) and the stones, on units 5 and 6.

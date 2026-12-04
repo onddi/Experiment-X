@@ -184,7 +184,7 @@ export const TIPS: Record<string, string> = {
   renew: 'Slowly replaces particles so the field never goes stale.',
   edges: 'What particles do at the screen edge: wrap, bounce or vanish.',
   flow: 'How strongly the flow field carries particles.',
-  flowType: 'The kind of flow: currents, smoke, vortex, wind and more.',
+  flowType: 'The kind of flow: currents, smoke, vortex, wind and more. Fluid is a real fluid: drag through it and it keeps swirling, and the beat stirs it.',
   flowScale: 'How big the swirls of the flow are.',
   flowSpeed: 'How fast the flow pattern itself changes.',
   gravity: 'Pulls everything down (or up when negative).',
