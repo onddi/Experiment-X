@@ -3350,3 +3350,7 @@ html:has(body.see-through) { color-scheme: normal; }
 .snap-row .snap-chip i { font-style: normal; font-size: 10px; opacity: 0.7; }
 .snap-row .snap-add { border-style: dashed; color: var(--text); }
 .snap-row .snap-chip.now { border-color: var(--accent); color: var(--text); }
+.anim-tempo { display: flex; align-items: center; gap: 8px; }
+.anim-tempo[hidden] { display: none; }
+.anim-tempo > .row { flex: 1; min-width: 0; margin: 0; }
+.anim-tap { height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }

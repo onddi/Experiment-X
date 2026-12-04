@@ -19761,8 +19761,20 @@ function rangeCtl(k: string) {
 }
 const canAnimate = (k: string) => !!rangeCtl(k) && !ANIM_NO.has(k);
 const animMap = () => parseAnim(settings.anim);
-const animBpm = () => (reacting() && audio.levels.bpm > 0 ? audio.levels.bpm : tl.bpm || 120);
-const animClock = () => `${Math.round(animBpm())} BPM · ${reacting() && audio.levels.bpm > 0 ? 'from the music' : 'set tempo'}`;
+// Where the beat comes from: the Sound page's song while it plays (even with
+// no reaction switched on), else music heard on the mic or a file, else the
+// set tempo (also when the Timeline's Clock is set to the tempo).
+const animSound = () => !!snd && sndOn && snd.running && audio.source === 'off' && !paused;
+function animSrc(): 'tempo' | 'sound' | 'music' {
+  if (tl.clock === 'tempo') return 'tempo';
+  if (animSound()) return 'sound';
+  return reacting() && audio.levels.bpm > 0 ? 'music' : 'tempo';
+}
+const animBpm = () => {
+  const s = animSrc();
+  return s === 'sound' ? snd!.bpmNow : s === 'music' ? audio.levels.bpm : tl.bpm || 120;
+};
+const animClock = () => `${Math.round(animBpm())} BPM · ${{ sound: 'from the Sound page', music: 'from the music', tempo: 'set tempo' }[animSrc()]}`;
 // The knob value under a moving setting (what a knob turn starts from).
 function animKnob(k: string, v: number) {
   return k in animBase && Math.abs(v - animWrote[k]) < 1e-9 ? animBase[k] : v;
@@ -21960,6 +21972,34 @@ function renderAnimList(): HTMLElement {
       requestAnimationFrame(tickClock);
     };
     requestAnimationFrame(tickClock);
+    // The set tempo, right here (the same one as the Timeline's): used when no song is playing.
+    const tempo = stdRange({ kind: 'range', key: 'tlBpm' as keyof Settings, label: 'Set tempo', min: 50, max: 200, step: 1, format: (v) => `${Math.round(v)} BPM` },
+      valSrc(() => tl.bpm, (v) => {
+        tl.bpm = Math.max(50, Math.min(200, Math.round(Number(v)) || 120));
+        tlSave(false);
+        tempo.update();
+      }), () => 120);
+    tempo.update();
+    const tap = document.createElement('button');
+    tap.type = 'button';
+    tap.className = 'anim-tap';
+    tap.textContent = 'Tap';
+    tap.title = 'Tap along to set the tempo';
+    tap.addEventListener('click', () => {
+      tapTempo();
+      tempo.update();
+    });
+    const trow = document.createElement('div');
+    trow.className = 'anim-tempo';
+    trow.append(tempo.el, tap);
+    trow.hidden = animSrc() !== 'tempo';
+    const syncTempo = () => {
+      if (!trow.isConnected) return;
+      trow.hidden = animSrc() !== 'tempo';
+      window.setTimeout(syncTempo, 500);
+    };
+    window.setTimeout(syncTempo, 500);
+    box.append(trow);
     if (!keys.length) {
       const p = document.createElement('p');
       p.className = 'anim-empty';
