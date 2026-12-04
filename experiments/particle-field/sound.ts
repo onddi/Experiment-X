@@ -271,6 +271,28 @@ const BASSES: Record<BassSound, BassDef> = {
   '808': { osc: [['sine', 1, 0, 1]], sub: 0, cut: 2000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, drive: 3, punch: 2.2, attack: 0.002, decay: 1.2, sustain: 0.6, release: 0.2, gain: 1.0 },
 };
 
+// Analog-style waves for the bass (Wavetable motion). 128 overtones, so even
+// a low note keeps its top; rolled off softly (bright) or early (warm); each
+// overtone's phase a fixed touch off, which rounds the wave's sharp corners
+// the way a real oscillator's are; the square a hair off 50% (a few evens).
+type AnalogWave = 'asaw' | 'asq' | 'asawW' | 'asqW';
+function analogWaves(ctx: BaseAudioContext): Record<AnalogWave, PeriodicWave> {
+  const n = 128;
+  const make = (amp: (h: number) => number, roll: number) => {
+    const re = new Float32Array(n + 1), im = new Float32Array(n + 1);
+    for (let h = 1; h <= n; h++) {
+      const a = amp(h) / (1 + (h / roll) ** 2);
+      const ph = 0.35 * Math.sin(h * 2.39996); // the golden angle: spread, never random
+      re[h] = a * Math.sin(ph);
+      im[h] = a * Math.cos(ph);
+    }
+    return ctx.createPeriodicWave(re, im);
+  };
+  const saw = (h: number) => 1 / h;
+  const sq = (h: number) => (h % 2 ? 1 : 0.07) / h;
+  return { asaw: make(saw, 60), asq: make(sq, 60), asawW: make(saw, 7), asqW: make(sq, 7) };
+}
+
 // Bass shape (Snap, Resonance, Drive, Decay, Width): the sound's own patch,
 // pushed either way. All 0 is the patch exactly as it comes.
 const shaped = new Map<string, BassDef>();
@@ -2011,7 +2033,7 @@ export class ParticleSound {
     return b;
   }
   // Single-cycle waves made in code, for Unison and Wavetable motion.
-  private tbl: Record<'saw' | 'bright' | 'warm' | 'vocal', PeriodicWave> | null = null;
+  private tbl: Record<'saw' | 'bright' | 'warm' | 'vocal' | AnalogWave, PeriodicWave> | null = null;
   private get tables() {
     if (this.tbl) return this.tbl;
     const make = (n: number, amp: (h: number) => number) => {
@@ -2025,6 +2047,10 @@ export class ParticleSound {
       bright: make(32, (h) => (h % 2 ? 1 : 0.6) / Math.pow(h, 0.65)),
       warm: make(10, (h) => 1 / (h * h)),
       vocal: make(24, (h) => 0.35 / h + bump(h, 4, 2.5) + 0.6 * bump(h, 11, 6)),
+      // Analog-style bass waves (Wavetable motion): the top softly rolled off
+      // and each overtone a little out of line, as a real oscillator's are; a
+      // bright and a warm one for each, crossfaded through the note.
+      ...analogWaves(this.ctx),
     };
     return this.tbl;
   }
@@ -3236,6 +3262,7 @@ export class ParticleSound {
       } else og.connect(mix);
       voices.push(o);
       nodes.push(o);
+      return og;
     };
     if (B.ks) {
       // A modelled string: one plucked string (a different take each note when
@@ -3255,7 +3282,26 @@ export class ParticleSound {
         const o = ctx.createOscillator();
         o.type = type;
         pitch(o.frequency, ratio);
-        wire(o, cents, gain, pan);
+        const og = wire(o, cents, gain, pan);
+        const wv = this.p.wave ?? 0;
+        if (wv > 0 && (type === 'sawtooth' || type === 'square')) {
+          // Wavetable motion: an analog-style wave, bright at the strike and
+          // melting into its warm twin through the note.
+          const T = this.tables;
+          const sq = type === 'square';
+          o.setPeriodicWave(sq ? T.asq : T.asaw);
+          const o2 = ctx.createOscillator();
+          o2.setPeriodicWave(sq ? T.asqW : T.asawW);
+          pitch(o2.frequency, ratio);
+          const og2 = wire(o2, cents, 0, pan);
+          const melt = Math.max(0.05, B.decay * (1.6 - wv)) / 3;
+          // The rounder waves are fuller at the same peak: evened out.
+          const gk = gain * (1 - wv * 0.2);
+          og.gain.setValueAtTime(gk, t);
+          og.gain.setTargetAtTime(gk * (1 - wv * 0.85), t + 0.02, melt);
+          og2.gain.setValueAtTime(0, t);
+          og2.gain.setTargetAtTime(gk * wv * 1.1, t + 0.02, melt);
+        }
       }
     if (B.vib) {
       // Siren: the pitch swings up and down with the beat.
