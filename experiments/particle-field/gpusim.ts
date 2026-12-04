@@ -326,10 +326,17 @@ export class GpuSim {
   private fbo: WebGLFramebuffer | null = null;
   private side = 0;
   private frame = 0;
-  /** Staging: fill these (4 floats a particle), then run(). S comes back moved. */
+  /** Staging: fill these (4 floats a particle), then send(). */
   S = new Float32Array(0);
   A = new Float32Array(0);
   B = new Float32Array(0);
+  /** Where take() puts the moved place and speed (4 floats a particle). */
+  R = new Float32Array(0);
+  // The result is copied into this buffer on the GPU and fetched later, so
+  // the CPU doesn't wait for the GPU to finish what it's already busy with.
+  private pbo: WebGLBuffer | null = null;
+  private sync: WebGLSync | null = null;
+  private outLen = 0;
 
   private init() {
     if (this.gl || this.failed) return !!this.gl;
@@ -422,12 +429,21 @@ export class GpuSim {
     this.S = new Float32Array(s * s * 4);
     this.A = new Float32Array(s * s * 4);
     this.B = new Float32Array(s * s * 4);
+    this.R = new Float32Array(s * s * 4);
+    if (!this.pbo) this.pbo = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, s * s * 16, gl.STREAM_READ);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     return true;
   }
 
-  /** Move n particles one step. On success S holds their new place and speed. */
-  run(n: number, F: SimForces) {
+  /**
+   * Start moving n particles one step (from S, A and B). The result is
+   * fetched with take(), ideally a frame later when the GPU has long finished.
+   */
+  send(n: number, F: SimForces) {
     if (n <= 0 || !this.reserve(n)) return false;
+    this.drop();
     const gl = this.gl!;
     const side = this.side;
     const rows = Math.ceil(n / side);
@@ -543,8 +559,30 @@ export class GpuSim {
     gl.disable(gl.BLEND);
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    gl.readPixels(0, 0, side, rows, gl.RGBA, gl.FLOAT, this.S.subarray(0, len));
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.readPixels(0, 0, side, rows, gl.RGBA, gl.FLOAT, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    this.outLen = len;
     return true;
+  }
+
+  /** The last send()'s result in R (waits for it if the GPU hasn't finished). */
+  take() {
+    const gl = this.gl;
+    if (!gl || !this.sync) return false;
+    gl.clientWaitSync(this.sync, 0, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.R, 0, this.outLen);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.drop();
+    return true;
+  }
+
+  private drop() {
+    if (this.sync) this.gl?.deleteSync(this.sync);
+    this.sync = null;
   }
 }

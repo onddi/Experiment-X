@@ -1441,6 +1441,7 @@ function pileBuild(floorY: number, bowlD: number) {
 }
 
 function step(dt: number) {
+  simLand();
   updateFlowFreqs();
   recordHistory();
   t += dt / 60;
@@ -2221,8 +2222,6 @@ function step(dt: number) {
         gB[q + 1] = swarm ? swy[i] : 0;
         gB[q + 2] = coast && age[i] < 62 ? 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30)) : 0;
       }
-      ox[i] = px[i];
-      oy[i] = py[i];
       continue;
     }
     if (!cpuMove(i)) continue;
@@ -2234,7 +2233,7 @@ function step(dt: number) {
     const wl: number[] = [];
     for (const p of wellsNow) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
     const hop = hopKick > 0.02 && hopMax > hopMin ? hopKick * hopAmt * 1.2 : 0;
-    const moved = gpuSim.run(n, {
+    const moved = gpuSim.send(n, {
       w, h, dt, t,
       jitter: jitterNow,
       gravX: swayF,
@@ -2273,32 +2272,69 @@ function step(dt: number) {
     if (!moved) gpuSimOn = false;
     // Alive but not given to the GPU: moved on the CPU in the first pass.
     for (let i = 0, q = 3; i < n; i++, q += 4) if (gA[q] === 2 && !dead[i]) gA[q] = 6;
-    for (let i = 0; i < n; i++) {
-      const q = i * 4;
-      const f = gA[q + 3];
-      if (f > 5.5) continue;
-      if (f > 1.5 && f < 3.5) {
-        // Born during this pass (a hit's sparks) ahead of where it has got
-        // to: the CPU step would move it this frame, so it does here too.
-        if (dead[i] || !moved) continue;
-        if (cpuMove(i)) afterMove(i);
-        continue;
+    const sent = n;
+    // The rest of the step lands when the result is fetched: at the start of
+    // the next frame, so the CPU never waits on a GPU that's still painting.
+    // Until then the picture shows the particles where they were (one frame
+    // behind); anything that moved or removed one in between is kept.
+    simLate = () => {
+      const R = moved && gpuSim.take() ? gpuSim.R : null;
+      const m = Math.min(sent, n);
+      for (let i = 0, q = 3; i < m; i++, q += 4) {
+        const f = gA[q];
+        // Born in between (not during this pass): it moves with the next step.
+        if (f > 1.5 && f < 3.5) {
+          if (!dead[i]) gA[q] = 6;
+        } else if (f < 5.5 && dead[i]) gA[q] = 6;
       }
-      if (moved) {
-        if (gS[q + 2] >= SIM_STAYED) {
-          // Resting and not pushed hard enough to leave: stays put, as on the CPU.
-          vx[i] = vy[i] = 0;
+      for (let i = 0; i < m; i++) {
+        const q = i * 4;
+        const f = gA[q + 3];
+        if (f > 5.5) continue;
+        if (f > 1.5 && f < 3.5) {
+          // Born during this pass (a hit's sparks) ahead of where it has got
+          // to: the CPU step would move it this frame, so it does here too.
+          if (dead[i] || !R) continue;
+          if (cpuMove(i)) afterMove(i);
           continue;
         }
-        px[i] = gS[q];
-        py[i] = gS[q + 1];
-        vx[i] = gS[q + 2];
-        vy[i] = gS[q + 3];
+        if (R) {
+          // Changed since it was sent (a tap, a reset): the move is added on
+          // top of that change. Untouched, these are all zero.
+          const dx = px[i] - gS[q], dy = py[i] - gS[q + 1];
+          const dvx = vx[i] - gS[q + 2], dvy = vy[i] - gS[q + 3];
+          if (R[q + 2] >= SIM_STAYED) {
+            // Resting and not pushed hard enough to leave: stays put, as on the CPU.
+            ox[i] = px[i];
+            oy[i] = py[i];
+            vx[i] = dvx;
+            vy[i] = dvy;
+            continue;
+          }
+          ox[i] = px[i];
+          oy[i] = py[i];
+          px[i] = R[q] + dx;
+          py[i] = R[q + 1] + dy;
+          vx[i] = R[q + 2] + dvx;
+          vy[i] = R[q + 3] + dvy;
+        } else {
+          ox[i] = px[i];
+          oy[i] = py[i];
+        }
+        rest[i] = 0;
+        afterMove(i);
       }
-      rest[i] = 0;
-      afterMove(i);
-    }
+    };
+    if (!moved) simLand();
   }
+}
+
+// The GPU step's second half, waiting for its result (see step()).
+let simLate: (() => void) | null = null;
+function simLand() {
+  const f = simLate;
+  simLate = null;
+  f?.();
 }
 
 // --- swarm: flocking and personal space -------------------------------------
@@ -10569,6 +10605,7 @@ function frame(now: number) {
     const bare = arranging && outlineOnly && settings.shape !== 'none';
     const stepped = !held && !bare && !linkRun.out.freeze;
     if (stepped) step(dt);
+    else simLand();
     const t1 = performance.now();
     if (stepped) simNote(t1 - t0);
     if (bare) {
