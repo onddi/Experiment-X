@@ -112,7 +112,7 @@ export function thin(pts: [number, number][], tol = 0.02): [number, number][] {
 // scale: a per-setting multiplier, for a fallback setting with a much wider range.
 export type MoveTrack = { keys: string[]; a: Anim; scale?: Record<string, number> };
 export type MoveGroup = 'beat' | 'slow' | 'colour' | 'camera' | 'texture';
-export const MOVE_GROUPS: [MoveGroup, string][] = [['beat', 'On the beat'], ['slow', 'Slow'], ['colour', 'Colour and light'], ['camera', 'Camera'], ['texture', 'Texture']];
+export const MOVE_GROUPS: [MoveGroup, string][] = [['beat', 'Beat'], ['slow', 'Slow'], ['colour', 'Colour'], ['camera', 'Camera'], ['texture', 'Texture']];
 export type MoveDef = { id: string; name: string; group: MoveGroup; about: string; tracks: MoveTrack[] };
 const W = (s: Wave, b: number, d: number, p?: number): WaveAnim => (p ? { m: 'wave', s, b, d, p } : { m: 'wave', s, b, d });
 const K = (b: number, e: Ease, k: [number, number][]): KeysAnim => ({ m: 'keys', b, e, k });

@@ -21683,7 +21683,8 @@ function renderMoves(): HTMLElement {
     }), () => 1);
   // Which group of moves shows: the one playing, else the last picked.
   const tabs = document.createElement('div');
-  tabs.className = 'anim-chips move-groups';
+  tabs.className = 'mtabs move-groups';
+  tabs.setAttribute('role', 'tablist');
   const paint = () => {
     const mv = moveLive();
     const playing = mv && MOVES.find((x) => x.id === mv.id)?.group;
@@ -21691,7 +21692,7 @@ function renderMoves(): HTMLElement {
       const on = b.dataset.g === moveGroup;
       b.classList.toggle('on', on);
       b.classList.toggle('live', b.dataset.g === playing);
-      b.setAttribute('aria-pressed', String(on));
+      b.setAttribute('aria-selected', String(on));
     }
     for (const b of chips.querySelectorAll<HTMLButtonElement>('button')) b.hidden = MOVES.find((x) => x.id === b.dataset.id)!.group !== moveGroup;
     for (const b of chips.querySelectorAll<HTMLButtonElement>('button')) {
@@ -21700,7 +21701,7 @@ function renderMoves(): HTMLElement {
       b.setAttribute('aria-pressed', String(on));
     }
     const def = mv && MOVES.find((x) => x.id === mv.id);
-    about.textContent = def ? `${def.name}: ${def.about} Moves ${Object.keys(mv!.wrote).map((k) => rangeCtl(k)!.label.replace(/ \(.*\)$/, '')).join(', ')}.` : 'One tap sets several settings moving together, in time with the music. Tap it again to stop.';
+    about.textContent = def ? `${def.name}: ${def.about} Drives ${Object.keys(mv!.wrote).map((k) => rangeCtl(k)!.label.replace(/ \(.*\)$/, '')).join(', ')}.` : 'One tap sets several settings moving together, in time with the music. Tap it again to stop.';
     amt.el.hidden = !mv;
     amt.update();
   };
@@ -21708,6 +21709,7 @@ function renderMoves(): HTMLElement {
     const b = document.createElement('button');
     b.type = 'button';
     b.dataset.g = g;
+    b.setAttribute('role', 'tab');
     b.textContent = label;
     b.addEventListener('click', () => {
       moveGroup = g;
