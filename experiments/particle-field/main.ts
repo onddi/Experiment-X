@@ -14959,7 +14959,7 @@ function renderQuality(): HTMLElement {
     if (!box.isConnected) return clearInterval(timer);
     if (!box.offsetParent) return;
     const { real, frameMs, cpu } = perfNow;
-    out.innerHTML = `<b>${real.toFixed(0)} fps</b> · ${frameMs.toFixed(1)} ms a frame · ${canvas.width}×${canvas.height} px${renderScale < 1 ? ` · lowered to ${+dpr.toFixed(2)}×` : ''}<br>script ${cpu.toFixed(1)} ms (sim ${stepMs.toFixed(1)}, draw ${drawMs.toFixed(1)}) · painting and waiting ${Math.max(0, frameMs - cpu).toFixed(1)} ms`;
+    out.innerHTML = `<b>${real.toFixed(0)} fps</b> · ${frameMs.toFixed(1)} ms a frame · ${canvas.width}×${canvas.height} px${renderScale < 1 ? ` · lowered to ${+dpr.toFixed(2)}×` : ''}<br>script ${cpu.toFixed(1)} ms (sim ${stepMs.toFixed(1)} on ${gpuSim.resident ? 'the GPU, kept there' : simElig && simWantGpu() ? 'the GPU' : 'the CPU'}, draw ${drawMs.toFixed(1)}) · painting and waiting ${Math.max(0, frameMs - cpu).toFixed(1)} ms`;
   }, 1000);
   return box;
 }
