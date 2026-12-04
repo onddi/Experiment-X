@@ -16957,7 +16957,7 @@ const CAMERA_GRID: MgGrid = {
       group: 'Your hands',
       when: 'Move your hands',
       level: () => (handsSeen() ? 1 : 0),
-      cells: [[mgPick('push or swirl', 'camHands', [['repel', 'push'], ['attract', 'pull'], ['vortex', 'swirl'], ['spray', 'spray']], 'off', 'camHandForce', 3, { fine: ['camHandReach'] })], null, null, null, null, null],
+      cells: [[mgPick('push or swirl', 'camHands', [['repel', 'push'], ['attract', 'pull'], ['vortex', 'swirl'], ['spray', 'spray'], ['stir', 'stir']], 'off', 'camHandForce', 3, { fine: ['camHandReach'] })], null, null, null, null, null],
     },
     {
       name: 'Pinch',
