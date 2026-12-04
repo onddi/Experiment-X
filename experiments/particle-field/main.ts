@@ -25,7 +25,7 @@ import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLE
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
-import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SOUNDS, TICK_PATTERNS, STEP_SOUNDS, SCAN_DIRS, STEP_RATES, CHIME_SOUNDS, PAD_SOUNDS, BASS_SOUNDS, pct, GFX_LENSES, GFX_BLURS, GFX_SURFACES, FLOW_TYPES, label, POINTER_MODES, CLICK_MODES, RENDERS, PAL_BGS, SPEC_LAYOUTS, COLOR_BY, BEAT_ACTIONS, TOP_BLENDS } from './options.ts';
+import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SOUNDS, TICK_PATTERNS, STEP_SOUNDS, SCAN_DIRS, STEP_RATES, CHIME_SOUNDS, PAD_SOUNDS, ENGINES, BASS_SOUNDS, pct, GFX_LENSES, GFX_BLURS, GFX_SURFACES, FLOW_TYPES, label, POINTER_MODES, CLICK_MODES, RENDERS, PAL_BGS, SPEC_LAYOUTS, COLOR_BY, BEAT_ACTIONS, TOP_BLENDS } from './options.ts';
 import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
@@ -454,7 +454,7 @@ const macroFmt = (v: number) => (Math.abs(v - 0.5) < 0.01 ? 'as set' : `${v > 0.
 // What plays: each layer on or off; off remembers its level for when it comes back.
 const SND_LAYER_CHIPS: [string, keyof Settings][] = [['Strings', 'sndStrings'], ['Pad', 'sndDrone'], ['Steps', 'sndSeq'], ['Chimes', 'sndHits'], ['Grains', 'sndGrain'], ['Scanline', 'sndScan'], ['Touch', 'sndTouch'], ['Bass', 'sndBass'], ['Drums', 'sndDrums'], ['Accents', 'sndAccents']];
 const SND_MEM_KEY = 'particle-field:sound-layer-levels';
-const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
+const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndEngine', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
 const SND_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 let sndOn = false;
 const sndHitQ: number[] = [];
@@ -12177,6 +12177,10 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndBass', label: 'Bass line', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'sndBassSound', label: 'Bass sound', options: BASS_SOUNDS, show: () => settings.sndBass > 0 },
   { kind: 'range', key: 'sndBassTone', label: 'Bass tone', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'normal' : v < 0 ? `darker ${pct(-v)}` : `brighter ${pct(v)}`), show: () => settings.sndBass > 0 },
+  // Bass shape: each starts at the sound's own (0) and pushes it either way.
+  ...([['sndBassSnap', 'Snap', 'rounder', 'snappier'], ['sndBassRes', 'Resonance', 'smoother', 'squelchier'], ['sndBassGrit', 'Drive', 'cleaner', 'dirtier'], ['sndBassDecay', 'Decay', 'shorter', 'longer'], ['sndBassWidth', 'Width', 'narrower', 'wider']] as const).map(
+    ([key, label, lo, hi]): Control => ({ kind: 'range', key, label, min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as the sound' : v < 0 ? `${lo} ${pct(-v)}` : `${hi} ${pct(v)}`), show: () => settings.sndBass > 0 }),
+  ),
   { kind: 'toggle', key: 'sndAccScene', label: 'Strum on a new scene', show: () => settings.sndAccents > 0 },
   { kind: 'toggle', key: 'sndAccShape', label: 'Whoosh when a shape forms', show: () => settings.sndAccents > 0 },
   { kind: 'toggle', key: 'sndAccBirth', label: 'Sparkle on a burst of births', show: () => settings.sndAccents > 0 },
@@ -12194,6 +12198,11 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndDrums', label: 'Drums', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'sndKit', label: 'Drum kit', options: KIT_OPTIONS, show: () => settings.sndDrums > 0 },
   { kind: 'range', key: 'sndKickPunch', label: 'Kick punch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'kit only' : pct(v)), show: () => settings.sndDrums > 0 },
+  // Kit shape: each starts at the kit's own (0) and pushes it either way.
+  ...([['sndKickTune', 'Kick tune', 'lower', 'higher'], ['sndKickLen', 'Kick length', 'tighter', 'boomier'], ['sndSnareTune', 'Snare tune', 'lower', 'higher'], ['sndSnap', 'Snare snap', 'softer', 'snappier'], ['sndHats', 'Hats', 'short, dark', 'long, bright'], ['sndRoom', 'Room', 'drier', 'bigger']] as const).map(
+    ([key, label, lo, hi]): Control => ({ kind: 'range', key, label, min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as the kit' : v < 0 ? `${lo} ${pct(-v)}` : `${hi} ${pct(v)}`), show: () => settings.sndDrums > 0 }),
+  ),
+  { kind: 'range', key: 'sndCrunch', label: 'Crunch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.sndDrums > 0 },
   { kind: 'range', key: 'sndGrooveTight', label: 'Feel', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as played' : v === 1 ? 'on the grid' : `${pct(v)} to the grid`), show: () => settings.sndDrumSrc === 'live' },
   { kind: 'range', key: 'sndGrooveDyn', label: 'Dynamics', min: 0, max: 1, step: 0.05, format: (v) => (v === 1 ? 'as played' : v === 0 ? 'even' : pct(v)), show: () => settings.sndDrumSrc === 'live' },
   { kind: 'range', key: 'sndVary', label: 'Variation', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as written' : pct(v)), show: () => !!settings.sndGenre && settings.sndDrumSrc !== 'live' },
@@ -12234,6 +12243,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndTrem', label: 'Tremolo', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'sndTremMode', label: 'Tremolo', options: [['volume', 'Volume'], ['pan', 'Pan L–R']], show: () => settings.sndTrem > 0 },
   { kind: 'range', key: 'sndGlue', label: 'Glue', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'select', key: 'sndEngine', label: 'Engine', options: ENGINES },
   { kind: 'range', key: 'sndPolishAmt', label: 'Mix polish', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'sndUnisonAmt', label: 'Unison', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'sndWaveAmt', label: 'Wavetable motion', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
@@ -19363,14 +19373,14 @@ function paintTrackLights(s: ParticleSound) {
   }
 }
 const SND_TRACKS: SndTrack[] = [
-  { name: 'Drums', how: 'The screen is read left to right in 16 columns, one per sixteenth note. Particles crowding low in a column add a kick, in the middle a snare, high up a hi-hat, and a faster field plays more. A beat from the library plays as written, and a lively field adds to it.', key: 'sndDrums', dot: '#e9e9f0', beats: true, keys: ['sndKit', 'sndKickPunch', 'sndGrooveTight', 'sndGrooveDyn', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndSwing'],
+  { name: 'Drums', how: 'The screen is read left to right in 16 columns, one per sixteenth note. Particles crowding low in a column add a kick, in the middle a snare, high up a hi-hat, and a faster field plays more. A beat from the library plays as written, and a lively field adds to it.', key: 'sndDrums', dot: '#e9e9f0', beats: true, keys: ['sndKit', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndGrooveTight', 'sndGrooveDyn', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndSwing'],
     sub: () => {
       const g = drumGenre(settings.sndGenre);
       const kit = optLabel(KIT_OPTIONS, settings.sndKit);
       if (settings.sndDrumSrc === 'live') return `MIDI · ${grooveById(settings.sndGroove)?.name ?? 'groove'} · ${kit}`;
       return g ? `${g.beats[settings.sndBeat]?.name ?? g.name} · ${kit}` : `follows the field · ${kit}`;
     } },
-  { name: 'Bass', how: 'Plays the root of the chord, low. A calm field holds one long note a bar. As the particles speed up it walks between root and fifth, then plays eighth notes.', key: 'sndBass', dot: '#f0a46a', keys: ['sndBassPattern', 'sndBassMove', 'sndBassWalk', 'sndBassSound', 'sndBassOct', 'sndSub', 'sndBassTone', 'sndBassGlide', 'sndBassLen', 'sndBassGhost'], sub: () => optLabel(BASS_SOUNDS, settings.sndBassSound) },
+  { name: 'Bass', how: 'Plays the root of the chord, low. A calm field holds one long note a bar. As the particles speed up it walks between root and fifth, then plays eighth notes.', key: 'sndBass', dot: '#f0a46a', keys: ['sndBassPattern', 'sndBassMove', 'sndBassWalk', 'sndBassSound', 'sndBassOct', 'sndSub', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassGlide', 'sndBassLen', 'sndBassGhost'], sub: () => optLabel(BASS_SOUNDS, settings.sndBassSound) },
   { name: 'Strings', how: 'Invisible strings run up and down the screen. A particle crossing one plucks it. Strings further right play higher in the chord, and the top half of the screen plays higher still. The more particles cross at once, the louder the note.', key: 'sndStrings', dot: '#7fb3ff', keys: ['sndTimbre', 'sndStringCount', 'sndArp', 'sndStringOct', 'sndRange', 'sndLength', 'sndAttack', 'sndDyn', 'sndBend'], sub: () => `${optLabel(TIMBRES, settings.sndTimbre)} · ${settings.sndStringCount} strings` },
   { name: 'Pad', how: 'Holds the chord underneath. It swells as the field gets busier, spreads wider in stereo as the particles spread out, and gets brighter as they speed up. Births and bursts make it bloom.', key: 'sndDrone', dot: '#b48cff', keys: ['sndPadSound', 'sndPadHold', 'sndPadOct', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadPump'], sub: () => optLabel(PAD_SOUNDS, settings.sndPadSound) + (settings.sndPadPump > 0 ? ' · pumping' : '') },
   { name: 'Steps', how: 'A step sequencer that reads the screen left to right, one column per sixteenth note. Where particles crowd in the current column, that height plays a note: higher on the screen, higher note.', key: 'sndSeq', dot: '#6fd3b0', keys: ['sndSeqSound', 'sndSeqStyle', 'sndSeqVary', 'sndSeqRate', 'sndSeqOct', 'sndSeqNotes', 'sndSeqSens'], sub: () => `${optLabel(STEP_RATES, settings.sndSeqRate)} notes on ${(settings.sndSeqSound === 'same' ? optLabel(TIMBRES, settings.sndTimbre) : optLabel(STEP_SOUNDS, settings.sndSeqSound)).toLowerCase()}` },
@@ -19383,7 +19393,7 @@ const SND_TRACKS: SndTrack[] = [
     sub: () => [settings.sndAccScene && 'scenes', settings.sndAccShape && 'shapes', settings.sndAccBirth && 'births', settings.sndAccBurst && 'explosions'].filter(Boolean).join(', ') || 'nothing on' },
 ];
 const SONG_KEYS: (keyof Settings)[] = ['sndSongForm', 'sndSongVary', 'sndKey', 'sndScale', 'sndOctave', 'sndProg', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndTempo', 'sndField', 'sndMusic'];
-const QUALITY_KEYS: (keyof Settings)[] = ['sndPolishAmt', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt'];
+const QUALITY_KEYS: (keyof Settings)[] = ['sndEngine', 'sndPolishAmt', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt'];
 const SND_OPEN_KEY = 'particle-field:sound-open';
 const SND_TAB_KEY = 'particle-field:sound-tab';
 // A style's whole sound: the preset's setup, and the genre's drums, bass and tempo.
@@ -20348,7 +20358,7 @@ function patternFold(): HTMLElement {
 // (Volume and how it fits with music are yours, so presets leave them.)
 // Live drums stay as they are when the song changes (a groove is not part of a song).
 const SND_LIVE_KEYS: string[] = ['sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'];
-const SND_LOOK_KEYS = SND_KEYS.filter((k) => k !== 'sndVol' && k !== 'sndMusic' && k !== 'sndShow' && !SND_LIVE_KEYS.includes(k));
+const SND_LOOK_KEYS = SND_KEYS.filter((k) => k !== 'sndVol' && k !== 'sndMusic' && k !== 'sndShow' && k !== 'sndEngine' && !SND_LIVE_KEYS.includes(k));
 const SND_OFF: Partial<Settings> = { sndStrings: 0, sndDrone: 0, sndSeq: 0, sndHits: 0, sndGrain: 0, sndScan: 0, sndTouch: 0.6, sndAccents: 0.6 };
 const SND_PRESETS_KEY = 'particle-field:sound-presets';
 const mySoundPresets = () => readJson<[string, Partial<Settings>][]>(SND_PRESETS_KEY, []);
@@ -21774,7 +21784,7 @@ function sndParams(): SoundParams {
   return { vol: sndMute ? 0 : S.sndVol, scale: S.sndScale, root: sndRoot(), timbre: S.sndTimbre, prog: S.sndProg, tempo: S.sndTempo, strings: S.sndStrings, stringCount: S.sndStringCount, stringOct: S.sndStringOct, seqOct: S.sndSeqOct, octave: S.sndOctave, range: S.sndRange, pad: S.sndDrone, seq: S.sndSeq, accents: S.sndAccents, accScene: S.sndAccScene, accShape: S.sndAccShape, accBirth: S.sndAccBirth, accBurst: S.sndAccBurst, accVoice: S.sndAccVoice, hits: S.sndHits, hitSound: S.sndHitSound, hitFrom: S.sndHitFrom, seqSound: S.sndSeqSound, seqRate: Number(S.sndSeqRate), seqNotes: S.sndSeqNotes, seqSens: S.sndSeqSens, seqStyle: S.sndSeqStyle, seqVary: S.sndSeqVary, seqTick: S.sndSeqTickSound === 'off' ? 'soft' : S.sndSeqTickSound, tick: tickLevelNow(), tickPattern: S.sndTickPattern, tickMove: S.sndTickMove, grainSound: S.sndGrainSound, grainFrom: S.sndGrainFrom, grainGrid: S.sndGrainGrid, grainRate: S.sndGrainRate, grainLen: S.sndGrainLen, grain: S.sndGrain, scan: S.sndScan, scanSecs: S.sndScanSecs, scanDir: S.sndScanDir, scanSound: S.sndScanSound, scanNotes: S.sndScanNotes, touch: S.sndTouch, touchSound: S.sndTouchSound, touchMode: S.sndTouchMode, touchGlide: S.sndTouchGlide, touchVib: S.sndTouchVib, touchAxis: S.sndTouchAxis, touchOctave: S.sndTouchOct, reverb: S.sndReverb, music: S.sndMusic,
     progList: sndProgList(S.sndProgText), chordMove: S.sndChordMove, chordBars: S.sndChordBars,
     length: S.sndLength, dyn: S.sndDyn, bend: S.sndBend, swing: liveG ? liveG.swing : S.sndSwing, arp: S.sndArp,
-    echo: S.sndEcho, sweep: S.sndSweep, field: S.sndField, chorus: S.sndChorus, depth: S.sndDepth, bass: S.sndBass, bassSound: S.sndBassSound, bassTone: S.sndBassTone, bassMove: S.sndBassMove, bassPattern: S.sndBassPattern, bassWalk: S.sndBassWalk, bassOct: S.sndBassOct === 'sub' ? -1 : S.sndBassOct === 'mid' ? 1 : 0, bassGlide: S.sndBassGlide, bassLen: S.sndBassLen, bassGhost: S.sndBassGhost, drums: S.sndDrums, kit: S.sndKit, genre: S.sndGenre, beat: S.sndBeat, vary: S.sndVary, fills: S.sndFills, follow: S.sndFollow, beatChange: S.sndBeatChange, padSound: S.sndPadSound, padPump: S.sndPadPump, padTone: S.sndPadTone, padWidth: S.sndPadWidth, padBreath: S.sndPadBreath, padGlide: S.sndPadGlide, padHold: S.sndPadHold, padOct: S.sndPadOct === 'low' ? -1 : S.sndPadOct === 'high' ? 1 : 0, attack: S.sndAttack, bright: S.sndBright, drive: S.sndDrive, lofi: S.sndLofi, lofiMode: S.sndLofiMode, ping: S.sndPing, phaser: S.sndPhaser, trem: S.sndTrem, tremMode: S.sndTremMode, shimmer: S.sndShimmer, glue: S.sndGlue, lowEnd: S.sndLowEnd, kickPunch: S.sndKickPunch, sub: S.sndSub, tape: S.sndTape, groove: liveG, grooveTight: S.sndGrooveTight, grooveDyn: S.sndGrooveDyn, grid: S.sndGrid, polish: S.sndPolishAmt, verb: S.sndVerb, unison: S.sndUnisonAmt, wave: S.sndWaveAmt, human: S.sndHumanAmt };
+    echo: S.sndEcho, sweep: S.sndSweep, field: S.sndField, chorus: S.sndChorus, depth: S.sndDepth, bass: S.sndBass, bassSound: S.sndBassSound, bassTone: S.sndBassTone, bassShape: [S.sndBassSnap, S.sndBassRes, S.sndBassGrit, S.sndBassDecay, S.sndBassWidth], bassMove: S.sndBassMove, bassPattern: S.sndBassPattern, bassWalk: S.sndBassWalk, bassOct: S.sndBassOct === 'sub' ? -1 : S.sndBassOct === 'mid' ? 1 : 0, bassGlide: S.sndBassGlide, bassLen: S.sndBassLen, bassGhost: S.sndBassGhost, drums: S.sndDrums, kit: S.sndKit, genre: S.sndGenre, beat: S.sndBeat, vary: S.sndVary, fills: S.sndFills, follow: S.sndFollow, beatChange: S.sndBeatChange, padSound: S.sndPadSound, padPump: S.sndPadPump, padTone: S.sndPadTone, padWidth: S.sndPadWidth, padBreath: S.sndPadBreath, padGlide: S.sndPadGlide, padHold: S.sndPadHold, padOct: S.sndPadOct === 'low' ? -1 : S.sndPadOct === 'high' ? 1 : 0, attack: S.sndAttack, bright: S.sndBright, drive: S.sndDrive, lofi: S.sndLofi, lofiMode: S.sndLofiMode, ping: S.sndPing, phaser: S.sndPhaser, trem: S.sndTrem, tremMode: S.sndTremMode, shimmer: S.sndShimmer, glue: S.sndGlue, lowEnd: S.sndLowEnd, kickPunch: S.sndKickPunch, kitShape: [S.sndKickTune, S.sndKickLen, S.sndSnareTune, S.sndSnap, S.sndHats, S.sndRoom], crunch: S.sndCrunch, sub: S.sndSub, tape: S.sndTape, groove: liveG, grooveTight: S.sndGrooveTight, grooveDyn: S.sndGrooveDyn, grid: S.sndGrid, polish: S.sndPolishAmt, verb: S.sndVerb, unison: S.sndUnisonAmt, wave: S.sndWaveAmt, human: S.sndHumanAmt, engine: S.sndEngine };
 }
 // Your chords: "1 5 6 4" (or 1-5-6-4, I V vi IV) to scale degrees from 0.
 const ROMAN: Record<string, number> = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7 };
@@ -22040,6 +22050,13 @@ function soundTick(dt: number) {
       sndLoading = true;
       void import('./sound.ts').then((m) => {
         snd = new m.ParticleSound(sndParams());
+        snd.onFellBack = () => {
+          const was = optLabel(ENGINES, settings.sndEngine);
+          settings.sndEngine = 'classic';
+          changed(new Set(['sndEngine']));
+          refresh();
+          showToast(`This device couldn't keep up with the ${was} engine, so the sound is back on Classic.`);
+        };
         snd.resume();
         sndSig = '';
       }).catch(reloadForNewVersion).finally(() => (sndLoading = false));
@@ -22573,6 +22590,12 @@ function shuffle(again?: unknown) {
       keys.add('obstacles');
     }
     keys.add('camMode');
+    // The instruments drawn over the field go too, so the new look shows
+    // clean. The sound keeps playing; a locked Particle sound card keeps them.
+    if (settings.sndShow && !locked.has('sndShow')) {
+      settings.sndShow = false;
+      keys.add('sndShow');
+    }
   }
   // Macros belong to the look: a shuffle starts them at the middle, and a
   // Wild shuffle rolls a mood half the time. A locked Macros card keeps yours.
@@ -24142,8 +24165,11 @@ function closeSceneSheet() {
 // Desktop: drag the sheet by its grip or its title to anywhere on the screen
 // (remembered); double-click the grip to put it back over the bar.
 const SHEET_POS_KEY = 'pf-scene-sheet-pos';
+// Smallest the sheet resizes to: the top row and a few rows of the list.
+const SHEET_MIN_W = 340;
+const SHEET_MIN_H = 260;
 function sheetDrag(el: HTMLElement) {
-  if (matchMedia('(max-width: 720px)').matches) return;
+  if (matchMedia('(max-width: 720px)').matches) return sheetPhoneHeight(el);
   const grip = document.createElement('div');
   grip.className = 'ss-grip';
   grip.title = 'Drag to move · double-click to put it back';
@@ -24158,7 +24184,12 @@ function sheetDrag(el: HTMLElement) {
   };
   try {
     const p = JSON.parse(localStorage.getItem(SHEET_POS_KEY) ?? 'null');
-    if (p) requestAnimationFrame(() => place(p.x, p.y));
+    // The kept width first, so a sheet at the right edge comes back where it was.
+    const z = JSON.parse(localStorage.getItem('pf-scene-sheet-size') ?? 'null');
+    if (p) requestAnimationFrame(() => {
+      if (z?.w) el.style.width = `${z.w}px`;
+      place(p.x, p.y);
+    });
   } catch {}
   let st: { dx: number; dy: number } | null = null;
   const down = (e: PointerEvent) => {
@@ -24197,50 +24228,106 @@ function sheetDrag(el: HTMLElement) {
     el.classList.remove('moved');
   };
   grip.addEventListener('dblclick', reset);
-  // Resize from the bottom-right corner (remembered); it pins the sheet where it is first.
+  // Resize from any edge or corner (remembered). The bottom-right corner shows
+  // a grip; the other edges show a resize cursor. Double-click an edge for the
+  // usual size. Resizing pins the sheet where it is first.
   const SIZE_KEY = 'pf-scene-sheet-size';
   const corner = document.createElement('div');
   corner.className = 'ss-size';
-  corner.title = 'Drag to resize · double-click for the usual size';
+  corner.title = 'Drag an edge or corner to resize · double-click for the usual size';
   el.append(corner);
   const size = (wd: number, ht: number) => {
     const r = el.getBoundingClientRect();
-    wd = Math.max(340, Math.min(innerWidth - r.left - 8, wd));
+    wd = Math.max(SHEET_MIN_W, Math.min(innerWidth - r.left - 8, wd));
     // Clear of the bar at the bottom.
-    ht = Math.max(260, Math.min(innerHeight - r.top - 84, ht));
-    Object.assign(el.style, { width: `${wd}px`, height: `${ht}px` });
-    el.classList.add('sized');
-    return { w: wd, h: ht };
+    el.style.width = `${wd}px`;
+    // Folded, a width alone was kept: the height stays the usual one.
+    if (ht) {
+      ht = Math.max(SHEET_MIN_H, Math.min(innerHeight - r.top - 84, ht));
+      el.style.height = `${ht}px`;
+      el.classList.add('sized');
+    }
   };
   try {
     const z = JSON.parse(localStorage.getItem(SIZE_KEY) ?? 'null');
     if (z) requestAnimationFrame(() => size(z.w, z.h));
   } catch {}
-  let rs: { x: number; y: number; w: number; h: number } | null = null;
-  corner.addEventListener('pointerdown', (e) => {
+  // Which edges the pointer is on: 'n', 'se', … or '' (inside). Folded to one
+  // row, only the sides resize.
+  const EDGE = 6;
+  const CORNER = 16;
+  const edgeAt = (x: number, y: number) => {
+    const r = el.getBoundingClientRect();
+    const dl = x - r.left, dr = r.right - x, dt = y - r.top, db = r.bottom - y;
+    if (Math.min(dl, dr, dt, db) < 0) return '';
+    const tall = !el.classList.contains('mini');
+    const sideX = dl < CORNER ? 'w' : dr < CORNER ? 'e' : '';
+    const sideY = !tall ? '' : dt < CORNER ? 'n' : db < CORNER ? 's' : '';
+    if (sideX && sideY) return sideY + sideX;
+    if (tall && dt < EDGE) return 'n';
+    if (tall && db < EDGE) return 's';
+    if (dl < EDGE) return 'w';
+    if (dr < EDGE) return 'e';
+    return '';
+  };
+  let rs: { dir: string; x: number; y: number; r: DOMRect } | null = null;
+  el.addEventListener('pointermove', (e) => {
+    if (rs) {
+      const { dir, r } = rs;
+      const dx = e.clientX - rs.x, dy = e.clientY - rs.y;
+      let { left, top, width: w, height: h } = r;
+      const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+      if (dir.includes('e')) w = clamp(r.width + dx, SHEET_MIN_W, innerWidth - 8 - r.left);
+      if (dir.includes('w')) (w = clamp(r.width - dx, SHEET_MIN_W, r.right - 8)), (left = r.right - w);
+      if (dir.includes('s')) h = clamp(r.height + dy, SHEET_MIN_H, innerHeight - 84 - r.top);
+      if (dir.includes('n')) (h = clamp(r.height - dy, SHEET_MIN_H, r.bottom - 8)), (top = r.bottom - h);
+      Object.assign(el.style, { left: `${left}px`, top: `${top}px`, bottom: 'auto', transform: 'none', width: `${w}px` });
+      el.classList.add('moved');
+      // Open, the height is pinned too (the list fills it); folded to one row,
+      // only the width changes and any kept height waits for unfolding.
+      if (!el.classList.contains('mini')) {
+        el.style.height = `${h}px`;
+        el.classList.add('sized');
+      }
+      try {
+        localStorage.setItem(SHEET_POS_KEY, JSON.stringify({ x: left, y: top }));
+        localStorage.setItem(SIZE_KEY, JSON.stringify({ w, h: parseFloat(el.style.height) || null }));
+      } catch {}
+      return;
+    }
+    if (e.pointerType !== 'mouse' || el.classList.contains('dragging')) return;
+    const d = edgeAt(e.clientX, e.clientY);
+    if (d) el.dataset.rz = d;
+    else delete el.dataset.rz;
+  });
+  el.addEventListener('pointerleave', () => !rs && delete el.dataset.rz);
+  // Capture: an edge wins over whatever sits under it (the sticky top row too).
+  el.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    const r0 = el.getBoundingClientRect();
-    place(r0.left, r0.top);
-    try { localStorage.setItem(SHEET_POS_KEY, JSON.stringify({ x: r0.left, y: r0.top })); } catch {}
-    rs = { x: e.clientX, y: e.clientY, w: r0.width, h: r0.height };
-    corner.setPointerCapture(e.pointerId);
+    const dir = edgeAt(e.clientX, e.clientY);
+    if (!dir) return;
+    rs = { dir, x: e.clientX, y: e.clientY, r: el.getBoundingClientRect() };
+    el.dataset.rz = dir;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('resizing');
     e.preventDefault();
     e.stopPropagation();
-  });
-  corner.addEventListener('pointermove', (e) => {
+  }, true);
+  const stop = () => {
     if (!rs) return;
-    const z = size(rs.w + e.clientX - rs.x, rs.h + e.clientY - rs.y);
-    try { localStorage.setItem(SIZE_KEY, JSON.stringify(z)); } catch {}
-  });
-  const stop = () => (rs = null);
-  corner.addEventListener('pointerup', stop);
-  corner.addEventListener('pointercancel', stop);
-  corner.addEventListener('dblclick', (e) => {
+    rs = null;
+    el.classList.remove('resizing');
+    delete el.dataset.rz;
+  };
+  el.addEventListener('pointerup', stop);
+  el.addEventListener('pointercancel', stop);
+  el.addEventListener('dblclick', (e) => {
+    if (!edgeAt(e.clientX, e.clientY)) return;
     e.stopPropagation();
     try { localStorage.removeItem(SIZE_KEY); } catch {}
     Object.assign(el.style, { width: '', height: '' });
     el.classList.remove('sized');
-  });
+  }, true);
   // The sheet's own top edge (its padding above the row) drags too.
   el.addEventListener('pointerdown', (e) => {
     if (e.target === el && e.clientY - el.getBoundingClientRect().top < 22) down(e);
@@ -24249,6 +24336,43 @@ function sheetDrag(el: HTMLElement) {
   el.addEventListener('pointerup', up);
   el.addEventListener('pointercancel', up);
   head.addEventListener('dblclick', reset);
+}
+// Phones: the sheet spans the width, so its top edge sets the height. Drag the
+// grip up or down (remembered); double-tap it for the usual height.
+const SHEET_PHONE_H_KEY = 'pf-scene-sheet-phone-h';
+function sheetPhoneHeight(el: HTMLElement) {
+  const grip = document.createElement('div');
+  grip.className = 'ss-grip';
+  grip.setAttribute('aria-hidden', 'true');
+  el.prepend(grip);
+  const set = (h: number) => {
+    h = Math.round(Math.max(Math.min(320, innerHeight * 0.4), Math.min(innerHeight - 48, h)));
+    el.style.height = `${h}px`;
+    el.classList.add('psized');
+    return h;
+  };
+  const h0 = Number(localStorage.getItem(SHEET_PHONE_H_KEY));
+  if (h0) set(h0);
+  let st: { y: number; h: number } | null = null;
+  grip.addEventListener('pointerdown', (e) => {
+    if (el.classList.contains('mini')) return;
+    st = { y: e.clientY, h: el.getBoundingClientRect().height };
+    grip.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  });
+  grip.addEventListener('pointermove', (e) => {
+    if (!st) return;
+    const h = set(st.h - (e.clientY - st.y));
+    try { localStorage.setItem(SHEET_PHONE_H_KEY, String(h)); } catch {}
+  });
+  const up = () => (st = null);
+  grip.addEventListener('pointerup', up);
+  grip.addEventListener('pointercancel', up);
+  grip.addEventListener('dblclick', () => {
+    try { localStorage.removeItem(SHEET_PHONE_H_KEY); } catch {}
+    el.style.height = '';
+    el.classList.remove('psized');
+  });
 }
 function toggleSceneSheet() {
   if (sceneSheetEl) return closeSceneSheet();

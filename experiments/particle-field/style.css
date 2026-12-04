@@ -3285,3 +3285,17 @@ button.sndp-live-name { cursor: pointer; }
 
 /* A dark color-scheme makes the browser paint the iframe opaque over a light parent page. */
 html:has(body.see-through) { color-scheme: normal; }
+/* Scene sheet: resize from any edge or corner (desktop); the cursor says which. */
+.scene-sheet .ss-size { pointer-events: none; }
+.scene-sheet.resizing { animation: none; user-select: none; }
+.scene-sheet:is([data-rz='n'], [data-rz='s']), .scene-sheet:is([data-rz='n'], [data-rz='s']) * { cursor: ns-resize !important; }
+.scene-sheet:is([data-rz='e'], [data-rz='w']), .scene-sheet:is([data-rz='e'], [data-rz='w']) * { cursor: ew-resize !important; }
+.scene-sheet:is([data-rz='nw'], [data-rz='se']), .scene-sheet:is([data-rz='nw'], [data-rz='se']) * { cursor: nwse-resize !important; }
+.scene-sheet:is([data-rz='ne'], [data-rz='sw']), .scene-sheet:is([data-rz='ne'], [data-rz='sw']) * { cursor: nesw-resize !important; }
+/* Phones: the grip on top sets the height. */
+@media (max-width: 720px) {
+  .scene-sheet .ss-grip { cursor: ns-resize; margin: -8px 0 -4px; height: 20px; }
+  .scene-sheet.psized:not(.mini) { max-height: none; }
+  .scene-sheet.psized.mini { height: auto !important; }
+  .scene-sheet.mini .ss-grip { visibility: hidden; }
+}
