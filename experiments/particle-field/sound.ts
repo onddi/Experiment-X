@@ -233,16 +233,17 @@ interface BassDef {
   vib?: [perBeat: number, cents: number]; // pitch swings in time with the beat (a dub siren)
   sweep?: number; // filter drifts slowly up and down, Hz (a neuro reese moving)
   cab?: number; // a speaker cabinet's tone after the dirt (set by Drive)
+  ks?: { bright: number; keep: number; pos: number; damp: number }; // a modelled string instead of the oscillators (pick brightness, how much each pass keeps, where it's plucked, how fast its highs die)
   gain: number;
 }
 const BASSES: Record<BassSound, BassDef> = {
   synth: { osc: [['sawtooth', 1, -7, 0.5], ['sawtooth', 1, 7, 0.5]], sub: 0.7, cut: 260, env: 6, fdec: 0.12, q: 2.5, poles: 4, open: 2.5, drive: 1.5, attack: 0.005, decay: 0.3, sustain: 0.6, release: 0.08, gain: 1.25 },
   sub: { osc: [['sine', 1, 0, 1]], sub: 0, cut: 1200, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, drive: 1.8, attack: 0.01, decay: 0.4, sustain: 0.9, release: 0.1, gain: 0.9 },
   round: { osc: [['triangle', 1, 0, 0.7], ['sine', 2, 0, 0.15]], sub: 0.6, cut: 600, env: 2, fdec: 0.2, q: 0.7, poles: 2, open: 1, attack: 0.015, decay: 0.5, sustain: 0.75, release: 0.12, gain: 1 },
-  upright: { osc: [['triangle', 1, 0, 0.6], ['sine', 2, 3, 0.2], ['sine', 3, -4, 0.06]], sub: 0.5, cut: 900, env: 3, fdec: 0.07, q: 1.2, poles: 2, open: 0.5, attack: 0.004, decay: 0.35, sustain: 0.35, release: 0.15, ring: 0.9, click: 900, drop: 30, gain: 1.7 },
-  fingered: { osc: [['triangle', 1, 0, 0.7], ['sawtooth', 1, 0, 0.12]], sub: 0.5, cut: 500, env: 2.5, fdec: 0.06, q: 0.9, poles: 2, open: 0.6, drive: 1.3, attack: 0.006, decay: 0.5, sustain: 0.4, release: 0.2, ring: 1.2, click: 700, drop: 15, gain: 1.7 },
-  picked: { osc: [['sawtooth', 1, 0, 0.45], ['triangle', 1, 3, 0.35]], sub: 0.5, cut: 700, env: 4, fdec: 0.08, q: 2, poles: 2, open: 1.5, drive: 1.5, attack: 0.002, decay: 0.25, sustain: 0.4, release: 0.1, ring: 1.4, click: 2500, gain: 1.6 },
-  slap: { osc: [['sine', 1, 0, 1]], fm: [2, 5, 0.03], sub: 0.3, cut: 5000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, attack: 0.001, decay: 0.18, sustain: 0.3, release: 0.08, ring: 0.8, click: 3200, drop: 40, gain: 1.9 },
+  upright: { ks: { bright: 0.12, keep: 0.995, pos: 0.27, damp: 0.9 }, osc: [['triangle', 1, 0, 0.6], ['sine', 2, 3, 0.2], ['sine', 3, -4, 0.06]], sub: 0.5, cut: 900, env: 3, fdec: 0.07, q: 1.2, poles: 2, open: 0.5, attack: 0.004, decay: 0.35, sustain: 0.35, release: 0.15, ring: 0.9, click: 900, drop: 30, gain: 1.7 },
+  fingered: { ks: { bright: 0.25, keep: 0.997, pos: 0.2, damp: 0.85 }, osc: [['triangle', 1, 0, 0.7], ['sawtooth', 1, 0, 0.12]], sub: 0.5, cut: 500, env: 2.5, fdec: 0.06, q: 0.9, poles: 2, open: 0.6, drive: 1.3, attack: 0.006, decay: 0.5, sustain: 0.4, release: 0.2, ring: 1.2, click: 700, drop: 15, gain: 1.7 },
+  picked: { ks: { bright: 0.7, keep: 0.997, pos: 0.11, damp: 0.6 }, osc: [['sawtooth', 1, 0, 0.45], ['triangle', 1, 3, 0.35]], sub: 0.5, cut: 700, env: 4, fdec: 0.08, q: 2, poles: 2, open: 1.5, drive: 1.5, attack: 0.002, decay: 0.25, sustain: 0.4, release: 0.1, ring: 1.4, click: 2500, gain: 1.6 },
+  slap: { ks: { bright: 0.95, keep: 0.995, pos: 0.07, damp: 0.35 }, osc: [['sine', 1, 0, 1]], fm: [2, 5, 0.03], sub: 0.3, cut: 5000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, attack: 0.001, decay: 0.18, sustain: 0.3, release: 0.08, ring: 0.8, click: 3200, drop: 40, gain: 1.9 },
   fm: { osc: [['sine', 1, 0, 1]], fm: [1, 3.5, 0.08], sub: 0.4, cut: 4000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, drive: 1.2, attack: 0.002, decay: 0.3, sustain: 0.45, release: 0.1, gain: 1.2 },
   moog: { osc: [['sawtooth', 1, -5, 0.45], ['sawtooth', 1, 5, 0.45], ['square', 0.5, 0, 0.3]], sub: 0.4, cut: 220, env: 8, fdec: 0.25, q: 4, poles: 4, open: 2, drive: 2.2, drift: 6, attack: 0.004, decay: 0.4, sustain: 0.55, release: 0.1, gain: 1.1 },
   pulse: { osc: [['square', 1, -4, 0.5], ['square', 1, 4, 0.4]], sub: 0.6, cut: 400, env: 5, fdec: 0.15, q: 3, poles: 4, open: 2, drift: 4, drive: 1.5, attack: 0.004, decay: 0.35, sustain: 0.6, release: 0.08, gain: 1.1 },
@@ -255,7 +256,7 @@ const BASSES: Record<BassSound, BassDef> = {
   growl: { osc: [['sawtooth', 1, 0, 0.8]], fm: [1.5, 4, 0.4], sub: 0.8, cut: 900, env: 2, fdec: 0.2, q: 6, poles: 4, open: 2, drive: 3, fuzz: 2, attack: 0.005, decay: 0.5, sustain: 0.8, release: 0.08, gain: 0.8 },
   rubber: { osc: [['square', 1, 0, 0.8]], sub: 0.6, cut: 300, env: 10, fdec: 0.06, q: 3, poles: 4, open: 1.5, drive: 1.4, attack: 0.002, decay: 0.15, sustain: 0.2, release: 0.06, gain: 1.35 },
   deep: { osc: [['sawtooth', 1, -4, 0.5], ['sawtooth', 1, 4, 0.5]], sub: 0.9, cut: 170, env: 2, fdec: 0.3, q: 1, poles: 4, open: 0.6, drive: 1.3, attack: 0.008, decay: 0.5, sustain: 0.8, release: 0.12, gain: 1.25 },
-  fretless: { osc: [['triangle', 1, 0, 0.7], ['sine', 2, 4, 0.25]], sub: 0.5, cut: 800, env: 2, fdec: 0.15, q: 1.4, poles: 2, open: 0.5, drive: 1.2, attack: 0.03, decay: 0.8, sustain: 0.6, release: 0.25, ring: 2, drop: 60, gain: 1.6 },
+  fretless: { ks: { bright: 0.15, keep: 0.998, pos: 0.24, damp: 0.88 }, osc: [['triangle', 1, 0, 0.7], ['sine', 2, 4, 0.25]], sub: 0.5, cut: 800, env: 2, fdec: 0.15, q: 1.4, poles: 2, open: 0.5, drive: 1.2, attack: 0.03, decay: 0.8, sustain: 0.6, release: 0.25, ring: 2, drop: 60, gain: 1.6 },
   brass: { osc: [['sawtooth', 1, -3, 0.5], ['sawtooth', 1, 3, 0.4]], sub: 0.4, cut: 380, env: 3, fdec: 0.12, q: 1.2, poles: 2, open: 1, drive: 1.4, attack: 0.025, decay: 0.4, sustain: 0.8, release: 0.1, gain: 1.1 },
   psy: { osc: [['sawtooth', 1, 0, 0.9]], sub: 0.6, cut: 350, env: 8, fdec: 0.05, q: 2, poles: 4, open: 1.5, drive: 1.6, attack: 0.001, decay: 0.12, sustain: 0.3, release: 0.03, click: 3000, gain: 1.3 },
   chip: { osc: [['square', 1, 0, 0.8]], sub: 0.3, cut: 5000, env: 1, fdec: 0.1, q: 0.5, poles: 2, open: 0, attack: 0.001, decay: 0.2, sustain: 0.7, release: 0.04, gain: 0.7 },
@@ -2453,13 +2454,19 @@ export class ParticleSound {
   // softer for a thumb) in a loop one period long, smoothed a little each
   // pass. Kept per pitch; played back at the exact rate for the note.
   private ksCache = new Map<string, AudioBuffer>();
-  private ksBuf(f: number, ks: { bright: number; keep: number }, dur: number): [AudioBuffer, number] {
+  private ksBuf(f: number, ks: { bright: number; keep: number; pos?: number; damp?: number }, dur: number, take = 0): [AudioBuffer, number] {
     const sr = this.ctx.sampleRate;
-    // Averaging with the next sample shortens the loop by half a sample.
-    const N = Math.max(2, Math.round(sr / f + 0.5));
-    const rate = (f * (N - 0.5)) / sr;
+    // Averaging with the next sample shortens the loop by half a sample. Damp:
+    // a low-pass in the loop too, so the highs die fast even on a low string
+    // (it passes the loop only ~50 times a second); its delay at the note is
+    // taken off the loop so it stays in tune.
+    const c = 1 - (ks.damp ?? 0) * 0.97;
+    const w = (2 * Math.PI * f) / sr;
+    const D = 0.5 + (c < 1 ? Math.atan2((1 - c) * Math.sin(w), 1 - (1 - c) * Math.cos(w)) / w : 0);
+    const N = Math.max(2, Math.round(sr / f + D));
+    const rate = (f * (N - D)) / sr;
     const secs = Math.min(4, Math.max(0.3, Math.ceil(dur * 2) / 2));
-    const key = `${ks.bright}|${ks.keep}|${N}|${secs}`;
+    const key = `${ks.bright}|${ks.keep}|${ks.pos ?? 0}|${ks.damp ?? 0}|${N}|${secs}|${take}`;
     let b = this.ksCache.get(key);
     if (!b) {
       if (this.ksCache.size > 160) this.ksCache.clear();
@@ -2474,16 +2481,28 @@ export class ParticleSound {
         line[i] = lp;
         mean += lp;
       }
+      if (ks.pos) {
+        // Where it's plucked: the string can't move at that point's mirror, so
+        // those overtones drop out (near the bridge thin and bright, further in round).
+        const d = Math.max(1, Math.round(N * ks.pos));
+        const src = line.slice();
+        for (let i = 0; i < N; i++) line[i] = src[i] - src[(i + N - d) % N];
+        mean = 0;
+        for (let i = 0; i < N; i++) mean += line[i];
+      }
       mean /= N;
       // Higher notes pass the loop more often, so they keep a little more each pass.
       const keep = 1 - (1 - ks.keep) * Math.min(1, 220 / f);
       let peak = 0;
+      let st = mean;
       for (let i = 0, j = 0; i < len; i++) {
         const v = line[j] - mean;
         out[i] = v;
         if (Math.abs(v) > peak) peak = Math.abs(v);
         const n = j + 1 === N ? 0 : j + 1;
-        line[j] = keep * 0.5 * (line[j] + line[n]) + (1 - keep) * mean;
+        let a = 0.5 * (line[j] + line[n]);
+        if (c < 1) a = st += (a - st) * c;
+        line[j] = keep * a + (1 - keep) * mean;
         j = n;
       }
       const k = peak > 0 ? 0.9 / peak : 1;
@@ -3201,11 +3220,8 @@ export class ParticleSound {
     const nodes: AudioScheduledSourceNode[] = [];
     const mix = ctx.createGain();
     const drift = ((B.drift ?? 0) + hum * 4) * (Math.random() * 2 - 1);
-    const voices: OscillatorNode[] = [];
-    for (const [type, ratio, cents, gain, pan] of B.osc) {
-      const o = ctx.createOscillator();
-      o.type = type;
-      pitch(o.frequency, ratio);
+    const voices: (OscillatorNode | AudioBufferSourceNode)[] = [];
+    const wire = (o: OscillatorNode | AudioBufferSourceNode, cents: number, gain: number, pan?: number) => {
       o.detune.setValueAtTime(cents + drift + (B.drop ?? 0) - (B.scoop ?? 0), t);
       if (B.drop) o.detune.linearRampToValueAtTime(cents + drift, t + 0.05);
       if (B.scoop) o.detune.setTargetAtTime(cents + drift, t, 0.05);
@@ -3220,7 +3236,27 @@ export class ParticleSound {
       } else og.connect(mix);
       voices.push(o);
       nodes.push(o);
-    }
+    };
+    if (B.ks) {
+      // A modelled string: one plucked string (a different take each note when
+      // humanised), and with Width a pair either side, detuned and panned.
+      const w = Math.max(0, this.p.bassShape?.[4] ?? 0);
+      const take = hum > 0 ? Math.floor(Math.random() * 3) : 0;
+      const strings: [number, number, number?][] = [[0, 2.2], ...(w > 0 ? ([[-w * 8, 1.3 * w, -w * 0.6], [w * 8, 1.3 * w, w * 0.6]] as [number, number, number][]) : [])];
+      strings.forEach(([c, gn, pn], k) => {
+        const [buf, rate] = this.ksBuf(f, B.ks!, len + B.release * 3, (take + k) % 3);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        pitch(src.playbackRate, rate / f);
+        wire(src, c, gn, pn);
+      });
+    } else
+      for (const [type, ratio, cents, gain, pan] of B.osc) {
+        const o = ctx.createOscillator();
+        o.type = type;
+        pitch(o.frequency, ratio);
+        wire(o, cents, gain, pan);
+      }
     if (B.vib) {
       // Siren: the pitch swings up and down with the beat.
       const lfo = ctx.createOscillator();
@@ -3241,7 +3277,7 @@ export class ParticleSound {
       mg.gain.setValueAtTime(f * idx * (0.6 + vel * 0.6), t);
       mg.gain.setTargetAtTime(f * idx * 0.12, t, dec);
       m.connect(mg);
-      for (const o of voices) mg.connect(o.frequency);
+      for (const o of voices) if (o instanceof OscillatorNode) mg.connect(o.frequency);
       nodes.push(m);
     }
     let pre: AudioNode = mix;
@@ -3309,7 +3345,8 @@ export class ParticleSound {
     g.gain.value = 0;
     g.gain.setValueAtTime(0, t);
     g.gain.linearRampToValueAtTime(lvl, t + B.attack);
-    g.gain.setTargetAtTime(lvl * B.sustain, t + B.attack, B.decay / 3);
+    // A modelled string dies away by itself: the envelope only shapes it a little.
+    g.gain.setTargetAtTime(lvl * (B.ks ? Math.min(1, B.sustain + 0.45) : B.sustain), t + B.attack, B.decay / 3);
     g.gain.setTargetAtTime(0.0001, t + len, B.release / 3);
     out.connect(g);
     if (B.sub > 0) {
