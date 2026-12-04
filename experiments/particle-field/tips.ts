@@ -189,7 +189,7 @@ export const TIPS: Record<string, string> = {
   renew: 'Slowly replaces particles so the field never goes stale.',
   edges: 'What particles do at the screen edge: wrap, bounce or vanish.',
   flow: 'How strongly the flow field carries particles.',
-  flowType: 'The kind of flow: currents, smoke, vortex, wind and more.',
+  flowType: 'The kind of flow: currents, smoke, vortex, wind and more. Fluid is a real fluid: drag through it and it keeps swirling, and the beat stirs it.',
   flowScale: 'How big the swirls of the flow are.',
   flowSpeed: 'How fast the flow pattern itself changes.',
   gravity: 'Pulls everything down (or up when negative).',
@@ -350,7 +350,7 @@ export const TIPS: Record<string, string> = {
   maskShare: 'How many particles go to the face extra and voice.',
   gaze: 'What your eyes do: particles drift where you look, or eyes pull them.',
   voice: 'Sing or talk and particles stream from your mouth, coloured by pitch.',
-  camHands: 'What your hands do: push, grab, draw or spray.',
+  camHands: 'What your hands do: push, grab, draw or spray. Stir moves a Fluid flow with your index finger, like dragging the mouse through it.',
   camHandReach: 'How far from your hand particles feel it.',
   camHandForce: 'How strongly your hands move particles.',
   drawColour: 'The colour you draw with.',
@@ -376,7 +376,7 @@ export const LENSES: [id: string, label: string, keys: string[]][] = [
   ['movement', 'Movement', ['speed', 'friction', 'jitter', 'flow', 'flowType', 'flowScale', 'flowSpeed', 'gravity', 'wind', 'windDir', 'flock', 'flockAlign', 'flockCohesion', 'flockSep', 'flockRange', 'space', 'spaceDist', 'predators', 'predLook', 'predChase', 'predCatch', 'predSpeed', 'predFear', 'edges', 'hitWalls', 'hitDo', 'hitBounce', 'hitFriction', 'hitFloor', 'hitObstacles', 'spawnOn', 'spawnCount', 'spawnSpeed', 'spawnLife', 'launchSpeed', 'launchDir', 'launchSpread', 'audioSpeed', 'audioFlow', 'audioSway', 'audioEnergyShake', 'audioStutter', 'audioGravFlip', 'audioFlowSpeed']],
   ['shape', 'Shape', ['shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'shapeSize', 'shapeX', 'shapeY', 'shapeAngle', 'shapeTilt', 'shapeFacing', 'shapeSpin', 'shapeSeq', 'shapeCycle', 'drawOutline', 'entrance', 'entranceTime', 'homeStrength', 'obstacles', 'obsText', 'emitX', 'emitY', 'emitSize', 'audioWordPulse', 'audioLetterHop', 'audioEnergyWords', 'audioBuildScatter']],
   ['view', 'View', ['audioKaleido', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'depth', 'depthParallax', 'audioCam', 'audioBassZoom', 'audioSpin', 'audioPan', 'audioRoll', 'audioDolly', 'audioCuts', 'audioFlip', 'viewZoom', 'viewRot']],
-  ['fx', 'FX', ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxSurface', 'gfxCell', 'gfxKick', 'gfxRays', 'gfxLensMix', 'gfxFollow', 'gfxCount', 'gfxSurfMix', 'gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxFlare', 'gfxTint', 'gfxBloomKick', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxDisplace', 'gfxHaze', 'gfxEcho', 'gfxEchoDelay', 'gfxEchoSpread', 'gfxGlitch', 'gfxGlitchOn', 'gfxGlitchBlock', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt']],
+  ['fx', 'FX', ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxSurface', 'gfxCell', 'gfxKick', 'gfxRays', 'gfxRaySmooth', 'gfxLensMix', 'gfxFollow', 'gfxCount', 'gfxSurfMix', 'gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxFlare', 'gfxTint', 'gfxBloomKick', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxDisplace', 'gfxHaze', 'gfxEcho', 'gfxEchoDelay', 'gfxEchoSpread', 'gfxGlitch', 'gfxGlitchOn', 'gfxGlitchBlock', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt']],
   ['music', 'Music', ['audioIntensity', 'audioKick', 'audioPulse', 'audioBeat', 'audioSnare', 'audioHats', 'audioHits', 'audioSub', 'audioDrop', 'audioDropBuild', 'audioBands', 'audioHue', 'audioBright', 'audioCam', 'audioSpin', 'audioTunnel', 'audioSway', 'audioWordsOn', 'audioSpeed', 'audioFlow', 'audioBassThrob', 'audioTrailEnergy']],
 ];
 TIPS.hueShift = 'Turns every colour round the colour wheel. Animate it for colour cycles.';
@@ -486,6 +486,7 @@ Object.assign(TIPS, {
   gfxBloomKick: 'The bloom only flares on the beat, dark in between.',
   gfxSplit: 'Splits red, green and blue apart at the edges, like a cheap lens.',
   gfxRays: 'Light rays stream out from the brightest parts.',
+  gfxRaySmooth: 'Left at rings, each small bright particle throws a trail of separate copies, which reads as rings around the light. Slide up to join them into one continuous beam. Big soft glows (smoke, liquids) look smooth either way.',
   gfxFlare: 'Film-style lens flare streaks across bright spots.',
   gfxTint: 'The colour of the glow, rays and flare.',
   // FX: feedback and echoes

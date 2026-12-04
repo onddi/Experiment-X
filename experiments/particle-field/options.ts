@@ -68,6 +68,7 @@ export const GFX_SURFACES: [string, string][] = [['off', 'Off'], ['led', 'LED wa
 export const FLOW_TYPES: [string, string][] = [
   ['waves', 'Currents (streams)'], ['curl', 'Smoke (stays spread)'], ['vortex', 'Vortex (orbits the centre)'], ['wind', 'Wind (gusts one way)'],
   ['cells', 'Cells (spinning eddies)'], ['rise', 'Rise (like heat)'], ['tide', 'Tide (breathes in and out)'], ['spiral', 'Spiral arms (galaxy)'],
+  ['fluid', 'Fluid (swirls, follows your finger)'],
 ];
 
 export const label = (options: [string, string][], v: unknown) => options.find(([k]) => k === v)?.[1] ?? '';

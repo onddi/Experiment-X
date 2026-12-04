@@ -17,8 +17,8 @@ export type CamMode = 'face' | 'features' | 'mixed' | 'hands' | 'pose' | 'body' 
 export type MaskFx = 'none' | 'flames' | 'crown' | 'tears' | 'beard' | 'halo' | 'lasers';
 // What an expression does: a moment (fires once as the expression starts),
 // "while held", or an amount that follows how strong the expression is.
-export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray';
-export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral';
+export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray' | 'stir';
+export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral' | 'fluid';
 export type Edges = 'wrap' | 'enter' | 'bounce';
 // Spawning: when a particle makes new ones.
 export type SpawnOn = 'none' | 'death' | 'hit' | 'trail' | 'beat';
@@ -613,6 +613,8 @@ export interface Settings {
   gfxSpread: number;
   gfxSplit: number;
   gfxRays: number;
+  /** 0 keeps the rays' rings (copies of each bright spot), 1 joins them into one beam. */
+  gfxRaySmooth: number;
   gfxFlare: number;
   gfxTint: 'white' | 'warm' | 'cool' | 'pink' | 'green' | 'gold' | 'amber' | 'red' | 'rose' | 'violet' | 'blue' | 'ice' | 'teal' | 'mint' | 'lime';
   gfxBloomKick: boolean;
@@ -1340,6 +1342,7 @@ export const DEFAULTS: Settings = {
   gfxSpread: 0.55,
   gfxSplit: 0,
   gfxRays: 0,
+  gfxRaySmooth: 0,
   gfxFlare: 0,
   gfxTint: 'white',
   gfxBloomKick: false,
