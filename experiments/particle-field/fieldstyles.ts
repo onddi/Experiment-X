@@ -5,6 +5,7 @@
 // nearest each particle. The grid is drawn scaled up with smoothing, so
 // edges stay soft at a fraction of the cost of full resolution.
 
+import type { FieldGL, FieldGLExtra, FieldGLParams, GpuFieldStyle } from './fieldgl.ts';
 type Rgb = readonly [number, number, number] | number[];
 /** What Frost draws its crystals with: the 2D context, or the GPU pen that acts like one. */
 export type FieldPen = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'arc' | 'stroke' | 'fill'> & {
@@ -89,8 +90,56 @@ function sample(a: Float32Array, gw: number, gh: number, x: number, y: number) {
   return (at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) + (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy;
 }
 
+const GPU_STYLES = new Set<string>(['liquid', 'lava', 'ferro', 'smoke']);
+// The rest the GPU draws from their grids (the CPU still runs how they grow).
+const GPU_MORE = new Set<string>(['terrain', 'caustics', 'aurora', 'marbling', 'rain', 'slime', 'wash', 'contours', 'cells', 'stained', 'flames', 'turing', 'lenia', 'rivals', 'mycelium', 'ants']);
+
 export class FieldRender {
   c = 3;
+  /** Shades Liquid, Lava, Ferrofluid and Smoke per screen pixel when set. */
+  gpu: FieldGL | null = null;
+  dpr = 1;
+  /** Liquid's caustics, 0..1 (GPU only). */
+  causticAmt = 0;
+  /** Light & material for the GPU surfaces (see FieldGLParams). */
+  look: Pick<FieldGLParams, 'mat' | 'relief' | 'rim' | 'rimC' | 'ao' | 'sky' | 'skyA' | 'skyB'> = { mat: 0, relief: 0.5, rim: 0, rimC: [1, 1, 1], ao: 0, sky: 0, skyA: [0, 0, 0], skyB: [0, 0, 0] };
+  private pack = new Float32Array(0);
+  // While the GPU draws: the style writes its grid here instead of pixels,
+  // and says how to draw it in gx.
+  private gp: Float32Array | null = null;
+  /** Where a finger (or the mouse) is, CSS px, or null. */
+  touch: [number, number] | null = null;
+  // Rings spreading from where the finger went: x, y, start (s).
+  private rips: number[][] = [];
+  private ripBuf = new Float32Array(32);
+  private ripT = 0;
+  /** The live rings (up to 8) as x, y, age, 0. */
+  private ripples(t: number) {
+    const tc = this.touch;
+    const last = this.rips[this.rips.length - 1];
+    if (tc && (!last || Math.hypot(tc[0] - last[0], tc[1] - last[1]) > 28 || t - last[2] > 0.45)) {
+      this.rips.push([tc[0], tc[1], t]);
+      if (this.rips.length > 8) this.rips.shift();
+    }
+    // A new clock (a restart) drops the old rings.
+    if (t < this.ripT) this.rips.length = 0;
+    this.ripT = t;
+    this.rips = this.rips.filter((r) => t - r[2] < 2.5);
+    const B = this.ripBuf;
+    this.rips.forEach((r, i) => {
+      B[i * 4] = r[0];
+      B[i * 4 + 1] = r[1];
+      B[i * 4 + 2] = t - r[2];
+    });
+    return this.rips.length;
+  }
+  private gp2 = new Float32Array(0);
+  private seedBuf = new Float32Array(0);
+  private gx: (FieldGLExtra & { mode: GpuFieldStyle }) | null = null;
+  private mid01() {
+    const m = this.rgb[(this.rgb.length / 2) | 0] ?? [80, 140, 200];
+    return [m[0] / 255, m[1] / 255, m[2] / 255];
+  }
   /** Light & material's light (CSS px, and its colour), or null for the usual lamp at the top left. */
   lamp: [number, number, number, number, number] | null = null;
   // This pixel's light and shine directions: lx, ly, lz, hx, hy, hz.
@@ -843,6 +892,11 @@ export class FieldRender {
       const v = A[i] + T * ((2 * Math.exp(-(g * g) / (2 * 0.03 * 0.03)) - 1) * hb - (1 - hb));
       A[i] = v < 0 ? 0 : v > 1 ? 1 : v;
     }
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0; i < N; i++) P[i * 4] = A[i];
+      return this.dye(2, 4, light ? 230 / 255 : 1, 0.03, 0.03);
+    }
     const d = this.img!.data;
     for (let i = 0; i < N; i++) {
       const o4 = i * 4;
@@ -877,6 +931,24 @@ export class FieldRender {
     const ca = this.pick(0.1);
     const cb2 = this.pick(0.55);
     const cc = this.pick(1);
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        const a = A[i], b = B[i], e = C[i];
+        const m = Math.max(a, b, e);
+        P[o] = m;
+        if (m < 0.003) {
+          P[o + 1] = P[o + 2] = P[o + 3] = 0;
+          continue;
+        }
+        const wa = (a / m) ** 4, wb = (b / m) ** 4, we = (e / m) ** 4;
+        const q = m / ((wa + wb + we) * 255);
+        P[o + 1] = (ca[0] * wa + cb2[0] * wb + cc[0] * we) * q;
+        P[o + 2] = (ca[1] * wa + cb2[1] * wb + cc[1] * we) * q;
+        P[o + 3] = (ca[2] * wa + cb2[2] * wb + cc[2] * we) * q;
+      }
+      return this.dye(0, 1.4, light ? 230 / 255 : 1, 0, 0.003, 0.6, 0.5);
+    }
     const d = this.img!.data;
     for (let i = 0; i < N; i++) {
       const o = i * 4;
@@ -913,6 +985,16 @@ export class FieldRender {
       R[i] *= keep;
       G[i] *= keep;
       B[i] *= keep;
+    }
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        P[o] = M[i];
+        P[o + 1] = R[i] / 255;
+        P[o + 2] = G[i] / 255;
+        P[o + 3] = B[i] / 255;
+      }
+      return this.dye(0, 2.2, light ? 230 / 255 : 1, 0, 0.01, 1.2, 0.4);
     }
     const d = this.img!.data;
     for (let i = 0; i < N; i++) {
@@ -959,6 +1041,23 @@ export class FieldRender {
     boxBlur(F, this.tmp, gw, gh, 1);
     const ch = this.pick(0.15);
     const cf = this.pick(0.95);
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        const hv = H[i] * 0.15, fv = F[i], m = hv + fv;
+        P[o] = m;
+        if (m < 0.01) {
+          P[o + 1] = P[o + 2] = P[o + 3] = 0;
+          continue;
+        }
+        const hot = clamp01((fv - 1.5) * 0.4);
+        for (let k = 0; k < 3; k++) {
+          const v = (ch[k] * hv + cf[k] * fv) / m;
+          P[o + 1 + k] = ((v + (255 - v) * hot) / 255) * m;
+        }
+      }
+      return this.dye(0, 1.3, light ? 230 / 255 : 1, 0, 0.01);
+    }
     const d = this.img!.data;
     for (let i = 0; i < N; i++) {
       const o = i * 4;
@@ -1009,10 +1108,10 @@ export class FieldRender {
 
   // 3D depth and fog, as the particle styles have them: each spot dims by how
   // far back the nearest particle around it is (spots with none stay as they are).
-  private depthFade(s: number) {
+  private depthDim(s: number): Float32Array | null {
     const { gw, gh, zn, zw, tmp } = this;
     const N = gw * gh;
-    if (tmp.length !== N) return;
+    if (tmp.length !== N) return null;
     // The nearest particle within reach (a max filter, across then down)…
     // (as far as the crowd's spacing, so a sparse near side still covers the far one)…
     const r = Math.max(1, Math.round(Math.max(10, s * 5, 1.7 * Math.sqrt((this.w * this.h) / Math.max(1, this.total))) / this.c));
@@ -1042,8 +1141,13 @@ export class FieldRender {
       }
     // Smoothed, so the dimming has no seams.
     boxBlur(k, zw, gw, gh, Math.max(1, r >> 1));
+    return k;
+  }
+  private depthFade(s: number) {
+    const k = this.depthDim(s);
+    if (!k) return;
     const d = this.img!.data;
-    for (let i = 0; i < N; i++) if (k[i] < 0.999) d[i * 4 + 3] *= k[i];
+    for (let i = 0, N = this.gw * this.gh; i < N; i++) if (k[i] < 0.999) d[i * 4 + 3] *= k[i];
   }
   private zbuf = new Float32Array(0);
   private total = 1;
@@ -1071,6 +1175,20 @@ export class FieldRender {
    */
   draw(ctx: CanvasRenderingContext2D, s: number, t: number, dt: number, light: boolean, alpha = 1, pen: FieldPen = ctx) {
     const st = this.style;
+    // The GPU shades the surface at full resolution (3D depth's per-cell dimming goes along as a second grid).
+    if (this.gpu && !this.gpu.failed && (GPU_STYLES.has(st) || GPU_MORE.has(st))) {
+      const out = GPU_STYLES.has(st) ? this.gpuFrame(st as GpuFieldStyle, s, t, dt, light) : this.gpuMore(st, s, t, dt, light);
+      if (out === 'none') return;
+      if (out) {
+        ctx.save();
+        ctx.globalCompositeOperation = ADDS.has(st) && !light ? 'lighter' : 'source-over';
+        ctx.globalAlpha = alpha;
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(out, 0, 0, this.w, this.h);
+        ctx.restore();
+        return;
+      }
+    }
     if (st === 'contours') {
       if (!this.any) return;
       this.contours(s, light);
@@ -1131,6 +1249,83 @@ export class FieldRender {
     }
     const m = 2 * r + 1;
     return passes === 1 ? m * m : m * m * 0.75;
+  }
+
+  // The GPU path: build the field as usual, pack it (level, colour × level)
+  // and let the GPU shade it. 'none' when there's nothing to draw.
+  private gpuMore(st: FieldStyle, s: number, t: number, dt: number, light: boolean): HTMLCanvasElement | null | 'none' {
+    const N = this.gw * this.gh;
+    if (this.pack.length < N * 4) this.pack = new Float32Array(N * 4);
+    this.gp = this.pack;
+    this.gx = null;
+    try {
+      if (st === 'contours') this.any && this.contours(s, light);
+      else if (st === 'cells' || st === 'stained') this.sx.length && this.cells(s, light, st === 'stained', t);
+      else if (st === 'turing') this.turing(s, dt, light);
+      else if (st === 'lenia') this.lenia(dt, light);
+      else if (st === 'flames') this.flames(s, t, dt);
+      else if (st === 'terrain') this.terrain(s, t);
+      else if (st === 'caustics') this.caustics(s, t);
+      else if (st === 'aurora') this.aurora(s, t, dt, light);
+      else if (st === 'marbling') this.marbling(s, dt);
+      else if (st === 'rain') this.rainSurface(t, dt, light);
+      else if (st === 'slime') this.slime(dt, light);
+      else if (st === 'rivals') this.rivals(dt, light);
+      else if (st === 'mycelium') this.mycelium(dt, light);
+      else if (st === 'ants') this.antTrails(dt, light);
+      else if (st === 'wash') this.any && this.wash(s);
+    } finally {
+      this.gp = null;
+    }
+    const x = this.gx as (FieldGLExtra & { mode: GpuFieldStyle }) | null;
+    if (!x) return 'none';
+    const dim = this.depth > 0 && this.pz ? this.depthDim(s) : null;
+    const nRip = st === 'caustics' ? this.ripples(t) : 0;
+    return this.gpu!.draw(x.mode, this.pack, this.gw, this.gh, this.c, this.w, this.h, this.dpr, { dim, t, s, light, soft: this.soft, bass: this.bass, caustics: 0, lamp: this.lamp, ...this.look, mat: 0, pal: this.rgb, mid: this.mid01(), rip: this.ripBuf, nRip, ...x });
+  }
+  /** A Dye look: alpha 1 − e^(−k·v) (or, with th, (v − th)·k), up to amax; whiter past hot0 by hotK. */
+  private dye(fl: number, k: number, amax: number, th = 0, min = 0.003, hot0 = 0, hotK = 0, base = 0, mul = 0) {
+    this.gx = { mode: 'dye', fl, k: [k, amax, th, min], k2: [hot0, hotK, base, mul] };
+  }
+
+  private gpuFrame(st: GpuFieldStyle, s: number, t: number, dt: number, light: boolean): HTMLCanvasElement | null | 'none' {
+    const { gw, gh } = this;
+    const N = gw * gh;
+    if (this.pack.length < N * 4) this.pack = new Float32Array(N * 4);
+    const P = this.pack;
+    if (st === 'smoke') {
+      this.smoke(s, t, dt, light, false);
+      const [S, R, G, B] = this.sm;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        P[o] = S[i];
+        P[o + 1] = R[i] / 255;
+        P[o + 2] = G[i] / 255;
+        P[o + 3] = B[i] / 255;
+      }
+    } else {
+      if (!this.any) return 'none';
+      const colour = st !== 'lava';
+      const norm = st === 'liquid' ? this.blur(s * 3.2, true) : st === 'lava' ? this.blur(s * 5, false) : this.blur(Math.max(7, s * 5), true);
+      const { dens, cr, cg, cb } = this;
+      const k = norm / 255;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        P[o] = dens[i] * norm;
+        P[o + 1] = colour ? cr[i] * k : 0;
+        P[o + 2] = colour ? cg[i] * k : 0;
+        P[o + 3] = colour ? cb[i] * k : 0;
+      }
+      if (st === 'lava') {
+        if (this.lavaFor !== this.rgb) {
+          this.lavaFor = this.rgb;
+          this.lavaRamp = lavaStops(this.rgb);
+        }
+        const stops = this.lavaRamp;
+        this.gpu!.setRamp(stops, (v) => ramp(stops, v, [0, 0, 0]));
+      }
+    }
+    const dim = this.depth > 0 && this.pz ? this.depthDim(s) : null;
+    const nRip = st === 'liquid' ? this.ripples(t) : 0;
+    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { dim, rip: this.ripBuf, nRip, t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp, ...this.look });
   }
 
   // Liquid: where the field passes a level it's a surface, lit from the top
@@ -1250,6 +1445,12 @@ export class FieldRender {
     const { gw, gh, dens } = this;
     const d = this.img!.data;
     const H = (i: number) => 1 - Math.exp(-dens[i] * norm * 0.55);
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, N = gw * gh; i < N; i++) P[i * 4] = dens[i] * norm;
+      this.gx = { mode: 'terrain' };
+      return;
+    }
     for (let y = 0; y < gh; y++) {
       for (let x = 0; x < gw; x++) {
         const i = y * gw + x;
@@ -1297,6 +1498,17 @@ export class FieldRender {
     // The water's own colour: the palette's middle, dark.
     const mid = this.rgb[(this.rgb.length / 2) | 0] ?? [80, 140, 200];
     const k = 3 / c;
+    if (this.gp) {
+      const P = this.gp, q = norm / 255;
+      for (let i = 0, o = 0, N = gw * gh; i < N; i++, o += 4) {
+        P[o] = dens[i] * norm;
+        P[o + 1] = cr[i] * q;
+        P[o + 2] = cg[i] * q;
+        P[o + 3] = cb[i] * q;
+      }
+      this.gx = { mode: 'caustics' };
+      return;
+    }
     for (let y = 0; y < gh; y++) {
       for (let x = 0; x < gw; x++) {
         const i = y * gw + x;
@@ -1346,6 +1558,16 @@ export class FieldRender {
         G[i] = G[i] * keep + g * (1 - keep);
         B[i] = B[i] * keep + b * (1 - keep);
       }
+    }
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, o = 0, N = gw * gh; i < N; i++, o += 4) {
+        P[o] = S[i];
+        P[o + 1] = R[i] / 255;
+        P[o + 2] = G[i] / 255;
+        P[o + 3] = B[i] / 255;
+      }
+      return this.dye(8, 2.2, (light ? 200 : 235) / 255, 0, 0.004, 0, 0, 0, 1.1);
     }
     const d = this.img!.data;
     for (let y = 0; y < gh; y++) {
@@ -1406,6 +1628,16 @@ export class FieldRender {
     this.sm = this.smNext;
     this.smNext = [S, R, G, B];
     const [S3, R3, G3, B3] = this.sm;
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, o = 0, N = gw * gh; i < N; i++, o += 4) {
+        P[o] = S3[i];
+        P[o + 1] = R3[i] / 255;
+        P[o + 2] = G3[i] / 255;
+        P[o + 3] = B3[i] / 255;
+      }
+      return this.dye(0, 1.6, 1);
+    }
     const d = this.img!.data;
     for (let i = 0, N = gw * gh; i < N; i++) {
       const o = i * 4;
@@ -1447,6 +1679,21 @@ export class FieldRender {
       G[i] *= fade;
       B[i] *= fade;
       W[i] *= fade;
+    }
+    if (this.gp) {
+      const P = this.gp;
+      const N = gw * gh;
+      if (this.gp2.length < N * 4) this.gp2 = new Float32Array(N * 4);
+      const Q = this.gp2;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        P[o] = H[i];
+        Q[o] = W[i];
+        Q[o + 1] = R[i] / 255;
+        Q[o + 2] = G[i] / 255;
+        Q[o + 3] = B[i] / 255;
+      }
+      this.gx = { mode: 'rain', g: Q };
+      return;
     }
     const d = this.img!.data;
     const mid = this.rgb[(this.rgb.length / 2) | 0] ?? [80, 140, 200];
@@ -1492,6 +1739,16 @@ export class FieldRender {
       B[i] = B[i] * keep + cb[i] * 0.35;
     }
     for (const a of this.sm) boxBlur(a, this.tmp, gw, gh, 1);
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, o = 0, N = gw * gh; i < N; i++, o += 4) {
+        P[o] = T[i];
+        P[o + 1] = R[i] / 255;
+        P[o + 2] = G[i] / 255;
+        P[o + 3] = B[i] / 255;
+      }
+      return this.dye(0, 1.4, light ? 230 / 255 : 1, 0, 0.003, 0.6, 0.5);
+    }
     const d = this.img!.data;
     for (let i = 0, N = gw * gh; i < N; i++) {
       const o = i * 4;
@@ -1514,6 +1771,16 @@ export class FieldRender {
     // Three passes so the haze is round, not square.
     const norm = this.blur(Math.max(11, s * 7), true, 3);
     const { gw, gh, dens, cr, cg, cb } = this;
+    if (this.gp) {
+      const P = this.gp, q = norm / 255;
+      for (let i = 0, o = 0, N = gw * gh; i < N; i++, o += 4) {
+        P[o] = dens[i] * norm;
+        P[o + 1] = cr[i] * q;
+        P[o + 2] = cg[i] * q;
+        P[o + 3] = cb[i] * q;
+      }
+      return this.dye(0, 0.3, 85 / 255, 0, 0.01, 0, 0, 0, 0.8);
+    }
     const d = this.img!.data;
     for (let i = 0, N = gw * gh; i < N; i++) {
       const o = i * 4;
@@ -1531,7 +1798,7 @@ export class FieldRender {
   }
 
   // Smoke: each frame's particles thicken a field that rises, curls and thins.
-  private smoke(s: number, t: number, dt: number, light: boolean) {
+  private smoke(s: number, t: number, dt: number, light: boolean, shade = true) {
     const { gw, gh, c } = this;
     const norm = this.any ? this.blur(s * 3, true, 1) : 0;
     const [S, R, G, B] = this.sm;
@@ -1555,10 +1822,28 @@ export class FieldRender {
         B2[i] = sample(B, gw, gh, sx, sy) * keep + cb[i] * norm * add;
       }
     }
+    // A finger through the smoke parts it.
+    const tc = this.touch;
+    if (tc) {
+      const Rr = Math.max(36, s * 12), rc = Math.ceil(Rr / c);
+      const cx = Math.round(tc[0] / c), cy = Math.round(tc[1] / c);
+      for (let y = Math.max(0, cy - rc); y <= Math.min(gh - 1, cy + rc); y++)
+        for (let x = Math.max(0, cx - rc); x <= Math.min(gw - 1, cx + rc); x++) {
+          const q = ((x - cx) ** 2 + (y - cy) ** 2) * (c * c) / (Rr * Rr);
+          if (q >= 1) continue;
+          const k = 1 - 0.3 * Math.min(1, f) * (1 - q) * (1 - q);
+          const i = y * gw + x;
+          S2[i] *= k;
+          R2[i] *= k;
+          G2[i] *= k;
+          B2[i] *= k;
+        }
+    }
     // It spreads a little as it goes.
     for (const a of this.smNext) boxBlur(a, this.tmp, gw, gh, 1);
     this.sm = this.smNext;
     this.smNext = [S, R, G, B];
+    if (!shade) return;
     const [S3, R3, G3, B3] = this.sm;
     const d = this.img!.data;
     const lift = light ? 0.85 : 1.15;
@@ -1606,6 +1891,8 @@ export class FieldRender {
       next[j] = head[h0];
       head[h0] = j;
     }
+    const gpuP = this.gp;
+    if (gpuP && this.seedBuf.length < ns * 4) this.seedBuf = new Float32Array(Math.max(ns, 64) * 8);
     const d = this.img!.data;
     const nuc = Math.max(2, s * 1.6);
     const wallW = 1.1;
@@ -1642,6 +1929,11 @@ export class FieldRender {
           if (d2 < Infinity && Math.sqrt(d2) < rad * B) break;
         }
         const o = (y * gw + x) * 4;
+        if (gpuP) {
+          gpuP[o] = j1;
+          gpuP[o + 1] = j2;
+          continue;
+        }
         if (j1 < 0) {
           d[o + 3] = 0;
           continue;
@@ -1694,6 +1986,15 @@ export class FieldRender {
         d[o + 3] = 235;
       }
     }
+    if (gpuP) {
+      const S = this.seedBuf;
+      for (let j = 0; j < ns; j++) {
+        S[j * 4] = sx[j];
+        S[j * 4 + 1] = sy[j];
+        S[j * 4 + 2] = sk[j];
+      }
+      this.gx = { mode: 'cells', fl: glass ? 1 : 0, k: [B, 0, 0, 0], seeds: S, nSeed: ns };
+    }
   }
 
   // Reaction-diffusion (Gray-Scott): two chemicals, one feeding on the other,
@@ -1745,8 +2046,21 @@ export class FieldRender {
       [V, V2] = [V2, V];
     }
     this.rd = [U, V, U2, V2];
-    const d = this.img!.data;
     const mid = this.rgb[(this.rgb.length / 2) | 0] ?? [255, 255, 255];
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, o = 0; i < N; i++, o += 4) {
+        const v = V[i];
+        const w = L[i];
+        const inv = w > 0.002 ? v / (w * 255) : 0;
+        P[o] = v;
+        P[o + 1] = inv ? R[i] * inv : (mid[0] / 255) * v;
+        P[o + 2] = inv ? G[i] * inv : (mid[1] / 255) * v;
+        P[o + 3] = inv ? B[i] * inv : (mid[2] / 255) * v;
+      }
+      return this.dye(4, 7, 1, 0.12, 0.05, 0, 0, light ? 0.75 : 0.65);
+    }
+    const d = this.img!.data;
     for (let y = 0; y < gh; y++) {
       for (let x = 0; x < gw; x++) {
         const i = y * gw + x;
@@ -1974,6 +2288,12 @@ export class FieldRender {
       this.lavaRamp = lavaStops(this.rgb);
     }
     const stops = this.lavaRamp;
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0, N = gw * gh; i < N; i++) P[i * 4] = S2[i];
+      this.gpu!.setRamp(stops, (v) => ramp(stops, v, [0, 0, 0]));
+      return this.dye(1, 0.9, 1, 0, 0.01);
+    }
     const out = this.c3;
     const d = this.img!.data;
     for (let i = 0, N = gw * gh; i < N; i++) {
@@ -2011,6 +2331,12 @@ export class FieldRender {
     const want = Math.max(0.22, max / (K + 0.5));
     this.stepNow += (want - this.stepNow) * 0.08;
     const step = this.stepNow;
+    if (this.gp) {
+      const P = this.gp;
+      for (let i = 0; i < N; i++) P[i * 4] = dens[i];
+      this.gx = { mode: 'contours', k: [step, 0, 0, 0] };
+      return;
+    }
     const d = this.img!.data;
     const nc = this.rgb.length;
     const half = 0.55 / c;

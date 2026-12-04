@@ -1,4 +1,6 @@
-import { TOP_LAYER, LAYER_ROLE } from './layerboot.ts';
+import { FieldGL } from './fieldgl.ts';
+import { TOP_LAYER, LAYER_ROLE, FEED } from './layerboot.ts';
+import { mountFeed } from './feed.ts';
 import { fillPattern, FILL_PATTERNS, PATTERN_FORM, PATTERN_VARY, patternArms, isFillPattern } from './patterns.ts';
 import './style.css';
 import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
@@ -30,6 +32,7 @@ import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, hslToRgb, type Rgb } from './palette.ts';
+import { GpuSim, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -233,6 +236,37 @@ let dpr = 1;
 // Most particles the Count slider offers: more with the WebGL renderer
 // (shuffles stay capped lower). The Density macro may go a little past it.
 const MAX_COUNT = new URLSearchParams(location.search).get('renderer') === '2d' ? 8000 : 500000;
+// The particles move on the GPU where it can (gpusim.ts); ?sim=cpu keeps them
+// on the CPU (for comparing). Small counts stay on the CPU, where it's quicker.
+const gpuSim = new GpuSim();
+const simParam = new URLSearchParams(location.search).get('sim');
+let gpuSimOn = simParam !== 'cpu';
+gpuSim.force = simParam === 'gpu';
+const GPU_SIM_MIN = simParam === 'gpu' ? 1 : 1500;
+// GPUs range from far quicker than the CPU to slower, so each device is timed:
+// 20 steps on the CPU, then 20 on the GPU (given up at once if it's much
+// slower), and the quicker one is kept. Timed again when the count changes a lot.
+const simPick = { phase: 'cpu' as 'cpu' | 'gpu' | 'done', n: 0, k: 0, msC: 0, msG: 0, gpu: false };
+let simElig = false;
+function simWantGpu() {
+  const P = simPick;
+  if (simParam === 'gpu') return true;
+  if (!P.n || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msG: 0 });
+  return P.phase === 'gpu' || (P.phase === 'done' && P.gpu);
+}
+function simNote(ms: number) {
+  const P = simPick;
+  if (!simElig || P.phase === 'done' || simParam === 'gpu') return;
+  P.k++;
+  if (P.phase === 'cpu') {
+    if (P.k > 3) P.msC += ms;
+    if (P.k >= 23) Object.assign(P, { phase: 'gpu', k: 0, msC: P.msC / 20 });
+  } else {
+    if (P.k > 3) P.msG += ms;
+    if (P.k > 2 && ms > P.msC * 2 + 8) Object.assign(P, { phase: 'done', gpu: false });
+    else if (P.k >= 23) Object.assign(P, { phase: 'done', msG: P.msG / 20, gpu: P.msG / 20 < P.msC * 0.9 });
+  }
+}
 // The particle count with the Density macro applied.
 const countNow = () => {
   const c = settings.count * densityK;
@@ -353,7 +387,7 @@ function fadeOf(i: number) {
       const f = Math.max(0, Math.min(1, (far - 0.2) / 0.55));
       a *= 1 - fog * 0.95 * f * f * (3 - 2 * f);
     }
-    if (settings.depthSoft > 0) a /= 1 + settings.depthSoft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 5;
+    if (settings.depthSoft > 0 && !dofOn()) a /= 1 + settings.depthSoft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 5;
   }
   return lightOn ? a * shadeLit[i] : a;
 }
@@ -457,6 +491,8 @@ const SND_MEM_KEY = 'particle-field:sound-layer-levels';
 const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
 const SND_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 let sndOn = false;
+// Feed's Mute: the sound sleeps, so nothing plays and nothing moves the field.
+let feedQuiet = false;
 const sndHitQ: number[] = [];
 let sndThump = 0;
 let sndBorn = 0;
@@ -1405,6 +1441,7 @@ function pileBuild(floorY: number, bowlD: number) {
 }
 
 function step(dt: number) {
+  simLand();
   updateFlowFreqs();
   recordHistory();
   t += dt / 60;
@@ -1651,6 +1688,481 @@ function step(dt: number) {
       if (!dead[i] && span[i] <= 0) span[i] = age[i] + FADE_OUT;
     }
   }
+  // The forces and the move run on the GPU when they can (gpusim.ts), the
+  // bookkeeping before and the edges after stay here. Anything the GPU step
+  // can't take (more waves, wells or camera points than it has room for)
+  // keeps the whole step on the CPU, so a scene never changes with the path.
+  simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
+  const gpuGo = simElig && simWantGpu() && gpuSim.reserve(n);
+  const gS = gpuSim.S;
+  const gA = gpuSim.A;
+  const gB = gpuSim.B;
+  const gAux = gpuGo && (!!swarm || coast);
+  if (gpuGo) for (let q = 3; q < n * 4; q += 4) gA[q] = 2;
+  const gSwallow = gpuGo && settings.shape === 'none' && !emitting && wellsNow.some((p) => p.kind === 'attract');
+  // After the move: floors, edges, obstacles and stones (the CPU and GPU paths share it).
+  const afterMove = (i: number) => {
+
+      if (hitW !== 'none') {
+        let hit = 0;
+        let hnx = 0;
+        let hny = -1;
+        // The floor (a bowl curves up to the sides), with piles on top.
+        let fy = floorY;
+        if (bowlD) {
+          const u = (px[i] / w) * 2 - 1;
+          fy = floorY - bowlD * u * u;
+          const sl = (-bowlD * 2 * u * 2) / w;
+          const l = Math.hypot(sl, 1);
+          hnx = sl / l;
+          hny = -1 / l;
+        }
+        if (pile) {
+          const c = Math.min(pileN - 1, Math.max(0, (px[i] / pileCell) | 0));
+          const top = pileTop[c];
+          if (py[i] >= top && oy[i] <= top + pileGrain * 2) {
+            const lo = c > 0 ? pileTop[c - 1] : -1e9;
+            const ro = c < pileN - 1 ? pileTop[c + 1] : -1e9;
+            const right = ro > lo || (ro === lo && Math.random() < 0.5);
+            if (Math.max(lo, ro) - top > pileGrain * 1.5) {
+              // Rolls down the side of the heap.
+              px[i] += (right ? 1 : -1) * pileCell;
+              py[i] = top;
+              vx[i] = (right ? 1 : -1) * 0.4;
+              vy[i] = 0.3;
+            } else {
+              py[i] = oy[i] = top;
+              hit = Math.max(0, vy[i]);
+              vx[i] = vy[i] = 0;
+              rest[i] = 2;
+              pileTop[c] -= pileGrain;
+            }
+          } else if (py[i] > fy) {
+            py[i] = fy;
+            hit = hitResp(i, hnx, hny);
+          }
+        } else if (py[i] > fy) {
+          py[i] = fy;
+          hit = hitResp(i, hnx, hny);
+        }
+        // A ceiling, so nothing wraps round to below the floor.
+        if (py[i] < 0 && !emitting) {
+          py[i] = 0;
+          hit = Math.max(hit, hitResp(i, 0, 1));
+        }
+        if (hitW === 'box') {
+          if (px[i] < 0) {
+            px[i] = 0;
+            hit = Math.max(hit, hitResp(i, 1, 0));
+            hnx = 1;
+            hny = 0;
+          } else if (px[i] >= w) {
+            px[i] = w - 0.5;
+            hit = Math.max(hit, hitResp(i, -1, 0));
+            hnx = -1;
+            hny = 0;
+          }
+        }
+        if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, hnx, hny, Math.min(1.5, 0.4 + hit / 2.5));
+        if (rest[i]) return;
+      }
+
+      if (px[i] < 0 || px[i] >= w || py[i] < 0 || py[i] >= h) {
+        const edges = settings.edges;
+        if (kid[i] && kid[i] < 3 && i >= kidFrom && i < kidTo) {
+          // Children that leave the screen are done (no wrapping back in).
+          kidDied(i);
+          return;
+        } else if (emitting) {
+          // Emitted particles leave for good and wait to be emitted again.
+          dead[i] = 1;
+          px[i] = ox[i] = Math.min(w - 1, Math.max(0, px[i]));
+          py[i] = oy[i] = Math.min(h - 1, Math.max(0, py[i]));
+        } else if (edges === 'bounce') {
+          if (sndOn) sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
+          if (px[i] < 0 || px[i] >= w) vx[i] = -vx[i];
+          if (py[i] < 0 || py[i] >= h) vy[i] = -vy[i];
+          px[i] = Math.min(w - 0.5, Math.max(0, px[i]));
+          py[i] = Math.min(h - 0.5, Math.max(0, py[i]));
+        } else if (edges === 'enter' && flow > 0) {
+          // Come back in at an edge where the current flows inwards.
+          enterFromEdge(i);
+        } else {
+          if (sndOn && settings.sndHitFrom === 'edge') sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
+          // Wrap. The flow field tiles the screen in this mode, so there's no
+          // seam where opposing currents could trap particles.
+          px[i] = ox[i] = ((px[i] % w) + w) % w;
+          py[i] = oy[i] = ((py[i] % h) + h) % h;
+        }
+      }
+
+      if (ob) {
+        const gx = (px[i] / OB_CELL) | 0;
+        const gy = (py[i] / OB_CELL) | 0;
+        if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
+          const c = gy * ob.W + gx;
+          const d = ob.sd[c];
+          if (hitOb) {
+            // Solid: bounce, slide or stick on the edge.
+            if (d < 1.5) {
+              const nx = ob.nx[c];
+              const ny = ob.ny[c];
+              px[i] += nx * (1.5 - d);
+              py[i] += ny * (1.5 - d);
+              const hit = hitResp(i, nx, ny);
+              if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, nx, ny, Math.min(1.5, 0.4 + hit / 2.5));
+            }
+          } else if (d < obMargin) {
+            const nx = ob.nx[c];
+            const ny = ob.ny[c];
+            const near = 1 - Math.max(0, d) / obMargin;
+            // Slide: drop the part of the velocity that heads into the edge.
+            const vn = vx[i] * nx + vy[i] * ny;
+            if (vn < 0) {
+              if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
+              // Inside: bounce off the edge (k up to 2) so they keep moving round the room.
+              const k = Math.min(1, near * obF) * (settings.obsInside ? 1.8 : 1);
+              vx[i] -= vn * nx * k;
+              vy[i] -= vn * ny * k;
+            }
+            vx[i] += nx * near * near * 0.3 * obF * dt;
+            vy[i] += ny * near * near * 0.3 * obF * dt;
+            if (d < 0) {
+              const out = Math.min(-d + 1, 6 * dt);
+              px[i] += nx * out;
+              py[i] += ny * out;
+            }
+          }
+        }
+      }
+      for (let si = 0; si < stones.length; si++) {
+        const st = stones[si];
+        const dx = px[i] - st.x;
+        const dy = py[i] - st.y;
+        if (dx > st.r + OB_MARGIN || dx < -st.r - OB_MARGIN || dy > st.r + OB_MARGIN || dy < -st.r - OB_MARGIN) continue;
+        const thumbRad = st.r;
+        const thumbReach = st.r + OB_MARGIN;
+        const dd = dx * dx + dy * dy;
+        if (dd < thumbReach * thumbReach) {
+          const dist = Math.sqrt(dd) || 1;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const d = dist - thumbRad;
+          const near = 1 - Math.max(0, d) / OB_MARGIN;
+          const vn = vx[i] * nx + vy[i] * ny;
+          if (vn < 0) {
+            if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
+            const k = Math.min(1, near);
+            vx[i] -= vn * nx * k;
+            vy[i] -= vn * ny * k;
+          }
+          vx[i] += nx * near * near * 0.3 * dt;
+          vy[i] += ny * near * near * 0.3 * dt;
+          // Anything under the thumb when it lands is pushed out, not trapped.
+          if (d < 0) {
+            const out = Math.min(-d + 1, 10 * dt);
+            px[i] += nx * out;
+            py[i] += ny * out;
+          }
+        }
+      }
+  };
+  // The forces and the move for one particle, on the CPU. False: it stayed put (resting).
+  const cpuMove = (i: number) => {
+      let ax = (Math.random() - 0.5) * jitterNow;
+      let ay = (Math.random() - 0.5) * jitterNow + gravNow * 0.05;
+      ax += swayF;
+
+      if (flowNow > 0) {
+        flowVec(px[i], py[i]);
+        if (tickNow !== 0) {
+          const c = Math.cos(tickNow);
+          const sn = Math.sin(tickNow);
+          const fx = fvx;
+          fvx = fx * c - fvy * sn;
+          fvy = fx * sn + fvy * c;
+        }
+        if (settings.flowType !== 'waves') {
+          // Steer the velocity towards the field (advection) rather than pushing:
+          // inertia would fling particles out of the swirls and into streams.
+          ax += (fvx * flowNow * 0.9 - vx[i]) * 0.06;
+          ay += (fvy * flowNow * 0.9 - vy[i]) * 0.06;
+        } else {
+          ax += fvx * flowNow * 0.05;
+          ay += fvy * flowNow * 0.05;
+        }
+      }
+
+      if (swarm) {
+        ax += swx[i];
+        ay += swy[i];
+      }
+      if (homeK > 0 && !free[i] && !kid[i]) {
+        // Spring towards the home position, with a little extra damping so it
+        // settles instead of wobbling forever.
+        // Word pulse scales the target about the centre with the kick.
+        let tx = wordScale === 1 ? hx[i] : cxW + (hx[i] - cxW) * wordScale;
+        let ty = wordScale === 1 ? hy[i] : cyH + (hy[i] - cyH) * wordScale;
+        if (place.on) [tx, ty] = placed(tx, ty);
+        ax += (tx - px[i]) * homeK - vx[i] * homeDamp;
+        ay += (ty - py[i]) * homeK - vy[i] * homeDamp;
+        // Letter hop: one letter (a slice of the shape) jumps on each kick.
+        if (hopKick > 0.02 && hopMax > hopMin) {
+          const li = Math.min(hopLetters - 1, (((hx[i] - hopMin) / (hopMax - hopMin + 0.01)) * hopLetters) | 0);
+          if (li === hopIdx) ay -= hopKick * hopAmt * 1.2;
+        }
+        // Build-up scatter: the shape shivers apart as the tension rises.
+        if (wordShiver > 0) {
+          ax += (Math.random() - 0.5) * wordShiver;
+          ay += (Math.random() - 0.5) * wordShiver;
+        }
+      }
+      if (entK > 0) {
+        const [ex, ey] = place.on ? placed(hx[i], hy[i]) : [hx[i], hy[i]];
+        ax += ((ex - px[i]) * 0.06 - vx[i] * 0.4) * entK;
+        ay += ((ey - py[i]) * 0.06 - vy[i] * 0.4) * entK;
+      }
+      if (windX !== 0 || windY !== 0) {
+        ax += windX;
+        ay += windY;
+      }
+      // Hands: each fingertip is a small force; a pinch grabs what's near.
+      for (const hp of handPts) {
+        const dx = px[i] - hp.x;
+        const dy = py[i] - hp.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > handR2) continue;
+        const d = Math.sqrt(d2) + 0.001;
+        const f = handF * (1 - d / handR) * Math.min(1, d / 10);
+        const nx = dx / d;
+        const ny = dy / d;
+        if (settings.camHands === 'attract') {
+          ax -= nx * f;
+          ay -= ny * f;
+        } else if (settings.camHands === 'repel') {
+          ax += nx * f;
+          ay += ny * f;
+        } else {
+          ax += (-ny - nx * 0.2) * f;
+          ay += (nx - ny * 0.2) * f;
+        }
+      }
+      // Body: wrists sweep particles along with them. Eyes and gaze pull.
+      for (const sp of sweepPts) {
+        const dx = px[i] - sp.x;
+        const dy = py[i] - sp.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > sp.r * sp.r) continue;
+        const k = (1 - Math.sqrt(d2) / sp.r) * 0.12 * settings.poseSweep;
+        ax += (sp.vx - vx[i]) * k;
+        ay += (sp.vy - vy[i]) * k;
+      }
+      for (const pl of pullPts) {
+        const dx = pl.x - px[i];
+        const dy = pl.y - py[i];
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d > pl.r) continue;
+        const f = pl.f * Math.min(1, d / 12) * (1 - (d / pl.r) * 0.5);
+        ax += (dx / d) * f;
+        ay += (dy / d) * f;
+      }
+      for (const pp of pinchPts) {
+        const dx = pp.x - px[i];
+        const dy = pp.y - py[i];
+        const d2 = dx * dx + dy * dy;
+        if (d2 > handR2 * 4) continue;
+        ax += dx * 0.02 - vx[i] * 0.15;
+        ay += dy * 0.02 - vy[i] * 0.15;
+      }
+      for (const wl of wellsNow) {
+        const dx = px[i] - wl.x;
+        const dy = py[i] - wl.y;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d > wellReach * 3) continue;
+        // Smooth falloff over the reach, softened at the core so nothing
+        // collapses to a single point.
+        const f = wellF * Math.exp(-d / wellReach) * Math.min(1, d / 18);
+        const nx = dx / d;
+        const ny = dy / d;
+        if (wl.kind === 'attract') {
+          ax -= nx * f;
+          ay -= ny * f;
+          // Swallowed at the core: comes back in from a random edge, so an
+          // attractor keeps feeding instead of ending as one tight ring.
+          if (d < 28 && settings.shape === 'none' && !emitting) {
+            const e = Math.random() * 4;
+            const u = Math.random();
+            px[i] = ox[i] = e < 1 ? u * w : e < 2 ? u * w : e < 3 ? 1 : w - 1;
+            py[i] = oy[i] = e < 1 ? 1 : e < 2 ? h - 1 : u * h;
+            vx[i] = vy[i] = 0;
+            rebirth(i);
+          }
+        } else if (wl.kind === 'repel') {
+          ax += nx * f;
+          ay += ny * f;
+        } else {
+          // Vortex: mostly spin, with a little pull so particles orbit.
+          ax += (-ny - nx * 0.25) * f;
+          ay += (nx - ny * 0.25) * f;
+        }
+      }
+
+      if (tension > 0) {
+        ax += (cx - px[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
+        ay += (cy - py[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
+      }
+
+      if (kick !== 0) {
+        const dx = px[i] - cx;
+        const dy = py[i] - cy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        // Outer particles move more, so it reads as the whole field expanding.
+        const k = kick * kickBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.5));
+        ax += (dx / d) * k;
+        ay += (dy / d) * k;
+      }
+
+      if (swirl !== 0) {
+        const dx = px[i] - cx;
+        const dy = py[i] - cy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        const k = swirl * swirlBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.4));
+        ax += (-dy / d) * k;
+        ay += (dx / d) * k;
+      }
+
+      if (usePointer) {
+        const dx = px[i] - pointer.x;
+        const dy = py[i] - pointer.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < r2) {
+          const d = Math.sqrt(d2) + 0.001;
+          const f = (1 - d / radius) * force * (depthOn ? Math.max(0.1, 1 + (pz[i] * 1.5 - 0.75) * settings.depth) : 1);
+          const nx = dx / d;
+          const ny = dy / d;
+          if (pointerMode === 'repel') {
+            ax += nx * f;
+            ay += ny * f;
+          } else if (pointerMode === 'attract') {
+            ax -= nx * f * 0.6;
+            ay -= ny * f * 0.6;
+          } else {
+            // Swirl around the pointer with a slight pull inward.
+            ax += (-ny - nx * 0.25) * f;
+            ay += (nx - ny * 0.25) * f;
+          }
+        }
+      }
+
+      if (whirlK > 0) {
+        // Whirl transition: everything spins round the centre for a moment.
+        const dx = px[i] - w / 2;
+        const dy = py[i] - h / 2;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        ax += (-dy / d - (dx / d) * 0.2) * whirlK;
+        ay += (dx / d - (dy / d) * 0.2) * whirlK;
+      }
+
+      if (gathering) {
+        // Pull into a spinning orb: a spring towards the pointer plus a
+        // tangential push, so particles orbit instead of collapsing to a dot.
+        const dx = px[i] - gx;
+        const dy = py[i] - gy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d < gatherR || gatherMin > 0) {
+          const f = Math.max(gatherMin, 1 - d / gatherR) * cf * (holdImplode ? 0.55 : 1);
+          const nx = dx / d;
+          const ny = dy / d;
+          // Hold: ease off at the core. Full-field: each particle settles at its
+          // own radius (spread evenly over a disc), so the orb fills in.
+          const rest = holdGather ? 0 : gatherCore * Math.sqrt((i * 0.618034) % 1);
+          const pull = holdGather ? Math.min(1, d / gatherCore) : Math.max(-1, Math.min(1, (d - rest) / 40));
+          // Extra drag inside the well keeps the orb dense instead of a ring.
+          const spin = holdGather ? 0.3 : 0.25 * Math.min(1, rest / gatherCore + 0.2);
+          const drag = holdGather ? 0.08 : 0.12;
+          ax += (-nx * 1.2 * pull - ny * spin) * f - vx[i] * drag * f;
+          ay += (-ny * 1.2 * pull + nx * spin) * f - vy[i] * drag * f;
+        }
+      }
+
+      for (const wv of waves) {
+        const band = wv.width;
+        if (wv.kind === 'sweep') {
+          // A line across the screen pushing particles along its travel.
+          const along = wv.angle === 0 ? px[i] : py[i];
+          const off = along - wv.r;
+          if (Math.abs(off) < band) {
+            const prof = wv.soft ? Math.sin((off / band) * Math.PI) * 0.7 : 1 - Math.abs(off) / band;
+            const f = prof * wv.life * 1.6 * wv.force * wv.dir;
+            if (wv.angle === 0) ax += f;
+            else ay += f;
+          }
+          continue;
+        }
+        const dx = px[i] - wv.x;
+        const dy = py[i] - wv.y;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        const off = d - wv.r;
+        if (Math.abs(off) < band) {
+          const nx = dx / d;
+          const ny = dy / d;
+          const edge = 1 - Math.abs(off) / band;
+          let f: number;
+          // Smooth push-then-pull profile used by ripples and soft waves.
+          const wobble = Math.sin((off / band) * Math.PI);
+          if (wv.soft && wv.kind !== 'twist') {
+            let m = 1;
+            if (wv.kind === 'star') m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle))) ** 6 * 2.5;
+            f = wobble * wv.life * 0.7 * m * (wv.kind === 'implode' ? -1 : 1);
+          } else if (wv.kind === 'ripple') {
+            // Push ahead of the ring, pull behind it: particles bob as it
+            // passes and settle back near where they were.
+            f = wobble * wv.life * 0.9;
+          } else if (wv.kind === 'implode') {
+            f = -edge * wv.life * 1.4;
+          } else if (wv.kind === 'twist') {
+            const t2 = edge * wv.life * 1.6 * wv.force * wv.dir;
+            ax += -ny * t2;
+            ay += nx * t2;
+            continue;
+          } else if (wv.kind === 'star') {
+            // Six spokes: only push where the angle lines up with one.
+            const m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle)));
+            f = edge * wv.life * 3 * m ** 6;
+          } else {
+            f = edge * wv.life * 2.2;
+          }
+          f *= wv.force;
+          ax += nx * f;
+          ay += ny * f;
+        }
+      }
+
+      if (rest[i]) {
+        // Stuck or resting on a pile: stays put until something pushes harder
+        // than gravity (a blast, a wave, the pointer).
+        const ey = ay - gravNow * 0.05;
+        if (sticky && blastK === 0 && ax * ax + ey * ey < restHold) {
+          vx[i] = vy[i] = 0;
+          ox[i] = px[i];
+          oy[i] = py[i];
+          return false;
+        }
+        rest[i] = 0;
+      }
+      // Launched particles coast: friction eases in over their first second,
+      // so Launch speed carries them visibly before the field takes over.
+      let dmp = damp;
+      if (coast && age[i] < 62) dmp = 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30));
+      vx[i] = (vx[i] + ax * dt) * Math.pow(dmp, dt);
+      vy[i] = (vy[i] + ay * dt) * Math.pow(dmp, dt);
+      ox[i] = px[i];
+      oy[i] = py[i];
+      const zs = depthOn ? depthK(0.35 + pz[i], settings.depth) : 1;
+      px[i] += vx[i] * speedNow * zs * dt;
+      py[i] += vy[i] * speedNow * zs * dt;
+    return true;
+  };
   for (let i = 0; i < n; i++) {
     if (dead[i]) continue;
     age[i] += dt;
@@ -1693,463 +2205,136 @@ function step(dt: number) {
       rebirth(i);
       launch(i);
     }
-    let ax = (Math.random() - 0.5) * jitterNow;
-    let ay = (Math.random() - 0.5) * jitterNow + gravNow * 0.05;
-    ax += swayF;
-
-    if (flowNow > 0) {
-      flowVec(px[i], py[i]);
-      if (tickNow !== 0) {
-        const c = Math.cos(tickNow);
-        const sn = Math.sin(tickNow);
-        const fx = fvx;
-        fvx = fx * c - fvy * sn;
-        fvy = fx * sn + fvy * c;
+    // A particle an attractor is about to swallow takes the CPU path this
+    // frame, so its forces land in the same order as they always have.
+    if (gpuGo && !(gSwallow && wellsNow.some((wl) => wl.kind === 'attract' && Math.hypot(px[i] - wl.x, py[i] - wl.y) + 0.001 < Math.min(28, wellReach * 3 + 1e-9)))) {
+      const q = i * 4;
+      gS[q] = px[i];
+      gS[q + 1] = py[i];
+      gS[q + 2] = vx[i];
+      gS[q + 3] = vy[i];
+      gA[q] = hx[i];
+      gA[q + 1] = hy[i];
+      gA[q + 2] = pz[i];
+      gA[q + 3] = (free[i] || kid[i] ? 1 : 0) + (rest[i] ? 4 : 0);
+      if (gAux) {
+        gB[q] = swarm ? swx[i] : 0;
+        gB[q + 1] = swarm ? swy[i] : 0;
+        gB[q + 2] = coast && age[i] < 62 ? 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30)) : 0;
       }
-      if (settings.flowType !== 'waves') {
-        // Steer the velocity towards the field (advection) rather than pushing:
-        // inertia would fling particles out of the swirls and into streams.
-        ax += (fvx * flowNow * 0.9 - vx[i]) * 0.06;
-        ay += (fvy * flowNow * 0.9 - vy[i]) * 0.06;
-      } else {
-        ax += fvx * flowNow * 0.05;
-        ay += fvy * flowNow * 0.05;
-      }
+      continue;
     }
-
-    if (swarm) {
-      ax += swx[i];
-      ay += swy[i];
-    }
-    if (homeK > 0 && !free[i] && !kid[i]) {
-      // Spring towards the home position, with a little extra damping so it
-      // settles instead of wobbling forever.
-      // Word pulse scales the target about the centre with the kick.
-      let tx = wordScale === 1 ? hx[i] : cxW + (hx[i] - cxW) * wordScale;
-      let ty = wordScale === 1 ? hy[i] : cyH + (hy[i] - cyH) * wordScale;
-      if (place.on) [tx, ty] = placed(tx, ty);
-      ax += (tx - px[i]) * homeK - vx[i] * homeDamp;
-      ay += (ty - py[i]) * homeK - vy[i] * homeDamp;
-      // Letter hop: one letter (a slice of the shape) jumps on each kick.
-      if (hopKick > 0.02 && hopMax > hopMin) {
-        const li = Math.min(hopLetters - 1, (((hx[i] - hopMin) / (hopMax - hopMin + 0.01)) * hopLetters) | 0);
-        if (li === hopIdx) ay -= hopKick * hopAmt * 1.2;
-      }
-      // Build-up scatter: the shape shivers apart as the tension rises.
-      if (wordShiver > 0) {
-        ax += (Math.random() - 0.5) * wordShiver;
-        ay += (Math.random() - 0.5) * wordShiver;
-      }
-    }
-    if (entK > 0) {
-      const [ex, ey] = place.on ? placed(hx[i], hy[i]) : [hx[i], hy[i]];
-      ax += ((ex - px[i]) * 0.06 - vx[i] * 0.4) * entK;
-      ay += ((ey - py[i]) * 0.06 - vy[i] * 0.4) * entK;
-    }
-    if (windX !== 0 || windY !== 0) {
-      ax += windX;
-      ay += windY;
-    }
-    // Hands: each fingertip is a small force; a pinch grabs what's near.
-    for (const hp of handPts) {
-      const dx = px[i] - hp.x;
-      const dy = py[i] - hp.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 > handR2) continue;
-      const d = Math.sqrt(d2) + 0.001;
-      const f = handF * (1 - d / handR) * Math.min(1, d / 10);
-      const nx = dx / d;
-      const ny = dy / d;
-      if (settings.camHands === 'attract') {
-        ax -= nx * f;
-        ay -= ny * f;
-      } else if (settings.camHands === 'repel') {
-        ax += nx * f;
-        ay += ny * f;
-      } else {
-        ax += (-ny - nx * 0.2) * f;
-        ay += (nx - ny * 0.2) * f;
-      }
-    }
-    // Body: wrists sweep particles along with them. Eyes and gaze pull.
-    for (const sp of sweepPts) {
-      const dx = px[i] - sp.x;
-      const dy = py[i] - sp.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 > sp.r * sp.r) continue;
-      const k = (1 - Math.sqrt(d2) / sp.r) * 0.12 * settings.poseSweep;
-      ax += (sp.vx - vx[i]) * k;
-      ay += (sp.vy - vy[i]) * k;
-    }
-    for (const pl of pullPts) {
-      const dx = pl.x - px[i];
-      const dy = pl.y - py[i];
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d > pl.r) continue;
-      const f = pl.f * Math.min(1, d / 12) * (1 - (d / pl.r) * 0.5);
-      ax += (dx / d) * f;
-      ay += (dy / d) * f;
-    }
-    for (const pp of pinchPts) {
-      const dx = pp.x - px[i];
-      const dy = pp.y - py[i];
-      const d2 = dx * dx + dy * dy;
-      if (d2 > handR2 * 4) continue;
-      ax += dx * 0.02 - vx[i] * 0.15;
-      ay += dy * 0.02 - vy[i] * 0.15;
-    }
-    for (const wl of wellsNow) {
-      const dx = px[i] - wl.x;
-      const dy = py[i] - wl.y;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d > wellReach * 3) continue;
-      // Smooth falloff over the reach, softened at the core so nothing
-      // collapses to a single point.
-      const f = wellF * Math.exp(-d / wellReach) * Math.min(1, d / 18);
-      const nx = dx / d;
-      const ny = dy / d;
-      if (wl.kind === 'attract') {
-        ax -= nx * f;
-        ay -= ny * f;
-        // Swallowed at the core: comes back in from a random edge, so an
-        // attractor keeps feeding instead of ending as one tight ring.
-        if (d < 28 && settings.shape === 'none' && !emitting) {
-          const e = Math.random() * 4;
-          const u = Math.random();
-          px[i] = ox[i] = e < 1 ? u * w : e < 2 ? u * w : e < 3 ? 1 : w - 1;
-          py[i] = oy[i] = e < 1 ? 1 : e < 2 ? h - 1 : u * h;
-          vx[i] = vy[i] = 0;
-          rebirth(i);
-        }
-      } else if (wl.kind === 'repel') {
-        ax += nx * f;
-        ay += ny * f;
-      } else {
-        // Vortex: mostly spin, with a little pull so particles orbit.
-        ax += (-ny - nx * 0.25) * f;
-        ay += (nx - ny * 0.25) * f;
-      }
-    }
-
-    if (tension > 0) {
-      ax += (cx - px[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
-      ay += (cy - py[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
-    }
-
-    if (kick !== 0) {
-      const dx = px[i] - cx;
-      const dy = py[i] - cy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      // Outer particles move more, so it reads as the whole field expanding.
-      const k = kick * kickBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.5));
-      ax += (dx / d) * k;
-      ay += (dy / d) * k;
-    }
-
-    if (swirl !== 0) {
-      const dx = px[i] - cx;
-      const dy = py[i] - cy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      const k = swirl * swirlBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.4));
-      ax += (-dy / d) * k;
-      ay += (dx / d) * k;
-    }
-
-    if (usePointer) {
-      const dx = px[i] - pointer.x;
-      const dy = py[i] - pointer.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < r2) {
-        const d = Math.sqrt(d2) + 0.001;
-        const f = (1 - d / radius) * force * (depthOn ? Math.max(0.1, 1 + (pz[i] * 1.5 - 0.75) * settings.depth) : 1);
-        const nx = dx / d;
-        const ny = dy / d;
-        if (pointerMode === 'repel') {
-          ax += nx * f;
-          ay += ny * f;
-        } else if (pointerMode === 'attract') {
-          ax -= nx * f * 0.6;
-          ay -= ny * f * 0.6;
-        } else {
-          // Swirl around the pointer with a slight pull inward.
-          ax += (-ny - nx * 0.25) * f;
-          ay += (nx - ny * 0.25) * f;
-        }
-      }
-    }
-
-    if (whirlK > 0) {
-      // Whirl transition: everything spins round the centre for a moment.
-      const dx = px[i] - w / 2;
-      const dy = py[i] - h / 2;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      ax += (-dy / d - (dx / d) * 0.2) * whirlK;
-      ay += (dx / d - (dy / d) * 0.2) * whirlK;
-    }
-
-    if (gathering) {
-      // Pull into a spinning orb: a spring towards the pointer plus a
-      // tangential push, so particles orbit instead of collapsing to a dot.
-      const dx = px[i] - gx;
-      const dy = py[i] - gy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d < gatherR || gatherMin > 0) {
-        const f = Math.max(gatherMin, 1 - d / gatherR) * cf * (holdImplode ? 0.55 : 1);
-        const nx = dx / d;
-        const ny = dy / d;
-        // Hold: ease off at the core. Full-field: each particle settles at its
-        // own radius (spread evenly over a disc), so the orb fills in.
-        const rest = holdGather ? 0 : gatherCore * Math.sqrt((i * 0.618034) % 1);
-        const pull = holdGather ? Math.min(1, d / gatherCore) : Math.max(-1, Math.min(1, (d - rest) / 40));
-        // Extra drag inside the well keeps the orb dense instead of a ring.
-        const spin = holdGather ? 0.3 : 0.25 * Math.min(1, rest / gatherCore + 0.2);
-        const drag = holdGather ? 0.08 : 0.12;
-        ax += (-nx * 1.2 * pull - ny * spin) * f - vx[i] * drag * f;
-        ay += (-ny * 1.2 * pull + nx * spin) * f - vy[i] * drag * f;
-      }
-    }
-
-    for (const wv of waves) {
-      const band = wv.width;
-      if (wv.kind === 'sweep') {
-        // A line across the screen pushing particles along its travel.
-        const along = wv.angle === 0 ? px[i] : py[i];
-        const off = along - wv.r;
-        if (Math.abs(off) < band) {
-          const prof = wv.soft ? Math.sin((off / band) * Math.PI) * 0.7 : 1 - Math.abs(off) / band;
-          const f = prof * wv.life * 1.6 * wv.force * wv.dir;
-          if (wv.angle === 0) ax += f;
-          else ay += f;
-        }
-        continue;
-      }
-      const dx = px[i] - wv.x;
-      const dy = py[i] - wv.y;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      const off = d - wv.r;
-      if (Math.abs(off) < band) {
-        const nx = dx / d;
-        const ny = dy / d;
-        const edge = 1 - Math.abs(off) / band;
-        let f: number;
-        // Smooth push-then-pull profile used by ripples and soft waves.
-        const wobble = Math.sin((off / band) * Math.PI);
-        if (wv.soft && wv.kind !== 'twist') {
-          let m = 1;
-          if (wv.kind === 'star') m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle))) ** 6 * 2.5;
-          f = wobble * wv.life * 0.7 * m * (wv.kind === 'implode' ? -1 : 1);
-        } else if (wv.kind === 'ripple') {
-          // Push ahead of the ring, pull behind it: particles bob as it
-          // passes and settle back near where they were.
-          f = wobble * wv.life * 0.9;
-        } else if (wv.kind === 'implode') {
-          f = -edge * wv.life * 1.4;
-        } else if (wv.kind === 'twist') {
-          const t2 = edge * wv.life * 1.6 * wv.force * wv.dir;
-          ax += -ny * t2;
-          ay += nx * t2;
-          continue;
-        } else if (wv.kind === 'star') {
-          // Six spokes: only push where the angle lines up with one.
-          const m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle)));
-          f = edge * wv.life * 3 * m ** 6;
-        } else {
-          f = edge * wv.life * 2.2;
-        }
-        f *= wv.force;
-        ax += nx * f;
-        ay += ny * f;
-      }
-    }
-
-    if (rest[i]) {
-      // Stuck or resting on a pile: stays put until something pushes harder
-      // than gravity (a blast, a wave, the pointer).
-      const ey = ay - gravNow * 0.05;
-      if (sticky && blastK === 0 && ax * ax + ey * ey < restHold) {
-        vx[i] = vy[i] = 0;
-        ox[i] = px[i];
-        oy[i] = py[i];
-        continue;
-      }
-      rest[i] = 0;
-    }
-    // Launched particles coast: friction eases in over their first second,
-    // so Launch speed carries them visibly before the field takes over.
-    let dmp = damp;
-    if (coast && age[i] < 62) dmp = 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30));
-    vx[i] = (vx[i] + ax * dt) * Math.pow(dmp, dt);
-    vy[i] = (vy[i] + ay * dt) * Math.pow(dmp, dt);
-    ox[i] = px[i];
-    oy[i] = py[i];
-    const zs = depthOn ? depthK(0.35 + pz[i], settings.depth) : 1;
-    px[i] += vx[i] * speedNow * zs * dt;
-    py[i] += vy[i] * speedNow * zs * dt;
-
-    if (hitW !== 'none') {
-      let hit = 0;
-      let hnx = 0;
-      let hny = -1;
-      // The floor (a bowl curves up to the sides), with piles on top.
-      let fy = floorY;
-      if (bowlD) {
-        const u = (px[i] / w) * 2 - 1;
-        fy = floorY - bowlD * u * u;
-        const sl = (-bowlD * 2 * u * 2) / w;
-        const l = Math.hypot(sl, 1);
-        hnx = sl / l;
-        hny = -1 / l;
-      }
-      if (pile) {
-        const c = Math.min(pileN - 1, Math.max(0, (px[i] / pileCell) | 0));
-        const top = pileTop[c];
-        if (py[i] >= top && oy[i] <= top + pileGrain * 2) {
-          const lo = c > 0 ? pileTop[c - 1] : -1e9;
-          const ro = c < pileN - 1 ? pileTop[c + 1] : -1e9;
-          const right = ro > lo || (ro === lo && Math.random() < 0.5);
-          if (Math.max(lo, ro) - top > pileGrain * 1.5) {
-            // Rolls down the side of the heap.
-            px[i] += (right ? 1 : -1) * pileCell;
-            py[i] = top;
-            vx[i] = (right ? 1 : -1) * 0.4;
-            vy[i] = 0.3;
-          } else {
-            py[i] = oy[i] = top;
-            hit = Math.max(0, vy[i]);
-            vx[i] = vy[i] = 0;
-            rest[i] = 2;
-            pileTop[c] -= pileGrain;
-          }
-        } else if (py[i] > fy) {
-          py[i] = fy;
-          hit = hitResp(i, hnx, hny);
-        }
-      } else if (py[i] > fy) {
-        py[i] = fy;
-        hit = hitResp(i, hnx, hny);
-      }
-      // A ceiling, so nothing wraps round to below the floor.
-      if (py[i] < 0 && !emitting) {
-        py[i] = 0;
-        hit = Math.max(hit, hitResp(i, 0, 1));
-      }
-      if (hitW === 'box') {
-        if (px[i] < 0) {
-          px[i] = 0;
-          hit = Math.max(hit, hitResp(i, 1, 0));
-          hnx = 1;
-          hny = 0;
-        } else if (px[i] >= w) {
-          px[i] = w - 0.5;
-          hit = Math.max(hit, hitResp(i, -1, 0));
-          hnx = -1;
-          hny = 0;
-        }
-      }
-      if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, hnx, hny, Math.min(1.5, 0.4 + hit / 2.5));
-      if (rest[i]) continue;
-    }
-
-    if (px[i] < 0 || px[i] >= w || py[i] < 0 || py[i] >= h) {
-      const edges = settings.edges;
-      if (kid[i] && kid[i] < 3 && i >= kidFrom && i < kidTo) {
-        // Children that leave the screen are done (no wrapping back in).
-        kidDied(i);
-        continue;
-      } else if (emitting) {
-        // Emitted particles leave for good and wait to be emitted again.
-        dead[i] = 1;
-        px[i] = ox[i] = Math.min(w - 1, Math.max(0, px[i]));
-        py[i] = oy[i] = Math.min(h - 1, Math.max(0, py[i]));
-      } else if (edges === 'bounce') {
-        if (sndOn) sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
-        if (px[i] < 0 || px[i] >= w) vx[i] = -vx[i];
-        if (py[i] < 0 || py[i] >= h) vy[i] = -vy[i];
-        px[i] = Math.min(w - 0.5, Math.max(0, px[i]));
-        py[i] = Math.min(h - 0.5, Math.max(0, py[i]));
-      } else if (edges === 'enter' && flow > 0) {
-        // Come back in at an edge where the current flows inwards.
-        enterFromEdge(i);
-      } else {
-        if (sndOn && settings.sndHitFrom === 'edge') sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
-        // Wrap. The flow field tiles the screen in this mode, so there's no
-        // seam where opposing currents could trap particles.
-        px[i] = ox[i] = ((px[i] % w) + w) % w;
-        py[i] = oy[i] = ((py[i] % h) + h) % h;
-      }
-    }
-
-    if (ob) {
-      const gx = (px[i] / OB_CELL) | 0;
-      const gy = (py[i] / OB_CELL) | 0;
-      if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
-        const c = gy * ob.W + gx;
-        const d = ob.sd[c];
-        if (hitOb) {
-          // Solid: bounce, slide or stick on the edge.
-          if (d < 1.5) {
-            const nx = ob.nx[c];
-            const ny = ob.ny[c];
-            px[i] += nx * (1.5 - d);
-            py[i] += ny * (1.5 - d);
-            const hit = hitResp(i, nx, ny);
-            if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, nx, ny, Math.min(1.5, 0.4 + hit / 2.5));
-          }
-        } else if (d < obMargin) {
-          const nx = ob.nx[c];
-          const ny = ob.ny[c];
-          const near = 1 - Math.max(0, d) / obMargin;
-          // Slide: drop the part of the velocity that heads into the edge.
-          const vn = vx[i] * nx + vy[i] * ny;
-          if (vn < 0) {
-            if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
-            // Inside: bounce off the edge (k up to 2) so they keep moving round the room.
-            const k = Math.min(1, near * obF) * (settings.obsInside ? 1.8 : 1);
-            vx[i] -= vn * nx * k;
-            vy[i] -= vn * ny * k;
-          }
-          vx[i] += nx * near * near * 0.3 * obF * dt;
-          vy[i] += ny * near * near * 0.3 * obF * dt;
-          if (d < 0) {
-            const out = Math.min(-d + 1, 6 * dt);
-            px[i] += nx * out;
-            py[i] += ny * out;
-          }
-        }
-      }
-    }
-    for (let si = 0; si < stones.length; si++) {
-      const st = stones[si];
-      const dx = px[i] - st.x;
-      const dy = py[i] - st.y;
-      if (dx > st.r + OB_MARGIN || dx < -st.r - OB_MARGIN || dy > st.r + OB_MARGIN || dy < -st.r - OB_MARGIN) continue;
-      const thumbRad = st.r;
-      const thumbReach = st.r + OB_MARGIN;
-      const dd = dx * dx + dy * dy;
-      if (dd < thumbReach * thumbReach) {
-        const dist = Math.sqrt(dd) || 1;
-        const nx = dx / dist;
-        const ny = dy / dist;
-        const d = dist - thumbRad;
-        const near = 1 - Math.max(0, d) / OB_MARGIN;
-        const vn = vx[i] * nx + vy[i] * ny;
-        if (vn < 0) {
-          if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
-          const k = Math.min(1, near);
-          vx[i] -= vn * nx * k;
-          vy[i] -= vn * ny * k;
-        }
-        vx[i] += nx * near * near * 0.3 * dt;
-        vy[i] += ny * near * near * 0.3 * dt;
-        // Anything under the thumb when it lands is pushed out, not trapped.
-        if (d < 0) {
-          const out = Math.min(-d + 1, 10 * dt);
-          px[i] += nx * out;
-          py[i] += ny * out;
-        }
-      }
-    }
+    if (!cpuMove(i)) continue;
+    afterMove(i);
   }
+  if (gpuGo) {
+    const wv: number[] = [];
+    for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
+    const wl: number[] = [];
+    for (const p of wellsNow) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
+    const hop = hopKick > 0.02 && hopMax > hopMin ? hopKick * hopAmt * 1.2 : 0;
+    const moved = gpuSim.send(n, {
+      w, h, dt, t,
+      jitter: jitterNow,
+      gravX: swayF,
+      gravY: gravNow * 0.05,
+      windX, windY,
+      flowType: SIM_FLOWS[settings.flowType] ?? 2,
+      flow: flowNow,
+      flowScale: settings.flowScale,
+      tt: t * settings.flowSpeed,
+      fk: [fk.x1, fk.y1, fk.x2, fk.y2],
+      tick: tickNow,
+      homeK, homeDamp, wordScale, hop, hopMin, hopMax, hopLetters, hopIdx,
+      shiver: homeK > 0 ? wordShiver : 0,
+      ent: entK,
+      wells: wl, wellF, wellReach,
+      tension, kick, kickBand: kickBand as [number, number, number], swirl, swirlBand: swirlBand as [number, number, number],
+      ptr: [pointer.x, pointer.y, radius, force, usePointer ? (pointerMode === 'repel' ? 1 : pointerMode === 'attract' ? 2 : 3) : 0],
+      whirl: whirlK,
+      gather: [gathering ? 1 : 0, gx, gy, gatherR, gatherMin, gatherCore, holdGather ? 1 : 0, holdImplode ? 1 : 0, cf],
+      waves: wv,
+      damp,
+      speed: speedNow,
+      depth: depthOn ? settings.depth : 0,
+      place: [place.on ? 1 : 0, place.cx, place.cy, place.ox, place.oy, place.c, place.s],
+      hands: handPts.flatMap((q) => [q.x, q.y]),
+      handR, handF,
+      handMode: settings.camHands === 'attract' ? 1 : settings.camHands === 'repel' ? 2 : 3,
+      pinches: pinchPts.flatMap((q) => [q.x, q.y]),
+      sweeps: sweepPts.flatMap((q) => [q.x, q.y, q.vx, q.vy, q.r]),
+      sweepK: settings.poseSweep,
+      pulls: pullPts.flatMap((q) => [q.x, q.y, q.r, q.f]),
+      restHold: sticky && blastK === 0 ? restHold : 0,
+      swarm: !!swarm,
+      aux: gAux,
+    });
+    if (!moved) gpuSimOn = false;
+    // Alive but not given to the GPU: moved on the CPU in the first pass.
+    for (let i = 0, q = 3; i < n; i++, q += 4) if (gA[q] === 2 && !dead[i]) gA[q] = 6;
+    const sent = n;
+    // The rest of the step lands when the result is fetched: at the start of
+    // the next frame, so the CPU never waits on a GPU that's still painting.
+    // Until then the picture shows the particles where they were (one frame
+    // behind); anything that moved or removed one in between is kept.
+    simLate = () => {
+      const R = moved && gpuSim.take() ? gpuSim.R : null;
+      const m = Math.min(sent, n);
+      for (let i = 0, q = 3; i < m; i++, q += 4) {
+        const f = gA[q];
+        // Born in between (not during this pass): it moves with the next step.
+        if (f > 1.5 && f < 3.5) {
+          if (!dead[i]) gA[q] = 6;
+        } else if (f < 5.5 && dead[i]) gA[q] = 6;
+      }
+      for (let i = 0; i < m; i++) {
+        const q = i * 4;
+        const f = gA[q + 3];
+        if (f > 5.5) continue;
+        if (f > 1.5 && f < 3.5) {
+          // Born during this pass (a hit's sparks) ahead of where it has got
+          // to: the CPU step would move it this frame, so it does here too.
+          if (dead[i] || !R) continue;
+          if (cpuMove(i)) afterMove(i);
+          continue;
+        }
+        if (R) {
+          // Changed since it was sent (a tap, a reset): the move is added on
+          // top of that change. Untouched, these are all zero.
+          const dx = px[i] - gS[q], dy = py[i] - gS[q + 1];
+          const dvx = vx[i] - gS[q + 2], dvy = vy[i] - gS[q + 3];
+          if (R[q + 2] >= SIM_STAYED) {
+            // Resting and not pushed hard enough to leave: stays put, as on the CPU.
+            ox[i] = px[i];
+            oy[i] = py[i];
+            vx[i] = dvx;
+            vy[i] = dvy;
+            continue;
+          }
+          ox[i] = px[i];
+          oy[i] = py[i];
+          px[i] = R[q] + dx;
+          py[i] = R[q + 1] + dy;
+          vx[i] = R[q + 2] + dvx;
+          vy[i] = R[q + 3] + dvy;
+        } else {
+          ox[i] = px[i];
+          oy[i] = py[i];
+        }
+        rest[i] = 0;
+        afterMove(i);
+      }
+    };
+    if (!moved) simLand();
+  }
+}
+
+// The GPU step's second half, waiting for its result (see step()).
+let simLate: (() => void) | null = null;
+function simLand() {
+  const f = simLate;
+  simLate = null;
+  f?.();
 }
 
 // --- swarm: flocking and personal space -------------------------------------
@@ -7966,6 +8151,8 @@ function updateSizes() {
   const ls = settings.lifespan > 0 ? settings.lifeSize : 'none';
   const dp = settings.depth;
   const soft = dp > 0 ? settings.depthSoft : 0;
+  // With the FX's real depth of field the blur does it, not bigger dots.
+  const realDof = dofOn();
   const bands = reacting() ? settings.audioBands : 0;
   const kids = kidTo > kidFrom;
   const ks = settings.spawnSize;
@@ -7984,7 +8171,7 @@ function updateSizes() {
     }
     if (dp > 0) {
       z *= depthK(0.3 + pz[i] * 1.4, dp);
-      if (soft > 0) z *= 1 + soft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 3;
+      if (soft > 0 && !realDof) z *= 1 + soft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 3;
     }
     if (bands > 0) z *= bandSize[i % 3];
     // Children shrink away over their short life; grandchildren (smoke) swell.
@@ -8010,7 +8197,12 @@ const SUBSTANCES = new Set([...FIELD_STYLES, 'glass', 'sand']);
 const LIGHT_TINTS: Record<string, [number, number, number]> = { white: [1, 1, 1], warm: [1.08, 0.9, 0.7], cool: [0.72, 0.88, 1.12], rose: [1.1, 0.72, 0.86], mint: [0.7, 1.08, 0.88], gold: [1.12, 0.92, 0.5] };
 // Where Light & material's light was last frame (0..1, y up), for the lit spheres and surfaces.
 let lastLightP: [number, number] = [0.12, 0.92];
+// Liquid, Lava, Ferrofluid and Smoke drawn on the GPU light themselves with
+// the chosen material (the FX material pass stands aside for them).
+const FIELD_GPU = new Set(['liquid', 'lava', 'ferro', 'smoke']);
+const fieldLit = () => FIELD_GPU.has(settings.render) && !fieldGL.failed;
 const fieldR = new FieldRender();
+const fieldGL = new FieldGL();
 let substWas = '';
 let substLast = 0;
 function drawSubstance(style: string, s: number, light: boolean) {
@@ -8025,15 +8217,24 @@ function drawSubstance(style: string, s: number, light: boolean) {
   if (style === 'sand') drawSand(dt);
   else {
     fieldR.soft = settings.fieldSoft;
+    fieldR.gpu = fieldGL;
+    fieldR.dpr = dpr;
+    fieldR.causticAmt = settings.causticsAmt;
     fieldR.depth = settings.depth;
     fieldR.fog = Math.min(1, settings.depthFog + macro.fog);
     fieldR.pz = pz;
     fieldR.facing = facingOn ? facing : null;
+    fieldR.touch = (pointer.active || pointer.down) && pointer.x > -1e3 ? [pointer.x, pointer.y] : null;
     // Liquid, lava and ferrofluid surfaces take Light & material's light.
     if (settings.partMaterial !== 'off' && gpuFx.ok) {
       const lc = LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white;
       fieldR.lamp = [lastLightP[0] * w, (1 - lastLightP[1]) * h, lc[0], lc[1], lc[2]];
     } else fieldR.lamp = null;
+    {
+      const on = settings.partMaterial !== 'off' && gpuFx.ok;
+      const sp = skyParams();
+      fieldR.look = { mat: on ? Math.max(0, MATERIALS.indexOf(settings.partMaterial)) : 0, relief: settings.lightRelief, rim: on ? settings.rimAmt : 0, rimC: LIGHT_TINTS[settings.rimTint] ?? LIGHT_TINTS.cool, ao: on ? settings.aoAmt : 0, sky: sp.sky === 1 ? 1 : 0, skyA: sp.skyA, skyB: sp.skyB };
+    }
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
     for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
@@ -8290,7 +8491,53 @@ const gpuFx = new GpuFx();
 const gpuFxGL = glr ? new GpuFx(glr.gl) : null;
 const glFxOn = () => glOnly && !!gpuFxGL?.ok && gfxOn();
 lensCanvas.after(gpuFx.canvas);
-const gfxOn = () => gpuFx.ok && (settings.skyMode !== 'off' || (settings.audioBurn > 0 && reacting()) || settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0 || settings.maskMode !== 'off' || settings.gfxBurn > 0 || settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
+// Real depth of field (FX blurs by depth) when 3D depth's Out of focus is on.
+const dofOn = () => gpuFx.ok && settings.depth > 0 && settings.depthSoft > 0;
+let cocBuf = new Uint8Array(0);
+let cocZ = new Float32Array(0);
+let cocTmp = new Float32Array(0);
+/** How out of focus each spot is, from the nearest particle around it, for the FX. */
+function buildCoc() {
+  const C = 14;
+  const gw = Math.max(1, Math.ceil(w / C)), gh = Math.max(1, Math.ceil(h / C));
+  const N = gw * gh;
+  if (cocZ.length !== N) {
+    cocZ = new Float32Array(N);
+    cocTmp = new Float32Array(N);
+    cocBuf = new Uint8Array(N);
+  }
+  // Each spot: the sharpest particle in it sets how soft it is, so anything in
+  // focus stays crisp; empty spots take the softest neighbour's, so an out of
+  // focus particle has room to spread.
+  cocZ.fill(2);
+  const f = settings.depthFocus;
+  for (let i = 0; i < n; i++) {
+    const x = (px[i] / C) | 0, y = (py[i] / C) | 0;
+    if (x < 0 || y < 0 || x >= gw || y >= gh) continue;
+    const o = y * gw + x;
+    const k = Math.min(1, Math.max(0, Math.abs(pz[i] - f) - 0.15) * 1.8);
+    if (k < cocZ[o]) cocZ[o] = k;
+  }
+  const r = 2;
+  for (let y = 0; y < gh; y++)
+    for (let x = 0; x < gw; x++) {
+      const o = y * gw + x;
+      let m = cocZ[o];
+      if (m > 1) {
+        m = 0;
+        for (let yy = Math.max(0, y - r); yy <= Math.min(gh - 1, y + r); yy++)
+          for (let xx = Math.max(0, x - r); xx <= Math.min(gw - 1, x + r); xx++) {
+            const v = cocZ[yy * gw + xx];
+            if (v <= 1 && v > m) m = v;
+          }
+      }
+      cocTmp[o] = m;
+    }
+  for (let i = 0; i < N; i++) cocBuf[i] = Math.round(cocTmp[i] * 255);
+  gpuFx.setCoc(cocBuf, gw, gh);
+  gpuFxGL?.setCoc(cocBuf, gw, gh);
+}
+const gfxOn = () => gpuFx.ok && (dofOn() || settings.skyMode !== 'off' || (settings.audioBurn > 0 && reacting()) || settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0 || settings.maskMode !== 'off' || settings.gfxBurn > 0 || settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
 // What the field shows right now: the GPU looks, the lens pass or the plain canvas.
 const shownCanvas = () => (!gpuFx.canvas.hidden ? gpuFx.canvas : glOnly && glr ? glr.canvas : lensCanvas.hidden ? canvas : lensCanvas);
 let gfxWave: [number, number, number] = [0.5, 0.5, -10];
@@ -8372,7 +8619,7 @@ let lightNoteT = 0;
 let burnEnv = 0;
 let burnAt = 0;
 let lightNoteX = 0;
-function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lightP' | 'relief' | 'lightC' | 'rimC' | 'rim' | 'ao' | 'shadow' | 'floor' | 'mask'> {
+function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lit' | 'lightP' | 'relief' | 'lightC' | 'rimC' | 'rim' | 'ao' | 'shadow' | 'floor' | 'mask'> {
   const S = settings;
   let lp: [number, number] = S.lightFrom === 'finger' ? [fx, fy] : S.lightFrom === 'top' ? [0.5, 1.15] : S.lightFrom === 'circle' ? [0.5 + Math.cos(t * 0.4) * 0.6, 0.5 + Math.sin(t * 0.4) * 0.6] : [0.1, 1.05];
   // Your hand (index fingertip) or face (nose) holds the light; until the camera finds it, your finger does.
@@ -8393,8 +8640,8 @@ function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'mate
   lastLightP = lp;
   // Marbles on the GPU are real spheres, already shaded from this light; the
   // material pass would emboss them a second time, so it stands aside.
-  const ownLight = S.render === 'marbles' && !!glr;
-  return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+  const ownLight = (S.render === 'marbles' && !!glr) || fieldLit();
+  return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lit: S.partMaterial !== 'off', lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: fieldLit() ? 0 : S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
 }
 // The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
 function maskSync() {
@@ -8690,7 +8937,9 @@ function gpuFrame(now: number) {
     ...skyParams(), ...lightParams(px, py, t), burn: Math.min(1, S.gfxBurn + S.audioBurn * burnEnv),
     displace: S.gfxDisplace, haze: S.gfxHaze, echo: S.gfxEcho, echoDelay: S.gfxEchoDelay, echoSpread: S.gfxEchoSpread,
     glitch: S.gfxGlitch * gfxGlitchEnv, glitchBlock: S.gfxGlitchBlock, glitchSeed: gfxGlitchSeed,
+    dof: dofOn() ? S.depthSoft : 0,
   };
+  if (dofOn()) buildCoc();
   const fxF: GpuFxFrame = { t, kick: by(S.gfxLightBy, S.gfxLightAmt), kickF: by(S.gfxFeedBy, S.gfxFeedAmt), kickL: by(S.gfxLensBy, S.gfxLensAmt), kickS: by(S.gfxSurfBy, S.gfxSurfAmt), ptr: [px, py], ptrs, wave: gfxWave };
   if (!inGL) return gpuFx.render(src, fxP, fxF);
   const pic = glFxSource();
@@ -9660,6 +9909,12 @@ function draw() {
     const lp = lit ? lastLightP : [0.12, 0.92];
     const lc = lit ? LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white : LIGHT_TINTS.white;
     glr.setLight(lp[0] * w, (1 - lp[1]) * h, lc[0], lc[1], lc[2]);
+    // Chrome and glass marbles reflect the sky when one is on, else a pale studio sky over a dark floor.
+    const sm = !lit ? 0 : settings.partMaterial === 'metal' ? 1 : settings.partMaterial === 'glass' || settings.partMaterial === 'ice' ? 2 : 0;
+    if (sm) {
+      const sp = skyParams();
+      glr.setSphere(sm, sp.sky === 1 ? sp.skyA : [0.85, 0.88, 0.95], sp.sky === 1 ? sp.skyB : [0.12, 0.11, 0.1]);
+    } else glr.setSphere(0, [1, 1, 1], [0, 0, 0]);
     glr.flush(ctx, w, h);
   }
   glTake2d(glBlend());
@@ -10348,8 +10603,11 @@ function frame(now: number) {
     const held = now < stutterUntil;
     const t0 = performance.now();
     const bare = arranging && outlineOnly && settings.shape !== 'none';
-    if (!held && !bare && !linkRun.out.freeze) step(dt);
+    const stepped = !held && !bare && !linkRun.out.freeze;
+    if (stepped) step(dt);
+    else simLand();
     const t1 = performance.now();
+    if (stepped) simNote(t1 - t0);
     if (bare) {
       glSetOnly(false);
       drawOutline();
@@ -11678,7 +11936,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Hold 1–8 and scroll, swipe or move the mouse to turn knob A–H. Tap the key alone to open its slider.', show: () => settings.numberKeys === 'knobs' },
 
   { kind: 'section', id: 'look', label: 'Style', tab: 'look',
-    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
     summary: () => `${label(RENDERS, settings.render)}, ${settings.count.toLocaleString()}` },
   { kind: 'select', key: 'render', label: 'Style', options: RENDERS },
   { kind: 'multi', key: 'mixStyles', label: 'Mix of', options: MIXABLE, show: () => settings.render === 'mixed' },
@@ -11702,6 +11960,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Scenes you save or share remember the screen they were made on. Opened on a smaller or bigger one, count, size and pixel distances are fitted to it. 100% fits as measured, 0% keeps the scene as saved; drag to fine-tune the scene that’s open.', show: () => settings.adaptScreen },
   { kind: 'range', key: 'trail', label: 'Trails', min: 0, max: 1, step: 0.01, format: pct },
   { kind: 'range', key: 'motionBlur', label: 'Motion blur', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !!glr && MOTION_BLUR.has(settings.render) },
+  { kind: 'range', key: 'causticsAmt', label: 'Caustics', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.render === 'liquid' && !fieldGL.failed },
   { kind: 'select', key: 'bokehShape', label: 'Bokeh shape', options: [['round', 'Round'], ['hex', 'Hexagon'], ['heart', 'Heart'], ['star', 'Star']], show: () => settings.render === 'bokeh' || (settings.render === 'mixed' && settings.mixStyles.includes('bokeh')) },
   { kind: 'toggle', key: 'glow', label: 'Additive glow' },
   { kind: 'range', key: 'linkDist', label: 'Link distance', min: 20, max: 160, step: 5, format: (v) => `${v}px`, show: () => settings.render === 'links' },
@@ -11734,30 +11993,6 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'hueShift', label: 'Hue shift', min: -180, max: 180, step: 1, format: (v) => (v ? `${v > 0 ? '+' : ''}${Math.round(v)}°` : 'off') },
   { kind: 'select', key: 'colorBy', label: 'Colour by', options: COLOR_BY },
 
-  { kind: 'section', id: 'lens', label: 'Lens', tab: 'look', about: 'Reshape the whole picture: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more.',
-    lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
-    power: { on: () => settings.audioKaleido > 0 || settings.audioKaleidoDrop || lensOn(),
-      off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
-    summary: () => [settings.audioKaleido > 0 ? `kaleidoscope ×${settings.audioKaleido}` : settings.audioKaleidoDrop ? 'kaleidoscope on drops' : '', settings.lensMirror !== 'off' ? 'mirror' : '', settings.lensTiles >= 2 ? `tiles ${settings.lensTiles}×${settings.lensTiles}` : '', settings.lensZoom > 0 ? 'infinite zoom' : '', settings.lensSplit > 0 ? 'colour split' : '', settings.lensGlitch > 0 ? 'glitch' : '', settings.lensDots > 0 ? 'LED dots' : '', ...LENS_MORE.filter(([k]) => settings[k] > 0).map(([, n]) => n.toLowerCase())].filter(Boolean).join(' · ') || 'off' },
-  { kind: 'mixgrid', which: 'lens' },
-  { kind: 'note', text: 'These live in FX now: Lenses (Kaleido, Mirror, Repeat, Infinite zoom, Whirlpool, Wave, Fan, Shatter, Shockwave for ripples), Light (Colour split, Bloom for glow), Glitch, Surface (LED wall, CRT) and Echo frames. Lens is kept for browsers without FX; its older effects show here only when a scene uses them.', show: () => gpuFx.ok },
-  { kind: 'range', key: 'audioKaleido', label: 'Kaleidoscope', min: 0, max: 8, step: 2, format: (v) => (v === 0 ? 'off' : `${v} sides`), show: () => !gpuFx.ok || settings.audioKaleido > 0 },
-  { kind: 'toggle', key: 'audioKaleidoDrop', label: 'Kaleidoscope for 2 bars at each drop (music)', show: () => settings.audioKaleido === 0 },
-  { kind: 'select', key: 'lensMirror', label: 'Mirror', options: [['off', 'Off'], ['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']], show: () => !gpuFx.ok || settings.lensMirror !== 'off' },
-  { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`), show: () => !gpuFx.ok || settings.lensTiles >= 2 },
-  { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensZoom > 0 },
-  { kind: 'range', key: 'lensSplit', label: 'Colour split', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensSplit > 0 },
-  { kind: 'range', key: 'lensGlitch', label: 'Glitch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensGlitch > 0 },
-  { kind: 'range', key: 'lensDots', label: 'LED dots', min: 0, max: 24, step: 1, format: (v) => (v === 0 ? 'off' : `${v}px`), show: () => !gpuFx.ok || settings.lensDots > 0 },
-  { kind: 'sub', label: 'Twists and warps', show: () => !gpuFx.ok || LENS_MORE.slice(0, 4).some(([k]) => settings[k] > 0) },
-  ...LENS_MORE.slice(0, 4).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
-  { kind: 'sub', label: 'Breaking it up' },
-  ...LENS_MORE.slice(4, 6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: key === 'lensShatter' ? () => !gpuFx.ok || settings.lensShatter > 0 : undefined })),
-  { kind: 'sub', label: 'Light', show: () => !gpuFx.ok || LENS_MORE.slice(6).some(([k]) => settings[k] > 0) },
-  ...LENS_MORE.slice(6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
-  { kind: 'sub', label: 'Music' },
-  { kind: 'range', key: 'lensMusic', label: 'Music drives', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
-  { kind: 'note', text: 'They stack, in this order. With music (Music drives): the zoom surges on kicks, the kaleidoscope turns with the bass and reverses at a drop (two extra sides for two bars), tiles step 2 → 3 → 4 every few bars, the mirror swaps at each drop, dots swell and colours split on the kick, the glitch fires on beats. The twirl spins and winds tighter on kicks, waves swell with the bass, a ripple goes out on each kick, shards burst at a drop, echoes flash and the glow breathes. Without music they drift by themselves. Every one can go on a knob (Field knobs & gestures).' },
 
   // FX: GPU looks over the finished frame (gpufx.ts).
   { kind: 'section', id: 'gfxlooks', label: 'FX looks', tab: 'fx',
@@ -11814,6 +12049,29 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSlices', label: 'Slices', min: 3, max: 12, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'kaleido' },
   { kind: 'range', key: 'gfxSlices', label: 'Copies', min: 4, max: 12, step: 2, format: (v) => `${v / 2} × ${v / 2}`, show: () => settings.gfxLens === 'repeat' },
   { kind: 'range', key: 'gfxLensMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxLens === 'kaleido' },
+  { kind: 'section', id: 'lens', label: 'More lenses', tab: 'fx', about: 'Reshape the whole picture: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more.',
+    lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
+    power: { on: () => settings.audioKaleido > 0 || settings.audioKaleidoDrop || lensOn(),
+      off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
+    summary: () => [settings.audioKaleido > 0 ? `kaleidoscope ×${settings.audioKaleido}` : settings.audioKaleidoDrop ? 'kaleidoscope on drops' : '', settings.lensMirror !== 'off' ? 'mirror' : '', settings.lensTiles >= 2 ? `tiles ${settings.lensTiles}×${settings.lensTiles}` : '', settings.lensZoom > 0 ? 'infinite zoom' : '', settings.lensSplit > 0 ? 'colour split' : '', settings.lensGlitch > 0 ? 'glitch' : '', settings.lensDots > 0 ? 'LED dots' : '', ...LENS_MORE.filter(([k]) => settings[k] > 0).map(([, n]) => n.toLowerCase())].filter(Boolean).join(' · ') || 'off' },
+  { kind: 'mixgrid', which: 'lens', show: () => !gpuFx.ok || lensOn() },
+  { kind: 'range', key: 'audioKaleido', label: 'Kaleidoscope', min: 0, max: 8, step: 2, format: (v) => (v === 0 ? 'off' : `${v} sides`), show: () => !gpuFx.ok || settings.audioKaleido > 0 },
+  { kind: 'toggle', key: 'audioKaleidoDrop', label: 'Kaleidoscope for 2 bars at each drop (music)', show: () => settings.audioKaleido === 0 },
+  { kind: 'select', key: 'lensMirror', label: 'Mirror', options: [['off', 'Off'], ['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']], show: () => !gpuFx.ok || settings.lensMirror !== 'off' },
+  { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`), show: () => !gpuFx.ok || settings.lensTiles >= 2 },
+  { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensZoom > 0 },
+  { kind: 'range', key: 'lensSplit', label: 'Colour split', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensSplit > 0 },
+  { kind: 'range', key: 'lensGlitch', label: 'Glitch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensGlitch > 0 },
+  { kind: 'range', key: 'lensDots', label: 'LED dots', min: 0, max: 24, step: 1, format: (v) => (v === 0 ? 'off' : `${v}px`), show: () => !gpuFx.ok || settings.lensDots > 0 },
+  { kind: 'sub', label: 'Twists and warps', show: () => !gpuFx.ok || LENS_MORE.slice(0, 4).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(0, 4).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Breaking it up', show: () => !gpuFx.ok || LENS_MORE.slice(4, 6).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(4, 6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Light', show: () => !gpuFx.ok || LENS_MORE.slice(6).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Music' },
+  { kind: 'range', key: 'lensMusic', label: 'Music drives', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'note', text: 'They stack, in this order. With music (Music drives): the zoom surges on kicks, the kaleidoscope turns with the bass and reverses at a drop (two extra sides for two bars), tiles step 2 → 3 → 4 every few bars, the mirror swaps at each drop, dots swell and colours split on the kick, the glitch fires on beats. The twirl spins and winds tighter on kicks, waves swell with the bass, a ripple goes out on each kick, shards burst at a drop, echoes flash and the glow breathes. Without music they drift by themselves. Every one can go on a knob (Field knobs & gestures).' },
   { kind: 'section', id: 'gfxdisplace', label: 'Displace', tab: 'fx',
     about: 'Bright particles bend the picture around them like glass or water (Refract), and the air shimmers like heat haze.',
     lock: ['gfxDisplace', 'gfxHaze'],
@@ -13322,7 +13580,8 @@ function vjNext() {
 // clock is the music's (once a tempo is found) or a tempo you set or tap.
 // Kept apart from Settings so scenes never overwrite the set.
 type TlHow = 'xfade' | 'cut' | 'morph' | 'slow' | 'vslow' | 'drop' | 'gather' | 'implode' | 'fade' | 'flash' | 'whirl' | 'grow' | 'wipe' | 'freeze' | 'shatter';
-type TlClip = { name: string; mine?: boolean; bars: number; how: TlHow; word?: string };
+// edits: look changes kept on this one clip (a material, a light…), over its scene.
+type TlClip = { name: string; mine?: boolean; bars: number; how: TlHow; word?: string; edits?: Partial<Settings> };
 type Timeline = { words?: string; set?: string; on: boolean; clips: TlClip[]; clock: 'music' | 'tempo'; bpm: number; knobs: 'keep' | 'reset'; dropJump: boolean; ring: 'always' | 'changes' | 'hidden'; hold: boolean; held: Record<string, unknown> };
 const TL_KEY = 'particle-field:timeline';
 const TL_HOW: [TlHow, string][] = [
@@ -13934,7 +14193,26 @@ const TL_SETS: [string, TlClip[]][] = [
   ['Shapeshifter', [clip('Heartbeat', 8, 'gather'), clip('DNA', 8, 'morph'), clip('Globe', 8, 'whirl'), clip('Spirograph', 8, 'morph'), clip('Equalizer', 8, 'cut')]],
   ['Countdown', [clip('Midnight clock', 16, 'fade'), clip('Singularity', 4, 'implode'), clip('Big bang', 4, 'flash'), clip('Fireworks', 16, 'drop')]],
   ['Lullaby', [clip('Bokeh', 16, 'vslow'), clip('Fireflies', 16, 'vslow'), clip('Pond', 16, 'vslow'), clip('Starry night', 16, 'vslow'), clip('Deep space', 16, 'vslow')]],
+  // Built on the GPU surfaces, materials and lights.
+  ['Molten metal', [clip('Obsidian flow', 8, 'fade'), clip('Ferro under a lamp', 8, 'gather'), clip('Chrome ferro', 8, 'slow'), clip('Mercury pool', 8, 'morph'), clip('Chrome at dusk', 8, 'slow'), clip('Chrome beads', 4, 'shatter')]],
+  ['Glasshouse', [clip('Water glass', 8, 'fade'), clip('Caustic pool', 8, 'slow'), clip('Glass marbles', 8, 'gather'), clip('Prism glass', 8, 'whirl'), clip('Soap film', 8, 'slow'), clip('Milk swirl', 8, 'vslow')]],
+  ['Smoke and light', [clip('Backlit smoke', 8, 'fade'), clip('Sunbeams', 8, 'slow'), clip('Forest light', 8, 'morph'), clip('Lamp-lit spheres', 8, 'gather'), clip('Lit by the beat', 4, 'flash'), clip('Long exposure', 8, 'vslow')]],
+  ['Sea and shore', [clip('Beach at dusk', 8, 'fade'), clip('Undersea', 8, 'slow'), clip('Reef', 8, 'morph'), clip('Caustic pool', 8, 'wipe'), clip('Water glass', 8, 'slow'), clip('Open ocean', 16, 'vslow')]],
+  ['Print shop', [clip('Ink sketchbook', 8, 'fade'), clip('Woodblock', 8, 'wipe'), clip('Riso poster', 8, 'wipe'), clip('Cut-out heart', 4, 'gather'), clip('Clay figures', 8, 'morph'), clip('Light through words', 8, 'slow')]],
+  ['City night', [clip('Hexagon city lights', 8, 'fade'), clip('Speed blur', 4, 'cut'), clip('Miniature city', 8, 'morph'), clip('Neon sign', 4, 'flash'), clip('Long exposure', 8, 'slow'), clip('Chrome at dusk', 8, 'vslow')]],
 ];
+// The Sets tab's families. Stories tell one thing from start to end; the
+// rest are mixes to play under music.
+const TL_FAMS: [string, string][] = [['stories', 'Stories'], ['light', 'Light & material'], ['chill', 'Chill'], ['club', 'Club'], ['nature', 'Nature'], ['signs', 'Shapes & signs']];
+const TL_FAM_OF: Record<string, string> = {};
+for (const [fam, names] of [
+  ['stories', 'Seed to tree, Big bang, Day to night, Storm, Rain to ocean, Life of a star, Murmuration, Sea and shore'],
+  ['light', 'Molten metal, Glasshouse, Smoke and light, Print shop, City night'],
+  ['chill', 'Chill, Lullaby, Garden, Journey'],
+  ['club', 'Club, Hip hop, Countdown, Every transition'],
+  ['nature', 'Four elements, Fire and ice, Swarms'],
+  ['signs', 'Signal, Sacred geometry, Shapeshifter, Ink and paper'],
+]) for (const n of names.split(', ')) TL_FAM_OF[n] = fam;
 // Word story: your words one at a time, each in its own lettering, with a
 // short abstract scene between them.
 const WORD_SCENES = ['Neon sign', 'Marquee', 'Glyph word', 'Breathing word', 'Dot matrix', 'Smoke writing'];
@@ -14049,7 +14327,8 @@ function tlGo(i: number) {
     const c = tl.clips[j];
     const base = tlScene(c);
     if (!base) continue;
-    const p: Partial<Settings> = c.word ? { ...base, shape: 'text', shapeText: c.word, shapeCycle: 0 } : base;
+    const look = c.edits ? { ...base, ...c.edits } : base;
+    const p: Partial<Settings> = c.word ? { ...look, shape: 'text', shapeText: c.word, shapeCycle: 0 } : look;
     tlIdx = j;
     tlQueued = -1;
     tlBarsIn = 0;
@@ -14492,7 +14771,38 @@ let tlView: TlView = readJson<TlView>(TL_VIEW_KEY, 'play');
 let tlOpen = -1; // the row open in Edit
 let tlHolding = false; // Hold: stay on this scene until you let go
 const tlShort = (h: TlHow) => (TL_HOW.find(([k]) => k === h)?.[1] ?? h).replace(/ \(.*\)$/, '').replace(' through black', '').replace(' & burst', '');
-const TL_STORIES = new Set(['Seed to tree', 'Big bang', 'Day to night', 'Storm', 'Rain to ocean', 'Life of a star', 'Murmuration']);
+const TL_STORIES = new Set(['Seed to tree', 'Big bang', 'Day to night', 'Storm', 'Rain to ocean', 'Life of a star', 'Murmuration', 'Sea and shore', 'Molten metal', 'Smoke and light']);
+// Your own sets (saved from Edit) and the ★ Saved ones.
+type TlSet = { name: string; clips: TlClip[] };
+const TL_MINE_KEY = 'particle-field:tl-mysets';
+const TL_FAV_KEY = 'particle-field:tl-favsets';
+let tlMine = readJson<TlSet[]>(TL_MINE_KEY, []);
+let tlFavs = new Set(readJson<string[]>(TL_FAV_KEY, []));
+let tlRail = '';
+let tlLookCheck: (() => void) | null = null;
+refreshers.push(() => tlLookCheck?.());
+// A set's length in minutes at the tempo it plays to now.
+const tlMinutes = (clips: TlClip[]) => {
+  const bpm = tl.clock === 'music' && reacting() && audio.levels.bpm > 0 ? audio.levels.bpm : tl.bpm;
+  const m = (clips.reduce((a, c) => a + c.bars, 0) * 240) / bpm / 60;
+  return m < 1 ? '<1 min' : `${Math.round(m)} min`;
+};
+// What you changed on the scene playing (it set something else): the
+// settings a clip can keep as its own look.
+function tlSceneEdits(): Partial<Settings> {
+  if (!sceneBase) return {};
+  const S = withBases(settings) as unknown as Record<string, unknown>;
+  const B = sceneBase as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(DEFAULTS)) {
+    if (SCENE_IGNORE.has(k) || TL_NO_HOLD.has(k) || k.startsWith('lens') || k === 'knobsScene') continue;
+    const a = S[k];
+    const b = B[k];
+    if (a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6) || (typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b))) continue;
+    out[k] = a;
+  }
+  return out as Partial<Settings>;
+}
 
 function renderTimeline() {
   const box = document.createElement('div');
@@ -14636,7 +14946,7 @@ function renderTimeline() {
         draw();
       });
       name.setAttribute('aria-expanded', String(k === tlOpen));
-      name.append(mk('span', 'nm', clipName(c)), mk('i', 'tag', tlShort(c.how)), mk('i', 'tag n', String(c.bars)));
+      name.append(mk('span', 'nm', clipName(c)), ...(c.edits ? [mk('i', 'tag look', 'own look')] : []), mk('i', 'tag', tlShort(c.how)), mk('i', 'tag n', String(c.bars)));
       top.append(grip, name);
       row.append(top);
       grip.addEventListener('pointerdown', (e) => dragRow(e, k, row));
@@ -14668,8 +14978,39 @@ function renderTimeline() {
           r.append(w);
           return r;
         };
+        // Its own look: what you changed while it plays (a material, a
+        // light…) stays on this clip only.
+        const lookRow = mk('div', 'tl-look');
+        const mine = tl.on && k === tlIdx ? tlSceneEdits() : {};
+        const nMine = Object.keys(mine).length;
+        const nKept = Object.keys(c.edits ?? {}).length;
+        if (nMine) {
+          const keep = btn(`Keep my changes here (${nMine})`, '', () => {
+            const now = tlSceneEdits();
+            c.edits = { ...(c.edits ?? {}), ...now };
+            // Kept on this clip, not held over the rest of the set.
+            for (const key of Object.keys(now)) delete tl.held[key];
+            // It is this clip's look now, not a change to it.
+            if (sceneBase) Object.assign(sceneBase, now);
+            tlChips?.();
+            tlSave();
+            showToast(`${c.name} keeps this look in the set`);
+          });
+          keep.title = Object.entries(mine).map(([key, v]) => heldLabel(key, v)).join(', ');
+          lookRow.append(keep);
+        }
+        if (nKept) {
+          const clear = btn('Back to the scene’s look', '', () => {
+            delete c.edits;
+            tlSave();
+          });
+          clear.title = Object.entries(c.edits!).map(([key, v]) => heldLabel(key, v)).join(', ');
+          lookRow.append(clear);
+        }
+        lookRow.append(mk('span', 'tl-hint', nKept ? `Own look: ${Object.entries(c.edits!).slice(0, 3).map(([key, v]) => heldLabel(key, v)).join(', ')}${nKept > 3 ? ` and ${nKept - 3} more` : ''}` : tl.on && k === tlIdx ? (nMine ? '' : 'Change its look (material, light, colour…) and keep it here.') : 'Play it to give it its own look.'));
         body.append(
           acts,
+          lookRow,
           chipRow('Bars', TL_BARS.map((b) => [String(b), String(b)]), String(c.bars), (v) => {
             c.bars = Number(v);
             tlSave();
@@ -14752,6 +15093,56 @@ function renderTimeline() {
   });
   add.append(addThis, pick);
 
+  // Save the set to My sets under a name (the same name saves over it).
+  const saveRow = mk('div', 'tl-saverow');
+  const setName = mk('input', 'tl-words');
+  setName.type = 'text';
+  setName.maxLength = 40;
+  setName.placeholder = 'Name this set';
+  setName.setAttribute('aria-label', 'Set name');
+  setName.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') saveSet();
+  });
+  const delSet = btn('Delete', 'rm', () => {
+    const name = tl.set ?? '';
+    const i = tlMine.findIndex((m) => m.name === name);
+    if (i < 0) return;
+    const gone = tlMine.splice(i, 1)[0];
+    writeJson(TL_MINE_KEY, tlMine);
+    tl.set = undefined;
+    tlSave();
+    showToast(`Deleted ${gone.name} from My sets`, ['Undo', () => {
+      tlMine.splice(i, 0, gone);
+      writeJson(TL_MINE_KEY, tlMine);
+      tl.set = gone.name;
+      tlSave();
+    }]);
+  });
+  const saveSet = () => {
+    if (!tl.clips.length) return showToast('Add some scenes first');
+    let name = setName.value.trim() || tl.set || `My set ${tlMine.length + 1}`;
+    // A built-in set's name: saved as your own version of it.
+    if (TL_SETS.some(([n]) => n === name)) name = `${name} (mine)`;
+    const clips = tl.clips.map((c) => ({ ...c }));
+    const had = tlMine.find((m) => m.name === name);
+    if (had) had.clips = clips;
+    else tlMine.push({ name, clips });
+    writeJson(TL_MINE_KEY, tlMine);
+    tl.set = name;
+    tlRail = 'mine';
+    tlSave();
+    showToast(had ? `Saved over ${name}` : `Saved to My sets as ${name}`);
+  };
+  saveRow.append(setName, btn('Save set', '', saveSet), delSet);
+  const drawSave = () => {
+    const mineSet = tlMine.some((m) => m.name === tl.set);
+    if (document.activeElement !== setName) setName.value = mineSet ? tl.set! : '';
+    setName.placeholder = tl.set && !mineSet ? `${tl.set} (mine)` : 'Name this set';
+    delSet.hidden = !mineSet;
+    saveRow.hidden = !tl.clips.length;
+  };
+
   // Tempo and options fold away under the list.
   const fold = (title: string, summary: () => string) => {
     const d = mk('details', 'tl-fold');
@@ -14776,25 +15167,23 @@ function renderTimeline() {
     tlSave(false);
     tempoF.sync();
   }));
-  const tempo = mk('div', 'tl-tempo');
-  const bpmIn = mk('input');
-  bpmIn.type = 'number';
-  bpmIn.min = '50';
-  bpmIn.max = '200';
-  bpmIn.value = String(tl.bpm);
-  bpmIn.setAttribute('aria-label', 'Tempo in BPM');
-  bpmIn.addEventListener('change', () => {
-    tl.bpm = Math.max(50, Math.min(200, Number(bpmIn.value) || 120));
+  // The tempo: the standard slider, with Tap beside it.
+  const tempo = mk('div', 'tl-tempo std-fill');
+  const bpmCtl = { kind: 'range', key: 'tlBpm', label: 'Tempo', min: 50, max: 200, step: 1, format: (v: number) => `${Math.round(v)} BPM` } as unknown as Extract<Control, { kind: 'range' }>;
+  const bpmRow = stdRange(bpmCtl, valSrc(() => tl.bpm, (v) => {
+    tl.bpm = Math.max(50, Math.min(200, Math.round(Number(v)) || 120));
     tlSave(false);
     tempoF.sync();
-  });
-  const tap = btn('Tap', '', tapTempo);
+    bpmRow.update();
+  }), () => 120);
+  bpmRow.update();
+  const tap = btn('Tap', 'tl-tap', tapTempo);
   tap.title = 'Tap along with the beat, starting on beat 1 (T)';
   tapSyncs.push(() => {
-    bpmIn.value = String(tl.bpm);
+    bpmRow.update();
     tempoF.sync();
   });
-  tempo.append(mk('span', 'name', 'Tempo'), bpmIn, mk('span', '', 'BPM'), tap);
+  tempo.append(bpmRow.el, tap);
   tempoF.d.append(tempo);
 
   const optF = fold('Options', () => [tl.hold ? 'hold tweaks' : '', tl.ring === 'hidden' ? 'no ring' : tl.ring === 'always' ? 'ring always' : 'ring at changes', tl.dropJump ? 'jump on drops' : ''].filter(Boolean).join(' · '));
@@ -14857,7 +15246,7 @@ function renderTimeline() {
   });
   drop.append(cb, mk('span', 'name', 'Jump to the next scene on a drop'));
   opts.append(drop);
-  editPane.append(list, add, tempoF.d, optF.d);
+  editPane.append(list, add, saveRow, tempoF.d, optF.d);
 
   // --- Sets ---
   const loadSet = (name: string, clips: TlClip[]) => {
@@ -14873,17 +15262,43 @@ function renderTimeline() {
     changed(new Set());
     setView('play');
   };
-  const grid = mk('div', 'tl-setgrid');
-  const drawSets = () => {
-    grid.innerHTML = '';
-    for (const [n, clips] of TL_SETS) {
-      if (n === 'Word story') continue;
-      const b = btn('', 'tl-set', () => loadSet(n, clips.map((c) => ({ ...c }))));
-      b.classList.toggle('on', tl.set === n && tl.clips.length > 0);
-      b.append(mk('b', '', n), mk('span', '', `${tl.set === n && tl.on ? 'playing · ' : ''}${TL_STORIES.has(n) ? 'Story' : 'Mix'} · ${clips.length} scenes`));
-      grid.append(b);
-    }
+  // The two-layer picker the Scenes and Music pages use: families on the
+  // left, the sets in one on the right, ★ to keep a set in Saved.
+  const allSets = (): [string, TlClip[], boolean][] => [...TL_SETS.filter(([n]) => n !== 'Word story').map(([n, c]): [string, TlClip[], boolean] => [n, c, false]), ...tlMine.map((m): [string, TlClip[], boolean] => [m.name, m.clips, true])];
+  const findSet = (name: string) => allSets().find(([n]) => n === name);
+  if (!tlRail) tlRail = tlMine.some((m) => m.name === tl.set) ? 'mine' : (tl.set && TL_FAM_OF[tl.set]) || (tlFavs.size ? 'saved' : 'stories');
+  const setItem = ([n, clips, mine]: [string, TlClip[], boolean]): RailItem => {
+    const first = clips[0] ? tlScene(clips[0]) : null;
+    const kind = mine ? 'Yours' : TL_STORIES.has(n) ? 'Story' : 'Mix';
+    return { name: n, sub: `${tl.set === n && tl.on ? 'playing · ' : ''}${kind} · ${clips.length} scenes · ${tlMinutes(clips)}`, on: tl.set === n && tl.clips.length > 0, fav: tlFavs.has(n), dot: first ? sceneDot(first) : undefined };
   };
+  const picker = railPicker({
+    rail: () => [
+      ['saved', '★ Saved', allSets().filter(([n]) => tlFavs.has(n)).length],
+      ...(tlMine.length ? [['mine', 'My sets', tlMine.length] as [string, string, number]] : []),
+      ['all', 'All', allSets().length],
+      ...TL_FAMS.map(([f, l]): [string, string, number] => [f, l, TL_SETS.filter(([n]) => TL_FAM_OF[n] === f).length]),
+    ],
+    now: () => tlRail,
+    setRail: (id) => (tlRail = id),
+    items: () => {
+      const sets = allSets();
+      if (tlRail === 'saved') return sets.filter(([n]) => tlFavs.has(n)).map(setItem);
+      if (tlRail === 'mine') return sets.filter(([, , m]) => m).map(setItem);
+      return sets.filter(([n, , m]) => tlRail === 'all' || (!m && TL_FAM_OF[n] === tlRail)).map(setItem);
+    },
+    random: { skip: [] },
+    pick: (name) => {
+      const hit = findSet(name);
+      if (hit) loadSet(name, hit[1].map((c) => ({ ...c, edits: c.edits ? { ...c.edits } : undefined })));
+    },
+    fav: (name) => {
+      if (tlFavs.has(name)) tlFavs.delete(name);
+      else tlFavs.add(name);
+      writeJson(TL_FAV_KEY, [...tlFavs]);
+    },
+  });
+  const drawSets = () => picker.draw();
   const words = mk('input', 'tl-words');
   words.type = 'text';
   words.maxLength = 120;
@@ -14909,12 +15324,23 @@ function renderTimeline() {
     tlSave();
     setView('edit');
   });
-  setsPane.append(grid, mk('div', 'tl-lbl', 'Tell a word story'), wrow, empty);
+  setsPane.append(picker.el, mk('div', 'tl-lbl', 'Tell a word story'), wrow, empty);
 
   tlRedraw = () => {
     draw();
     drawPlay();
     drawSets();
+    drawSave();
+  };
+  // The open row's "Keep my changes" follows what you change elsewhere.
+  let lookSig = '';
+  tlLookCheck = () => {
+    if (!box.isConnected || tlView !== 'edit' || tlOpen < 0 || tlOpen !== tlIdx || !tl.on) return;
+    const sig = JSON.stringify(tlSceneEdits());
+    if (sig !== lookSig) {
+      lookSig = sig;
+      draw();
+    }
   };
   tlProgress = (frac) => {
     const c = tl.clips[tlIdx];
@@ -17206,9 +17632,9 @@ const FOLDER_TABS: Record<string, FTab[]> = {
   ],
   look: [
     { id: 'style', label: 'Style', secs: ['look'] },
-    { id: 'colour', label: 'Colour', secs: ['colour', 'light'] },
+    { id: 'colour', label: 'Colour', secs: ['colour'] },
+    { id: 'light', label: 'Light', secs: ['light'] },
     { id: 'depth', label: 'Depth', secs: ['depth'] },
-    { id: 'lens', label: 'Lens', secs: ['lens'] },
   ],
   motion: [
     { id: 'particles', label: 'Particles', secs: ['particles'] },
@@ -22087,7 +22513,7 @@ function toggleSong() {
   refresh();
 }
 function soundTick(dt: number) {
-  sndOn = settings.sndVol > 0;
+  sndOn = settings.sndVol > 0 && !feedQuiet;
   if (sndOn && snd && !document.hidden && !paused) {
     sndSlow = dt >= 0.2 ? sndSlow + dt : Math.max(0, sndSlow - dt * 2);
     if (sndSlow > 3) {
@@ -26903,3 +27329,47 @@ setTimeout(() => {
     idle(() => void import('./soundview.ts').catch(() => {}));
   });
 }, 1500);
+
+// Feed (experiments/particle-feed): only Shuffle and Mute. Every visit opens on
+// a new scene and a new song.
+if (FEED && !TOP_LAYER) {
+  // Touch plays the field as each scene sets it up, but only Shuffle changes
+  // the scene or the song: no swipes to scenes or vibes, no tap tempo.
+  Object.assign(settings, { swipeOne: 'none', swipeThree: 'none', tapThree: 'none', ...(settings.tapTwice === 'shuffle' ? { tapTwice: 'drop' } : {}) });
+  mountFeed(document.querySelector<HTMLElement>('.stage')!, {
+    both: () => shuffleSound(true),
+    sound: () => shuffleSound(false),
+    visuals: () => shuffle(),
+    capture: () => {
+      // A small picture of the field, the screen's shape (the list crops it).
+      const src = picture();
+      const c = document.createElement('canvas');
+      c.height = 192;
+      c.width = Math.max(1, Math.round((192 * src.width) / Math.max(1, src.height)));
+      let thumb = '';
+      try {
+        c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
+        thumb = c.toDataURL('image/jpeg', 0.72);
+      } catch {
+        // No picture: the name alone.
+      }
+      const st = styleById(settings.sndStyle.split('/')[0]);
+      return { name: st?.name ?? 'Scene', thumb, snap: { ...settings } };
+    },
+    // The kept scene and its song, at once.
+    play: (snap) => apply(snap as Partial<Settings>, false, { now: true }),
+    muted: () => feedQuiet || sndMuted(),
+    setMuted: (on) => {
+      feedQuiet = on;
+      if (!on && sndMute) {
+        sndMute = false;
+        try {
+          localStorage.removeItem(MUTE_KEY);
+        } catch {
+          // Fine without.
+        }
+      }
+    },
+  });
+  setTimeout(() => shuffleSound(true), 300);
+}

@@ -627,6 +627,7 @@ export interface Settings {
   rimTint: 'cool' | 'warm' | 'rose' | 'mint' | 'white' | 'gold';
   aoAmt: number; // packed particles shade each other
   motionBlur: number; // GPU: particles stretch along their motion
+  causticsAmt: number; // Liquid: light patterns inside it (GPU)
   bokehShape: 'round' | 'hex' | 'heart' | 'star';
   shadowAmt: number;
   floorAmt: number;
@@ -1339,6 +1340,7 @@ export const DEFAULTS: Settings = {
   rimTint: 'cool',
   aoAmt: 0,
   motionBlur: 0,
+  causticsAmt: 0,
   bokehShape: 'round',
   shadowAmt: 0,
   floorAmt: 0,

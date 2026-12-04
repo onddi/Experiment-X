@@ -59,6 +59,8 @@ in vec2 lc;
 flat in vec3 ldir;
 uniform sampler2D atlas;
 uniform vec3 lightC;
+uniform int sphMat; // 0 plain, 1 chrome, 2 glass
+uniform vec3 envTop, envBot; // what a mirror sphere reflects: the sky's top and bottom
 out vec4 col;
 void main() {
   vec4 t = texture(atlas, uv);
@@ -73,7 +75,25 @@ void main() {
     float sp = pow(max(dot(reflect(-ldir, n), vec3(0.0, 0.0, 1.0)), 0.0), 36.0);
     float edge = smoothstep(1.0, 0.86, r2);
     vec3 c = (base * (0.12 + 0.95 * dif) + sp * 0.85) * lightC + base * pow(1.0 - n.z, 3.0) * 0.25;
-    col = vec4(c, 1.0) * edge * -alpha;
+    float a = 1.0;
+    if (sphMat > 0) {
+      // A mirror ball: the world above and below it, bent round the sphere,
+      // with a crisp horizon line; glass shows it only at the rim.
+      vec3 R = reflect(vec3(0.0, 0.0, -1.0), n);
+      float y = R.y + 0.12 * R.x;
+      // Above the horizon: from the sky's glow at the horizon up to its top.
+      // Below: a dark ground that catches a little of the glow near the line.
+      vec3 skyc = mix(envBot * 1.3, envTop * 1.1, pow(clamp(y, 0.0, 1.0), 0.6)) + smoothstep(0.6, 1.0, R.y) * 0.2;
+      vec3 ground = mix(envBot, envTop, 0.4) * (0.28 + 0.45 * exp(y * 6.0)) + pow(1.0 - n.z, 3.0) * envBot * 0.6;
+      vec3 env = mix(ground, skyc, smoothstep(-0.03, 0.03, y));
+      float fr = 0.04 + 0.96 * pow(1.0 - n.z, 4.0);
+      if (sphMat == 1) c = env * mix(base, vec3(1.0), 0.6) * (0.75 + 0.35 * dif) + pow(sp, 3.0) * 1.2 * lightC;
+      else {
+        c = base * 0.25 + env * fr * 1.1 + pow(sp, 2.5) * 1.1 * lightC;
+        a = clamp(0.35 + fr * 0.9 + sp * 0.5, 0.0, 1.0);
+      }
+    }
+    col = vec4(c * a, a) * edge * -alpha;
     return;
   }
   col = vec4(t.rgb * tcol, t.a) * alpha;
@@ -181,6 +201,9 @@ export class GLSprites {
     this.uView = gl.getUniformLocation(this.prog, 'view')!;
     this.uLight = gl.getUniformLocation(this.prog, 'light')!;
     this.uLightC = gl.getUniformLocation(this.prog, 'lightC')!;
+    this.uSphMat = gl.getUniformLocation(this.prog, 'sphMat')!;
+    this.uEnvTop = gl.getUniformLocation(this.prog, 'envTop')!;
+    this.uEnvBot = gl.getUniformLocation(this.prog, 'envBot')!;
     const quad = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -243,6 +266,14 @@ export class GLSprites {
   private uLight!: WebGLUniformLocation;
   private uLightC!: WebGLUniformLocation;
   private lightAt: [number, number, number, number, number] = [0, 0, 1, 1, 1];
+  private uSphMat!: WebGLUniformLocation;
+  private uEnvTop!: WebGLUniformLocation;
+  private uEnvBot!: WebGLUniformLocation;
+  private env: [number, number, number, number, number, number, number] = [0, 1, 1, 1, 0.1, 0.1, 0.1];
+  /** Lit spheres' surface: 0 plain, 1 chrome, 2 glass; and what they reflect (sky top, bottom; 0..1). */
+  setSphere(mat: number, top: readonly number[], bot: readonly number[]) {
+    this.env = [mat, top[0], top[1], top[2], bot[0], bot[1], bot[2]];
+  }
   setLight(x: number, y: number, r = 1, g = 1, b = 1) {
     this.lightAt = [x, y, r, g, b];
   }
@@ -456,6 +487,9 @@ export class GLSprites {
     gl.uniform2f(this.uView, w, h);
     gl.uniform2f(this.uLight, this.lightAt[0], this.lightAt[1]);
     gl.uniform3f(this.uLightC, this.lightAt[2], this.lightAt[3], this.lightAt[4]);
+    gl.uniform1i(this.uSphMat, this.env[0]);
+    gl.uniform3f(this.uEnvTop, this.env[1], this.env[2], this.env[3]);
+    gl.uniform3f(this.uEnvBot, this.env[4], this.env[5], this.env[6]);
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     // Small particles sample the smaller copies, like the 2D canvas's smoothing.
     if (this.mipsDirty) {
