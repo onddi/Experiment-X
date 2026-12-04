@@ -36,6 +36,7 @@ export type SndTimbre = Band | Voice;
 export type SndMusic = 'free' | 'room' | 'along';
 export type SndProg = 'still' | 'calm' | 'pop' | 'drift' | 'mystic' | 'custom';
 export type BassSound = 'synth' | 'sub' | 'round' | 'upright' | 'fingered' | 'picked' | 'slap' | 'fm' | 'moog' | 'pulse' | 'acid' | 'reese' | 'wobble' | 'fuzz' | 'house' | '808' | 'dist808' | 'growl' | 'rubber' | 'deep' | 'fretless' | 'brass' | 'psy' | 'chip' | 'hoover' | 'donk' | 'neuro' | 'square' | 'juno' | 'ebm' | 'metal' | 'siren';
+import { loadAnalog, analogShape, Vco, Ladder } from './analog.ts';
 import { bandsOf } from './audio.ts';
 import { KITS, GENRES, genreById, stepHit, DRUM_ROWS, type DrumKit, type DrumRow, type Body } from './drums.ts';
 export type { DrumKit };
@@ -522,6 +523,7 @@ export interface SoundParams {
   bassShape?: [snap: number, res: number, grit: number, decay: number, width: number]; // each -1 … 1, 0 = the sound as it comes
   kitShape?: [kickTune: number, kickLen: number, snareTune: number, snap: number, hats: number, room: number]; // each -1 … 1, 0 = the kit as it comes
   crunch?: number; // 0 … 1: the drums squashed and saturated together
+  engine?: 'classic' | 'analog'; // the synth core: Web Audio's own oscillators and filters, or analog-style ones
   bassMove?: number; // 0 root only … 1 octave jumps, fifths and passing notes
   bassPattern?: 'beat' | 'hold' | 'pump' | 'walk' | 'arp' | 'offbeat';
   bassWalk?: number; // how often it steps into the next chord
@@ -798,6 +800,19 @@ export class ParticleSound {
   // While a drum hit is being made: its row, and how hard it's hit (0 … ~1.2).
   private hitRow: DrumRow | null = null;
   private hitVel = 1;
+  // The Analog engine: null until first asked for, then whether it loaded.
+  private analogOk: boolean | null = null;
+  /** Set when the Analog engine couldn't keep up and the sound fell back to Classic. */
+  engineFellBack = false;
+  /** Called once when the Analog engine falls back to Classic. */
+  onFellBack: (() => void) | null = null;
+  // The load watch: audio time against the wall clock (and the browser's own
+  // underrun count where it has one), over two-second windows.
+  private loadAt: [number, number, number] | null = null;
+  private loadStrikes = 0;
+  private get analog() {
+    return this.p.engine === 'analog' && this.analogOk === true && !this.engineFellBack;
+  }
   private drumK = 1; // a full-strength hit's level right now (Drums, and quieter under music)
   // The open hat still ringing, so a closed one can choke it.
   private openHat: { g: GainNode; t: number; end: number } | null = null;
@@ -1123,8 +1138,14 @@ export class ParticleSound {
   }
 
   set(p: SoundParams) {
+    // Picking Analog again after a fallback gives it another try.
+    if (p.engine !== 'analog') this.engineFellBack = false;
     this.p = p;
     const t = this.ctx.currentTime;
+    if (p.engine === 'analog' && this.analogOk === null) {
+      this.analogOk = false;
+      void loadAnalog(this.ctx).then((ok) => (this.analogOk = ok));
+    }
     this.crunchSet(p.crunch ?? 0);
     this.master.gain.setTargetAtTime(p.vol * 0.9, t, 0.08);
     this.wet.gain.setTargetAtTime(p.reverb * 0.8, t, 0.1);
@@ -2268,11 +2289,15 @@ export class ParticleSound {
     const decay = V.decay * (1.3 - Math.min(1, f / 1600) * 0.6) * P.length * this.lenK;
     const end = t + decay + 0.05;
     this.addVoice(end);
-    const o1 = ctx.createOscillator();
-    const o2 = ctx.createOscillator();
-    o1.type = V.type;
+    // Analog engine: drifting, band-limited oscillators for the saw, square
+    // and triangle voices (a modelled string keeps its silent pair).
+    const an = this.analog && !V.ks && analogShape(V.type);
+    const t2: OscillatorType = V.type === 'sawtooth' ? 'square' : 'sine';
+    const o1 = an ? (new Vco(ctx, V.type) as unknown as OscillatorNode) : ctx.createOscillator();
+    const o2 = an && analogShape(t2) ? (new Vco(ctx, t2) as unknown as OscillatorNode) : ctx.createOscillator();
+    if (!an) o1.type = V.type;
     o1.frequency.value = f;
-    o2.type = V.type === 'sawtooth' ? 'square' : 'sine';
+    if (o2 instanceof OscillatorNode) o2.type = t2;
     o2.frequency.value = f * V.ratio;
     const bend = (V.bend ?? 0) + (o?.bend ?? 0);
     if (bend) {
@@ -2365,13 +2390,16 @@ export class ParticleSound {
       out = out.connect(ws);
     }
     if (V.sweep) {
-      const lp = ctx.createBiquadFilter();
-      lp.type = 'lowpass';
+      const ld = an ? new Ladder(ctx, 2, 1, 0.75) : null;
+      const lp = ld ?? ctx.createBiquadFilter();
+      if (!ld) (lp as BiquadFilterNode).type = 'lowpass';
       lp.Q.value = 1.2;
       lp.frequency.setValueAtTime(V.sweep[0], t);
       lp.frequency.exponentialRampToValueAtTime(V.sweep[1], t + decay * 0.6);
-      out.connect(lp);
-      out = lp;
+      ld?.stop(end + 0.1);
+      const node = ld ? ld.node : (lp as BiquadFilterNode);
+      out.connect(node);
+      out = node;
     }
     if (V.formant) {
       // A body: some of the sound through a resonant band (a vowel, a horn).
@@ -3338,6 +3366,13 @@ export class ParticleSound {
       });
     } else
       for (const [type, ratio, cents, gain, pan] of B.osc) {
+        if (this.analog && analogShape(type)) {
+          // Analog engine: a drifting, band-limited oscillator instead.
+          const v = new Vco(ctx, type, 2 + (B.drift ?? 0) * 0.5);
+          pitch(v.frequency, ratio);
+          wire(v as unknown as OscillatorNode, cents, gain, pan);
+          continue;
+        }
         const o = ctx.createOscillator();
         o.type = type;
         pitch(o.frequency, ratio);
@@ -3382,7 +3417,7 @@ export class ParticleSound {
       mg.gain.setValueAtTime(f * idx * (0.6 + vel * 0.6), t);
       mg.gain.setTargetAtTime(f * idx * 0.12, t, dec);
       m.connect(mg);
-      for (const o of voices) if (o instanceof OscillatorNode) mg.connect(o.frequency);
+      for (const o of voices) if (!(o instanceof AudioBufferSourceNode)) mg.connect((o as OscillatorNode).frequency);
       nodes.push(m);
     }
     let pre: AudioNode = mix;
@@ -3395,9 +3430,18 @@ export class ParticleSound {
     // The filter: snaps open with the note (harder when played harder) and closes.
     const cut = Math.min(12000, B.cut * Math.sqrt(f / 55) * (1 + this.energy * B.open) * 2 ** (this.p.bassTone * 1.5) * (1 + (0.4 + 0.4 * hum) * (vel - 0.7)));
     const top = Math.min(16000, cut * (1 + (B.env - 1) * (0.5 + vel * 0.6)));
-    const filters: BiquadFilterNode[] = [];
+    const filters: { frequency: AudioParam }[] = [];
     let out: AudioNode = pre;
-    for (let k = 0; k < (B.poles === 4 ? 2 : 1); k++) {
+    if (this.analog) {
+      // Analog engine: one transistor ladder, saturating as it's pushed.
+      const ld = new Ladder(ctx, B.poles, 1 + Math.max(0, (B.drive ?? 1) - 1) * 0.3, 1.9);
+      ld.Q.value = B.q;
+      ld.frequency.setValueAtTime(top, t);
+      ld.frequency.setTargetAtTime(cut, t + 0.003, B.fdec);
+      ld.stop(end + 0.2);
+      out = out.connect(ld.node);
+      filters.push(ld);
+    } else for (let k = 0; k < (B.poles === 4 ? 2 : 1); k++) {
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
       lp.Q.value = k === 0 ? B.q : 0.7;
@@ -4281,12 +4325,37 @@ export class ParticleSound {
     return { ...P, drums: P.drums * k('drums'), bass: P.bass * k('bass'), seq: P.seq * k('seq'), pad: P.pad * k('pad'), strings: P.strings * k('strings') };
   }
 
+  /** The Analog engine costs more: if the audio keeps falling behind, go back to Classic. */
+  private watchLoad(t: number, now: number) {
+    const under = (this.ctx as unknown as { playbackStats?: { underrunDuration?: number } }).playbackStats?.underrunDuration ?? 0;
+    const a = this.loadAt;
+    if (!a) {
+      this.loadAt = [t, now, under];
+      return;
+    }
+    const wall = (now - a[1]) / 1000;
+    if (wall < 2) return;
+    this.loadAt = [t, now, under];
+    // A long gap is a hidden tab or a paused page, not load.
+    if (wall > 4) return;
+    const behind = (t - a[0]) / wall < 0.9 || under - a[2] > 0.04;
+    this.loadStrikes = behind ? this.loadStrikes + 1 : Math.max(0, this.loadStrikes - 1);
+    if (this.loadStrikes >= 3) {
+      this.engineFellBack = true;
+      this.loadAt = null;
+      this.loadStrikes = 0;
+      this.onFellBack?.();
+    }
+  }
+
   frame(F: SoundFrame) {
     // Song mode: this section's mix of the layers.
     const P = this.songFrom >= 0 ? this.songMix(this.p) : this.p;
     if (this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
     const now = performance.now();
+    if (this.analog) this.watchLoad(t, now);
+    else this.loadAt = null;
     this.tokens = Math.min(NOTE_RATE, this.tokens + F.dt * NOTE_RATE);
     const { w, h } = F;
     // With music: leave room for the kick (notes duck under it).

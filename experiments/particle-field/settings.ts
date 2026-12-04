@@ -306,6 +306,7 @@ export interface Settings {
   sndUnisonAmt: number;
   sndWaveAmt: number;
   sndHumanAmt: number;
+  sndEngine: 'classic' | 'analog'; // the synth core (sound.ts / analog.ts)
   sndVerb: 'classic' | 'room' | 'hall' | 'plate'; // the reverb's kind (Reverb sets how much)
   sndSongVary: number; // Song mode: how much each section changes the beat and the picture (0 = only the mix)
   sndSeqStyle: 'chord' | 'strum' | 'up' | 'down' | 'bounce' | 'random';
@@ -1028,6 +1029,7 @@ export const DEFAULTS: Settings = {
   sndUnisonAmt: 0,
   sndWaveAmt: 0,
   sndHumanAmt: 0,
+  sndEngine: 'classic',
   sndVerb: 'classic',
   sndSeqStyle: 'chord',
   sndSeqVary: 0,
