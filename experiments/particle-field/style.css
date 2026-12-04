@@ -3372,3 +3372,11 @@ html:has(body.see-through) { color-scheme: normal; }
 .move-groups { margin: 0; }
 .move-groups button { position: relative; padding: 0 4px; }
 .move-groups button.live::after { content: ''; position: absolute; top: 5px; right: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.moves-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-top: 4px; }
+.moves-lbl[hidden] { display: none; }
+.moves-on { display: flex; flex-direction: column; gap: 6px; }
+.move-row { display: flex; align-items: center; gap: 8px; }
+.move-row .move-name { width: 84px; flex: none; display: flex; flex-direction: column; line-height: 1.25; }
+.move-row .move-name b { font-size: 13px; }
+.move-row .move-name small { font-size: 11px; color: var(--muted); }
+.move-row > .row { flex: 1; min-width: 0; margin: 0; }

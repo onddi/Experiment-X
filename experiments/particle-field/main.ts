@@ -12230,11 +12230,11 @@ const CONTROLS: Control[] = [
   { kind: 'knobsmore' },
   { kind: 'note', text: 'Knobs A–E (and any you add) sit along the bottom of the field, left to right: slide a thumb up or right over one to turn it up (down or left turns it down), or hover the bottom edge to see them all. With a mouse: wheel = A, ⇧⌘ + wheel = B, ⇧⌥ + wheel = C, ⇧ + wheel = D, ⌥ + wheel = E (Ctrl or Alt on Windows).' },
   { kind: 'section', id: 'anim', label: 'Moving settings', tab: 'presets',
-    about: 'Settings that move by themselves in time with the music: a ready-made move, snapshots of the whole scene, or a swing or keyframes on one knob.',
+    about: 'Settings that move by themselves in time with the music: ready-made moves (several at once add up), snapshots of the whole scene, or a swing or keyframes on one knob.',
     summary: () => {
       const n = Object.keys(parseAnim(settings.anim)).length;
-      const mv = moveLive();
-      return [mv ? MOVES.find((x) => x.id === mv.id)?.name ?? '' : '', snapDraft.playing ? `${snapDraft.snaps.length} snapshots` : '', n ? `${n} moving` : 'none'].filter(Boolean).join(' · ');
+      const mv = movesOn();
+      return [mv.length === 1 ? moveName(mv[0][0]) : mv.length ? `${mv.length} moves` : '', snapDraft.playing ? `${snapDraft.snaps.length} snapshots` : '', n ? `${n} moving` : 'none'].filter(Boolean).join(' · ');
     } },
   { kind: 'sub', label: 'Moves' },
   { kind: 'animmoves' },
@@ -19195,7 +19195,7 @@ const DECK_WITH_CARD = new Set<string>(['obsShow', 'obsPlace', 'showWells']);
 // Deck filters (Colour, Light, …): the picked ones, and every setting in them.
 const ovLens = new Set<string>();
 // 'moving' is the Animated chip: every setting with a swing or keyframes.
-const lensKeys = () => new Set([...LENSES.filter(([id]) => ovLens.has(id)).flatMap(([, , keys]) => keys), ...(ovLens.has('moving') ? Object.keys(animMap()) : [])]);
+const lensKeys = () => new Set([...LENSES.filter(([id]) => ovLens.has(id)).flatMap(([, , keys]) => keys), ...(ovLens.has('moving') ? [...Object.keys(animMap()), ...Object.keys(moveTracks())] : [])]);
 function rackPlanOf(src: RackSrc) {
   const base = src.base ?? (DEFAULTS as unknown as Record<string, unknown>);
   const S = new Proxy({}, { get: (_, k) => src.get(k as keyof Settings) }) as Record<string, unknown>;
@@ -19835,13 +19835,14 @@ function animTick(rawMs: number) {
       else showToast('Move recorded · it loops now');
     }
   }
+  const mv = moveTracks();
   for (const k of Object.keys(animBase)) {
-    if (map[k] || animRec?.live.has(k)) continue;
+    if (map[k] || mv[k] || animRec?.live.has(k)) continue;
     if (Math.abs(S[k] - animWrote[k]) < 1e-9) S[k] = animBase[k];
     delete animBase[k];
     delete animWrote[k];
   }
-  for (const k in map) {
+  for (const k of new Set([...Object.keys(map), ...Object.keys(mv)])) {
     if (animRec?.live.has(k)) continue;
     const c = rangeCtl(k);
     const cur = S[k];
@@ -19849,7 +19850,10 @@ function animTick(rawMs: number) {
     if (!(k in animWrote) || Math.abs(cur - animWrote[k]) > 1e-9) animBase[k] = cur;
     const base = animBase[k];
     const span = c.max - c.min;
-    let v = animFrozen ? base : base + animOffset(map[k], animBeat) * span;
+    // Its own swing or keyframes, plus every move playing on it, added up.
+    let off = map[k] ? animOffset(map[k], animBeat) : 0;
+    for (const a of mv[k] ?? []) off += animOffset(a, animBeat);
+    let v = animFrozen ? base : base + off * span;
     if (ANIM_WRAP.has(k)) v = c.min + ((((v - c.min) % span) + span) % span);
     else v = Math.min(c.max, Math.max(c.min, v));
     if (c.step >= 1) v = Math.round(v);
@@ -21643,67 +21647,103 @@ function animSwap(was: AnimMap, now: AnimMap, back: AnimMap = {}) {
   set('anim', formatAnim(m) as never);
 }
 
-// The move playing now (one at a time), and what it wrote. A scene, a shuffle
-// or editing one of its settings by hand ends it.
-// back: what those settings did before (the scene's own moves), put back when it stops.
-let moveNow: { id: string; amount: number; wrote: AnimMap; back: AnimMap } | null = null;
-let moveAmount = 1;
+// Moves playing together: each keeps its own loops, apart from the settings'
+// own animations, and animTick adds them all on top of the knob. A setting
+// two moves share gets both.
+type MoveOn = [string, number];
+function movesOn(): MoveOn[] {
+  try {
+    const v = settings.moves ? JSON.parse(settings.moves) : [];
+    return Array.isArray(v) ? v.filter((x): x is MoveOn => Array.isArray(x) && MOVES.some((m) => m.id === x[0]) && typeof x[1] === 'number') : [];
+  } catch {
+    return [];
+  }
+}
+const setMoves = (list: MoveOn[]) => set('moves', (list.length ? JSON.stringify(list) : '') as never);
+// Each setting's move loops. Which settings a move takes depends on the scene
+// (a card switched on, a row shown), so this is worked out again every half second.
+let moveCache = { sig: '', at: 0, tracks: {} as Record<string, Anim[]> };
+function moveTracks(): Record<string, Anim[]> {
+  const now = performance.now();
+  if (settings.moves === moveCache.sig && now - moveCache.at < 500) return moveCache.tracks;
+  const tracks: Record<string, Anim[]> = {};
+  for (const [id, amount] of movesOn()) {
+    const def = MOVES.find((m) => m.id === id)!;
+    for (const [k, a] of Object.entries(moveAnims(def, amount, animUsable))) (tracks[k] ??= []).push(a);
+  }
+  moveCache = { sig: settings.moves, at: now, tracks };
+  return tracks;
+}
+const moveName = (id: string) => MOVES.find((m) => m.id === id)?.name ?? id;
 let moveGroup: MoveGroup = 'beat';
-function moveLive() {
-  if (moveNow && Object.keys(moveNow.wrote).some((k) => !sameAnim(animMap()[k], moveNow!.wrote[k]))) moveNow = null;
-  return moveNow;
-}
-function playMove(id: string | null, amount = moveAmount) {
-  const live = moveLive();
-  const was = live?.wrote ?? {};
-  const oldBack = live?.back ?? {};
-  moveNow = null;
-  const def = id ? MOVES.find((x) => x.id === id) : null;
-  const wrote = def ? moveAnims(def, amount, animUsable) : {};
-  // Settings the last move had taken and this one doesn't: theirs again.
-  const restore = Object.fromEntries(Object.entries(oldBack).filter(([k]) => !(k in wrote)));
-  const back: AnimMap = Object.fromEntries(Object.entries(oldBack).filter(([k]) => k in wrote));
-  const m = animMap();
-  for (const k of Object.keys(wrote)) if (m[k] && !(k in was) && !(k in back)) back[k] = m[k];
-  animSwap(was, wrote, restore);
-  if (def) moveNow = { id: def.id, amount, wrote, back };
-}
 function renderMoves(): HTMLElement {
   const box = document.createElement('div');
   box.className = 'anim-moves';
-  const chips = document.createElement('div');
-  chips.className = 'anim-chips';
-  const about = document.createElement('small');
-  about.className = 'anim-foot';
-  const amt = stdRange({ kind: 'range', key: 'moveAmount' as keyof Settings, label: 'Amount', min: 0.1, max: 2, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
-    valSrc(() => moveAmount, (v) => {
-      moveAmount = Number(v);
-      const mv = moveLive();
-      if (mv) playMove(mv.id, moveAmount);
-    }), () => 1);
-  // Which group of moves shows: the one playing, else the last picked.
   const tabs = document.createElement('div');
   tabs.className = 'mtabs move-groups';
   tabs.setAttribute('role', 'tablist');
+  const chips = document.createElement('div');
+  chips.className = 'anim-chips';
+  const listLbl = document.createElement('div');
+  listLbl.className = 'moves-lbl';
+  listLbl.textContent = 'Playing together';
+  const list = document.createElement('div');
+  list.className = 'moves-on';
+  const foot = document.createElement('small');
+  foot.className = 'anim-foot';
+  let listSig = '';
+  // The playing list is rebuilt only when moves come or go, not while an
+  // Amount slider drags.
+  const drawList = (on: MoveOn[]) => {
+    const sig = on.map(([id]) => id).join();
+    if (sig === listSig) return;
+    listSig = sig;
+    list.innerHTML = '';
+    for (const [id] of on) {
+      const def = MOVES.find((m) => m.id === id)!;
+      const row = document.createElement('div');
+      row.className = 'move-row';
+      const name = document.createElement('div');
+      name.className = 'move-name';
+      name.innerHTML = '<b></b><small></small>';
+      name.querySelector('b')!.textContent = def.name;
+      name.querySelector('small')!.textContent = MOVE_GROUPS.find(([g]) => g === def.group)![1];
+      name.title = def.about;
+      const amt = stdRange({ kind: 'range', key: `move-${id}` as keyof Settings, label: 'Amount', min: 0.1, max: 2, step: 0.05, format: (v) => `${Math.round(v * 100)}%` },
+        valSrc(() => movesOn().find((x) => x[0] === id)?.[1] ?? 1, (v) => setMoves(movesOn().map((x) => (x[0] === id ? [id, Number(v)] : x)))), () => 1);
+      amt.update();
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'anim-x';
+      x.textContent = '✕';
+      x.setAttribute('aria-label', `Stop ${def.name}`);
+      x.addEventListener('click', () => {
+        setMoves(movesOn().filter((m) => m[0] !== id));
+        paint();
+      });
+      row.append(name, amt.el, x);
+      list.append(row);
+    }
+  };
   const paint = () => {
-    const mv = moveLive();
-    const playing = mv && MOVES.find((x) => x.id === mv.id)?.group;
+    const on = movesOn();
+    const ids = new Set(on.map(([id]) => id));
+    const live = new Set(MOVES.filter((m) => ids.has(m.id)).map((m) => m.group));
     for (const b of tabs.querySelectorAll<HTMLButtonElement>('button')) {
-      const on = b.dataset.g === moveGroup;
-      b.classList.toggle('on', on);
-      b.classList.toggle('live', b.dataset.g === playing);
-      b.setAttribute('aria-selected', String(on));
+      const sel = b.dataset.g === moveGroup;
+      b.classList.toggle('on', sel);
+      b.classList.toggle('live', live.has(b.dataset.g as MoveGroup));
+      b.setAttribute('aria-selected', String(sel));
     }
-    for (const b of chips.querySelectorAll<HTMLButtonElement>('button')) b.hidden = MOVES.find((x) => x.id === b.dataset.id)!.group !== moveGroup;
     for (const b of chips.querySelectorAll<HTMLButtonElement>('button')) {
-      const on = b.dataset.id === mv?.id;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', String(on));
+      const def = MOVES.find((m) => m.id === b.dataset.id)!;
+      b.hidden = def.group !== moveGroup;
+      b.classList.toggle('on', ids.has(def.id));
+      b.setAttribute('aria-pressed', String(ids.has(def.id)));
     }
-    const def = mv && MOVES.find((x) => x.id === mv.id);
-    about.textContent = def ? `${def.name}: ${def.about} Drives ${Object.keys(mv!.wrote).map((k) => rangeCtl(k)!.label.replace(/ \(.*\)$/, '')).join(', ')}.` : 'One tap sets several settings moving together, in time with the music. Tap it again to stop.';
-    amt.el.hidden = !mv;
-    amt.update();
+    drawList(on);
+    listLbl.hidden = !on.length;
+    foot.textContent = on.length ? 'Tap a move to add it, tap again to take it off. Where moves share a setting they add up.' : 'Tap moves to set several settings moving together, in time with the music. Add as many as you like.';
   };
   for (const [g, label] of MOVE_GROUPS) {
     const b = document.createElement('button');
@@ -21724,20 +21764,20 @@ function renderMoves(): HTMLElement {
     b.textContent = def.name;
     b.title = def.about;
     b.addEventListener('click', () => {
-      playMove(moveLive()?.id === def.id ? null : def.id);
+      const on = movesOn();
+      setMoves(on.some((m) => m[0] === def.id) ? on.filter((m) => m[0] !== def.id) : [...on, [def.id, 1]]);
+      if (!on.some((m) => m[0] === def.id)) showToast(`${def.name}: ${def.about}`);
       paint();
     });
     chips.append(b);
   }
-  box.append(tabs, chips, amt.el, about);
-  const mv0 = moveLive();
-  if (mv0) moveGroup = MOVES.find((x) => x.id === mv0.id)?.group ?? moveGroup;
+  box.append(tabs, chips, listLbl, list, foot);
   paint();
-  let sig = '';
+  let sig = settings.moves;
   const timer = window.setInterval(() => {
     if (!box.isConnected) return clearInterval(timer);
-    if (settings.anim !== sig) {
-      sig = settings.anim;
+    if (settings.moves !== sig) {
+      sig = settings.moves;
       paint();
     }
   }, 400);
@@ -22041,7 +22081,8 @@ function renderAnimList(): HTMLElement {
     if (!keys.length) {
       const p = document.createElement('p');
       p.className = 'anim-empty';
-      p.textContent = matchMedia('(pointer: coarse)').matches ? 'Nothing is moving. Tap a knob, then Swing or Keyframes.' : 'Nothing is moving. Click ∿ on any knob (hover it), then Swing or Keyframes.';
+      const lead = movesOn().length ? 'No single setting has its own move.' : 'Nothing is moving.';
+      p.textContent = matchMedia('(pointer: coarse)').matches ? `${lead} Tap a knob, then Swing or Keyframes.` : `${lead} Click ∿ on any knob (hover it), then Swing or Keyframes.`;
       box.append(p);
       return;
     }
@@ -22085,7 +22126,10 @@ function renderAnimList(): HTMLElement {
     const stop = document.createElement('button');
     stop.type = 'button';
     stop.textContent = 'Stop all';
-    stop.addEventListener('click', () => set('anim', '' as never));
+    stop.addEventListener('click', () => {
+      set('anim', '' as never);
+      set('moves', '' as never);
+    });
     acts.append(fr, stop);
     box.append(acts);
   };
