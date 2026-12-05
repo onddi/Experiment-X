@@ -23211,8 +23211,7 @@ function pick<T>(xs: readonly T[]): T {
 // flocking, forces, obstacles, lenses and depth all come up. Everything comes
 // from the menu's own definitions and the scene list, so new settings join
 // in by themselves. A few rules keep the result readable, recent picks count
-// for less (so rare ones come up), and the screen is checked a moment later:
-// nearly blank or washed out, it quietly rolls again.
+// for less (so rare ones come up).
 type RemixCard = { id: string; keys: string[]; ctls: Map<string, Control>; power?: Power; lockKeys: string[]; donors: string[] };
 const REMIX_TABS: string[] = ['shape', 'motion', 'look', 'fx'];
 // Input modes and display helpers, not part of a look.
