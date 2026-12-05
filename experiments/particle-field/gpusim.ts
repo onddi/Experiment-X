@@ -21,6 +21,8 @@ export type SimForces = {
   windY: number;
   /** Flow: type id, strength, scale, time × flow speed, wave numbers, the clock-hand turn. */
   flowType: number;
+  /** Fractal flow: octaves, 1–6. */
+  flowOct?: number;
   flow: number;
   flowScale: number;
   tt: number;
@@ -83,7 +85,7 @@ export type SimForces = {
   aux: boolean;
 };
 
-export const SIM_FLOWS: Record<string, number> = { curl: 0, tide: 1, waves: 2, vortex: 3, wind: 4, cells: 5, rise: 6, spiral: 7, fluid: 8 };
+export const SIM_FLOWS: Record<string, number> = { curl: 0, tide: 1, waves: 2, vortex: 3, wind: 4, cells: 5, rise: 6, spiral: 7, fluid: 8, fractal: 9 };
 /** The Fluid flow's grid (fluid.ts): velocities per cell, cell size in px, wrapping or walled. */
 export type SimFluid = { W: number; H: number; cell: number; wrap: boolean; u: Float32Array; v: Float32Array; gen: number };
 export const SIM_WAVES: Record<string, number> = { shockwave: 0, ripple: 1, implode: 2, twist: 3, star: 4, sweep: 5 };
@@ -147,6 +149,7 @@ precision highp float;
 precision highp int;
 layout(location = 0) out vec4 o;
 uniform sampler2D uS, uA, uB;
+uniform int uOct;
 uniform int uSide, uFlowT, uPtrMode, uNWl, uNWv, uSwarm, uAux;
 uniform uint uFrame;
 uniform vec2 uView, uGrav, uWind;
@@ -219,6 +222,19 @@ vec2 flowAt(vec2 q){
     float ang = atan(d.y, d.x);
     float ridge = sin(2. * ang - log(r) * 2.5 * (uFScale / .005) + tt * .6);
     return vec2(-u.y * .85 + u.x * ridge * .55, u.x * .85 + u.y * ridge * .55);
+  }
+  if (uFlowT == 9) {
+    // Fractal: the same swirl at half the size, again and again (as flowShape).
+    vec2 s = vec2(0.); float nrm = 0., f = uFScale * 1.2, a = 1.;
+    for (int k = 0; k < 6; k++) {
+      if (k >= uOct) break;
+      float th = float(k) * .9, c = cos(th), sn = sin(th);
+      float X = f * (x * c + y * sn) + tt * (.6 + .3 * float(k)), Y = f * (-x * sn + y * c) - tt * .5;
+      float cX = cos(X), sX = sin(X), cY = cos(Y), sY = sin(Y);
+      s += a * vec2(cX * cY * sn - sX * sY * c, -(cX * cY * c + sX * sY * sn));
+      nrm += a; f *= 2.; a *= .55;
+    }
+    return s / nrm * 1.6;
   }
   if (uFlowT == 8) {
     // The fluid's grid, bilinear as Fluid.sample does it.
@@ -990,6 +1006,7 @@ export class GpuSim {
     gl.uniform2f(U('uGrav'), F.gravX, F.gravY);
     gl.uniform2f(U('uWind'), F.windX, F.windY);
     gl.uniform1i(U('uFlowT'), F.flowType);
+    gl.uniform1i(U('uOct'), F.flowOct ?? 4);
     gl.uniform1f(U('uFlow'), F.flow);
     gl.uniform1f(U('uFScale'), F.flowScale);
     gl.uniform1f(U('uTT'), F.tt);
