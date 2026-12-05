@@ -3500,7 +3500,11 @@ export class ParticleSound {
     if (!this.audible('bass')) return;
     // The bass note too, for the field's bass reactions (Bass moves the field).
     if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'bass', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len });
-    const B = shapeBass(BASSES[this.p.bassSound] ?? BASSES.synth, this.p.bassShape);
+    const B0 = shapeBass(BASSES[this.p.bassSound] ?? BASSES.synth, this.p.bassShape);
+    // Chip: the console's triangle is the bass, played clean. Its 4-bit steps
+    // through a bass patch's drive and fuzz broke up into a harsh buzz; the
+    // crunch stays on the drums and leads.
+    const B = this.engine === 'chip' ? { ...B0, drive: B0.drive ? Math.min(B0.drive, 1.3) : undefined, fuzz: undefined, cab: undefined } : B0;
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
     // Humanise: each note a little different, as a player's are: a touch
