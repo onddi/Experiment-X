@@ -514,7 +514,7 @@ export function engineOsc(ctx: BaseAudioContext, e: Engine, type: OscillatorType
     case 'wavetable':
       return new WtOsc(ctx, type, h);
     case 'chip':
-      return new WOsc(ctx, 'pf-chip', { shape: h.role === 'bass' ? 3 : (CHIP[type] ?? 2), level: h.role === 'bass' ? 0.8 : 1 });
+      return new WOsc(ctx, 'pf-chip', { shape: h.role === 'bass' ? 3 : (CHIP[type] ?? 2), level: h.role === 'bass' ? 1.1 : 1 });
     case 'granular': {
       const g = new WOsc(ctx, 'pf-grain', { shape: type === 'sine' || type === 'triangle' ? 2 : type === 'square' ? 1 : 0, len: h.role === 'bass' ? 0.09 : 0.06, spread: h.role === 'bass' ? 8 : 18, level: type === 'sine' || type === 'triangle' ? 2 : type === 'square' ? 1.7 : 1.1 });
       g.param('density')!.value = h.density ?? 40;
