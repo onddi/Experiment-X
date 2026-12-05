@@ -1249,7 +1249,7 @@ export class ParticleSound {
       this.analogOk = false;
       void loadEngines(this.ctx).then((ok) => (this.analogOk = ok));
     }
-    this.crunchSet(p.crunch ?? 0, p.engine === 'chip');
+    this.crunchSet(p.crunch ?? 0, p.engine);
     this.master.gain.setTargetAtTime(p.vol * 0.9 * this.lev, t, 0.08);
     this.wet.gain.setTargetAtTime(p.reverb * 0.8, t, 0.1);
     this.dry.gain.setTargetAtTime(1 - p.reverb * 0.35, t, 0.1);
@@ -2335,11 +2335,16 @@ export class ParticleSound {
 
   // Crunch: the drums together through a fast compressor and saturation, the
   // way a sampler or a hot drum bus squashes them. Rebuilt when it changes.
-  private crunchSet(c: number, chip = false) {
+  private crunchSet(c: number, e: Engine = 'classic') {
     c = Math.round(c * 20) / 20;
-    // The Chip engine crushes the drums too: a console's few bits, and some crunch.
+    // The Chip engine crushes the drums too: a console's few bits, and some
+    // crunch. The Sampler squashes them a little, as a sampler's bus does.
+    const chip = e === 'chip';
     if (chip) c = Math.max(c, 0.4);
-    const at = c + (chip ? 10 : 0);
+    // (Trimmed back down: the squash alone makes them louder.)
+    const smp = e === 'sampler' && c < 0.15;
+    if (smp) c = 0.15;
+    const at = c + (chip ? 10 : 0) + (smp ? 20 : 0);
     if (at === this.crunchAt) return;
     this.crunchAt = at;
     const ctx = this.ctx;
@@ -2363,7 +2368,7 @@ export class ParticleSound {
     lp.type = 'lowpass';
     lp.frequency.value = 16000 - c * 7000;
     const mk = ctx.createGain();
-    mk.gain.value = 1 + c * 0.35;
+    mk.gain.value = smp ? 0.55 : 1 + c * 0.35;
     let into: AudioNode = this.drumBus.connect(comp).connect(ws);
     this.crunchNodes = [comp, ws, lp, mk];
     if (chip) {
@@ -2481,11 +2486,12 @@ export class ParticleSound {
     this.addVoice(end);
     // The engine's own sources (engines.ts) for the body and its overtone; a
     // modelled string keeps its silent pair. The heavier engines (a modelled
-    // instrument, a grain cloud) make only the body: the overtone stays plain.
+    // instrument, a grain cloud, a singing voice) make only the body: the
+    // overtone stays plain.
     const t2: OscillatorType = V.type === 'sawtooth' ? 'square' : 'sine';
     const hint: VoiceHint = { role: 'lead', t, dur: decay, vel, sustained: (V.attack ?? 0) >= 0.02 || (V.fade >= 1 && V.decay >= 0.9) };
     const own = !V.ks;
-    const light = this.engine !== 'acoustic' && this.engine !== 'granular';
+    const light = this.engine !== 'acoustic' && this.engine !== 'granular' && this.engine !== 'vocal';
     const o1 = (own ? this.osc(V.type, hint) : ctx.createOscillator()) as OscillatorNode;
     const o2 = (own && light ? this.osc(t2, hint) : ctx.createOscillator()) as OscillatorNode;
     if (!own) o1.type = V.type;

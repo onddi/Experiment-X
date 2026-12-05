@@ -16,10 +16,19 @@
 //   sound (and the drum bus is crushed to match, in sound.ts).
 // - Granular: pf-grain, each note a cloud of tiny overlapping grains, sparser
 //   or denser with the field.
+// - Sampler: pf-smp, one 12-bit cycle stepped through the way an old sampler
+//   pitched a sound, so low notes step coarsely and grit up (and the drum bus
+//   gets a light squash, in sound.ts).
+// - Tape: pf-tape, oscillators through tape: a wow and flutter shared by every
+//   note (it's the tape moving), saturation, and the highs rolled off.
+// - Drive: two oscillators into an overdrive and a speaker cabinet's roll-off;
+//   the bass gets less of it than the leads. Native nodes.
+// - Vocal: a buzz through three formant filters, each note gliding from one
+//   vowel to another. Native nodes.
 
-export type Engine = 'classic' | 'analog' | 'fm' | 'wavetable' | 'acoustic' | 'chip' | 'granular';
+export type Engine = 'classic' | 'analog' | 'fm' | 'wavetable' | 'acoustic' | 'chip' | 'granular' | 'sampler' | 'tape' | 'drive' | 'vocal';
 /** The engines that run in an AudioWorklet (they need it loaded, and cost more). */
-export const WORKLET_ENGINES: ReadonlySet<Engine> = new Set<Engine>(['analog', 'acoustic', 'chip', 'granular']);
+export const WORKLET_ENGINES: ReadonlySet<Engine> = new Set<Engine>(['analog', 'acoustic', 'chip', 'granular', 'sampler', 'tape']);
 
 const SRC = `
 const TAU = Math.PI * 2;
@@ -131,6 +140,77 @@ class Chip extends Src {
   }
 }
 registerProcessor('pf-chip', Chip);
+
+// Sampler: one cycle stored as 64 samples of 12 bits and stepped through, each
+// sample held until the next (an old sampler's pitching): a step rate of 64 ×
+// the note, so low notes alias into grit and high ones stay clean.
+class Smp extends Src {
+  static get parameterDescriptors() { return FD; }
+  constructor(o) {
+    super(o);
+    const N = 64, sh = this.opt.shape || 0; // 0 saw, 1 square, 2 soft
+    const t = new Float32Array(N);
+    let pk = 0;
+    for (let i = 0; i < N; i++) {
+      let v = 0;
+      for (let k = 1; k <= 20; k++) {
+        const a = sh === 0 ? 1 / k : sh === 1 ? (k % 2 ? 1 / k : 0) : k === 1 ? 1 : k === 2 ? 0.3 : k === 3 ? 0.12 : 0;
+        v += a * (1 - k / 24) * Math.sin((TAU * k * i) / N);
+      }
+      t[i] = v;
+      pk = Math.max(pk, Math.abs(v));
+    }
+    for (let i = 0; i < N; i++) t[i] = Math.round((t[i] / pk) * 2047) / 2047;
+    this.t = t;
+    this.ph = Math.random();
+    this.lp = 0;
+  }
+  process(_in, outs, P) {
+    return this.run(outs, P, (f, sr) => {
+      this.ph += f / sr;
+      if (this.ph >= 1) this.ph -= 1;
+      // The held sample, through the output filter's gentle edge.
+      this.lp += (this.t[Math.floor(this.ph * 64)] - this.lp) * 0.5;
+      return this.lp * 0.75;
+    });
+  }
+}
+registerProcessor('pf-smp', Smp);
+
+// Tape: a band-limited wave played off tape. The wow (slow) and flutter (fast)
+// are read off the clock, so every note bends together, as on a real machine;
+// then the tape's saturation and its rolled-off highs.
+class Tape extends Src {
+  static get parameterDescriptors() { return FD; }
+  constructor(o) {
+    super(o);
+    this.shape = this.opt.shape || 0; // 0 saw, 1 square, 2 triangle, 3 sine
+    this.ph = Math.random();
+    this.a = 0;
+    this.b = 0;
+    this.k = 1 - Math.exp((-TAU * (this.opt.cut || 6000)) / sampleRate);
+  }
+  process(_in, outs, P) {
+    const t = currentTime;
+    const wob = 1 + 0.003 * Math.sin(TAU * 0.5 * t) + 0.0012 * Math.sin(TAU * 0.17 * t + 2) + 0.0008 * Math.sin(TAU * 6.3 * t + 1);
+    return this.run(outs, P, (f, sr) => {
+      const dt = Math.min(0.5, (f * wob) / sr);
+      const p = this.ph;
+      let v;
+      if (this.shape === 0) v = 2 * p - 1 - blep(p, dt);
+      else if (this.shape === 1) v = (p < 0.5 ? 1 : -1) + blep(p, dt) - blep((p + 0.5) % 1, dt);
+      else if (this.shape === 2) v = 1 - 4 * Math.abs(p - 0.5);
+      else v = Math.sin(TAU * p);
+      this.ph += dt;
+      if (this.ph >= 1) this.ph -= 1;
+      v = Math.tanh(v * 1.8) * 0.75;
+      this.a += (v - this.a) * this.k;
+      this.b += (this.a - this.b) * this.k;
+      return this.b;
+    });
+  }
+}
+registerProcessor('pf-tape', Tape);
 
 // A cloud: grains of a wave at the note's pitch, each a few cents off (now and
 // then an octave up), windowed, overlapping at the density asked.
@@ -501,6 +581,99 @@ export class WtOsc extends NativeOsc {
   }
 }
 
+const curves = new WeakMap<BaseAudioContext, Float32Array<ArrayBuffer>>();
+/** The overdrive: a soft clip, never past ±1. */
+function driveCurve(ctx: BaseAudioContext) {
+  let c = curves.get(ctx);
+  if (!c) {
+    c = new Float32Array(2049);
+    for (let i = 0; i < c.length; i++) {
+      const x = (i / 1024 - 1) * 3;
+      c[i] = Math.tanh(x) / Math.tanh(3);
+    }
+    curves.set(ctx, c);
+  }
+  return c;
+}
+/** Two oscillators a few cents apart, into an overdrive and a speaker cabinet's roll-off. */
+export class DriveOsc extends NativeOsc {
+  constructor(ctx: BaseAudioContext, type: OscillatorType, h: VoiceHint) {
+    const bass = h.role === 'bass';
+    super(ctx, bass ? 0.5 : 0.45);
+    const w: OscillatorType = type === 'sine' ? 'triangle' : type === 'custom' ? 'sawtooth' : type;
+    const a = this.osc(), b = this.osc();
+    a.type = w;
+    b.type = w;
+    b.detune.value = bass ? 5 : 9;
+    const pre = ctx.createGain();
+    // Harder notes push harder; the bass stays driven, not broken up.
+    pre.gain.value = (bass ? 0.9 : 1.6) * (0.6 + 0.4 * Math.min(1.3, h.vel));
+    const ws = ctx.createWaveShaper();
+    ws.curve = driveCurve(ctx);
+    ws.oversample = '2x';
+    const cab = ctx.createBiquadFilter();
+    cab.type = 'lowpass';
+    cab.frequency.value = bass ? 1400 : 3400;
+    cab.Q.value = 0.9;
+    const cab2 = ctx.createBiquadFilter();
+    cab2.type = 'lowpass';
+    cab2.frequency.value = bass ? 2600 : 5500;
+    cab2.Q.value = 0.5;
+    a.connect(pre);
+    b.connect(pre);
+    pre.connect(ws).connect(cab).connect(cab2).connect(this.out);
+  }
+}
+
+// Vowels: the first three formants (Hz).
+const VOWEL: [number, number, number][] = [
+  [800, 1150, 2900], // a
+  [400, 1700, 2600], // e
+  [300, 2200, 3000], // i
+  [450, 800, 2830], // o
+  [325, 700, 2530], // u
+];
+/** A buzz (a saw, and one a few cents off) through three formant filters, gliding from one vowel to another over the note. */
+export class VoxOsc extends NativeOsc {
+  constructor(ctx: BaseAudioContext, h: VoiceHint) {
+    const bass = h.role === 'bass';
+    super(ctx, bass ? 1.4 : 1.2);
+    const a = this.osc(), b = this.osc();
+    a.type = 'sawtooth';
+    b.type = 'sawtooth';
+    b.detune.value = 6;
+    const src = ctx.createGain();
+    src.gain.value = 0.5;
+    a.connect(src);
+    b.connect(src);
+    // A bass sings only the dark vowels (o, u), and keeps its body underneath.
+    const pick = () => (bass ? 3 + Math.floor(Math.random() * 2) : Math.floor(Math.random() * 5));
+    const v0 = pick();
+    let v1 = pick();
+    if (v1 === v0) v1 = (v0 + (bass ? 1 : 2)) % 5 || (bass ? 3 : 0);
+    const glide = Math.max(0.15, h.dur * 0.8);
+    const G = [1, 0.6, 0.3];
+    for (let k = 0; k < 3; k++) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 4 + k * 2;
+      bp.frequency.setValueAtTime(VOWEL[v0][k], h.t);
+      bp.frequency.linearRampToValueAtTime(VOWEL[v1][k], h.t + glide);
+      const g = ctx.createGain();
+      g.gain.value = G[k] * 1.5;
+      src.connect(bp).connect(g).connect(this.out);
+    }
+    if (bass) {
+      const body = ctx.createBiquadFilter();
+      body.type = 'lowpass';
+      body.frequency.value = 300;
+      const bg = ctx.createGain();
+      bg.gain.value = 0.6;
+      src.connect(body).connect(bg).connect(this.out);
+    }
+  }
+}
+
 const VCO: Partial<Record<OscillatorType, number>> = { sawtooth: 0, square: 1, triangle: 2 };
 const CHIP: Record<OscillatorType, number> = { sawtooth: 1, square: 2, triangle: 3, sine: 3, custom: 2 };
 
@@ -520,6 +693,14 @@ export function engineOsc(ctx: BaseAudioContext, e: Engine, type: OscillatorType
       g.param('density')!.value = h.density ?? 40;
       return g;
     }
+    case 'sampler':
+      return new WOsc(ctx, 'pf-smp', { shape: type === 'square' ? 1 : type === 'sine' || type === 'triangle' ? 2 : 0, level: h.role === 'bass' ? 0.9 : 1 });
+    case 'tape':
+      return new WOsc(ctx, 'pf-tape', { shape: type === 'square' ? 1 : type === 'triangle' ? 2 : type === 'sine' ? 3 : 0, cut: h.role === 'bass' ? 3500 : 6000, level: 1 });
+    case 'drive':
+      return new DriveOsc(ctx, type, h);
+    case 'vocal':
+      return new VoxOsc(ctx, h);
     case 'acoustic': {
       // Sine and triangle voices are struck bars; long, swelling ones bowed; the rest plucked.
       const mode = h.role === 'bass' ? 0 : type === 'sine' || type === 'triangle' ? 2 : h.sustained ? 1 : 0;
