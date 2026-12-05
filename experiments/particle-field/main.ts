@@ -31,7 +31,7 @@ import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SO
 import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
-import { pal, hslToRgb, type Rgb } from './palette.ts';
+import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
 import { GpuSim, type SimForces, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES } from './gpusim.ts';
 
@@ -20294,8 +20294,10 @@ function styleLook(st: Style | null, v: string): Partial<Settings> {
   const look = soundOf(preset);
   if (g) {
     Object.assign(look, { sndGenre: g.id, sndBeat: Math.max(0, bi), sndKit: ver?.kit ?? g.beats[Math.max(0, bi)]?.kit ?? g.kit, sndTempo: ver?.bpm ?? g.beats[Math.max(0, bi)]?.bpm ?? g.bpm, sndSwing: ver?.swing ?? g.swing, sndBassSound: ver?.bass ?? g.bass, sndBassPattern: ver?.pat ?? 'beat', sndGrid: '' });
-    look.sndDrums = Math.max(Number(look.sndDrums) || 0, 0.55);
-    look.sndBass = Math.max(Number(look.sndBass) || 0, 0.5);
+    // Ambient with a beat sits softer under the drift.
+    const soft = st?.family === 'ambient';
+    look.sndDrums = Math.max(Number(look.sndDrums) || 0, soft ? 0.4 : 0.55);
+    look.sndBass = Math.max(Number(look.sndBass) || 0, soft ? 0.35 : 0.5);
   } else if (st?.varBeats?.[v]) {
     // A song that borrows a written beat (see Style.varBeats): its own sound
     // and tempo; the beat's kit unless the song has one (Band: the acoustic kit).
@@ -22635,6 +22637,47 @@ function sndFingers() {
   const kx = w / Math.max(1, r.width), ky = h / Math.max(1, r.height);
   return [...playTouch.entries()].map(([id, p]) => ({ id, x: (p.x - r.left) * kx, y: (p.y - r.top) * ky }));
 }
+// The palette's main colour for the sound (Field drive sets the key from it):
+// the hue round the wheel, 0..1, weighted by saturation (-1 when it's grey),
+// and how warm it is (-1 cool … 1 warm).
+let palToneKey = '';
+let palTone = { hue: -1, warm: 0 };
+function paletteTone() {
+  const P = basePal();
+  const key = settings.palette === 'custom' ? settings.customColors : settings.palette;
+  if (key === palToneKey) return palTone;
+  palToneKey = key;
+  let x = 0, y = 0, w = 0, warm = 0;
+  for (const [hh, sat] of P.stops) {
+    const a = (hh / 180) * Math.PI;
+    x += Math.cos(a) * sat;
+    y += Math.sin(a) * sat;
+    warm += Math.cos(a - Math.PI / 6) * sat;
+    w += sat;
+  }
+  const mag = w ? Math.hypot(x, y) / w : 0;
+  palTone = { hue: mag < 0.15 ? -1 : (Math.atan2(y, x) / (Math.PI * 2) + 1) % 1, warm: w ? warm / w : 0 };
+  return palTone;
+}
+// The Field style plays the picture: its colours pick the scale, its particles the instruments.
+const FIELD_VOICE: [RegExp, Settings['sndTimbre'], Settings['sndPadSound']][] = [
+  [/^(glow|bokeh|flare|neon|fireflies|embers|sparkles|stars|lightning)$/, 'glass', 'shimmer'],
+  [/^(streaks|comets|ribbons|threads|hair|fieldlines|aurora|smoke|ink|brush|links)$/, 'violin', 'strings'],
+  [/^(liquid|bubbles|marbles|lava|caustics|rain|glass|ferro)$/, 'marimba', 'mist'],
+  [/^(petals|cells|lenia|turing|slime|mycelium|ants|termites|colonise|rivals)$/, 'kalimba', 'hollow'],
+];
+let fieldLookKey = '';
+function fieldLook() {
+  if (!settings.sndStyle.startsWith('field/')) return (fieldLookKey = '');
+  const key = `${palToneKey}|${settings.render}`;
+  if (key === fieldLookKey) return;
+  const first = !fieldLookKey;
+  fieldLookKey = key;
+  if (first && settings.sndTimbre !== 'pluck') return; // picked by hand since: leave it
+  const { warm } = paletteTone();
+  const v = FIELD_VOICE.find(([re]) => re.test(settings.render));
+  Object.assign(settings, { sndScale: warm > 0.25 ? 'major' : warm < -0.25 ? 'minor' : 'dorian', sndTimbre: v?.[1] ?? 'pluck', sndPadSound: v?.[2] ?? 'warm' });
+}
 function sndParams(): SoundParams {
   // The four knobs scale the settings on the way to the engine; the settings themselves stay put.
   const R = settings;
@@ -22657,7 +22700,7 @@ function sndParams(): SoundParams {
   return { vol: sndMute ? 0 : S.sndVol, scale: S.sndScale, root: sndRoot(), timbre: S.sndTimbre, prog: S.sndProg, tempo: S.sndTempo, strings: S.sndStrings, stringCount: S.sndStringCount, stringOct: S.sndStringOct, seqOct: S.sndSeqOct, octave: S.sndOctave, range: S.sndRange, pad: S.sndDrone, seq: S.sndSeq, accents: S.sndAccents, accScene: S.sndAccScene, accShape: S.sndAccShape, accBirth: S.sndAccBirth, accBurst: S.sndAccBurst, accVoice: S.sndAccVoice, hits: S.sndHits, hitSound: S.sndHitSound, hitFrom: S.sndHitFrom, seqSound: S.sndSeqSound, seqRate: Number(S.sndSeqRate), seqNotes: S.sndSeqNotes, seqSens: S.sndSeqSens, seqStyle: S.sndSeqStyle, seqVary: S.sndSeqVary, seqTick: S.sndSeqTickSound === 'off' ? 'soft' : S.sndSeqTickSound, tick: tickLevelNow(), tickPattern: S.sndTickPattern, tickMove: S.sndTickMove, grainSound: S.sndGrainSound, grainFrom: S.sndGrainFrom, grainGrid: S.sndGrainGrid, grainRate: S.sndGrainRate, grainLen: S.sndGrainLen, grain: S.sndGrain, scan: S.sndScan, scanSecs: S.sndScanSecs, scanDir: S.sndScanDir, scanSound: S.sndScanSound, scanNotes: S.sndScanNotes, touch: S.sndTouch, touchSound: S.sndTouchSound, touchMode: S.sndTouchMode, touchGlide: S.sndTouchGlide, touchVib: S.sndTouchVib, touchAxis: S.sndTouchAxis, touchOctave: S.sndTouchOct, reverb: S.sndReverb, music: S.sndMusic,
     progList: sndProgList(S.sndProgText), chordMove: S.sndChordMove, chordBars: S.sndChordBars,
     length: S.sndLength, dyn: S.sndDyn, bend: S.sndBend, swing: liveG ? liveG.swing : S.sndSwing, arp: S.sndArp,
-    echo: S.sndEcho, sweep: S.sndSweep, field: S.sndField, chorus: S.sndChorus, depth: S.sndDepth, bass: S.sndBass, bassSound: S.sndBassSound, bassTone: S.sndBassTone, bassShape: [S.sndBassSnap, S.sndBassRes, S.sndBassGrit, S.sndBassDecay, S.sndBassWidth], bassMove: S.sndBassMove, bassPattern: S.sndBassPattern, bassWalk: S.sndBassWalk, bassOct: S.sndBassOct === 'sub' ? -1 : S.sndBassOct === 'mid' ? 1 : 0, bassGlide: S.sndBassGlide, bassLen: S.sndBassLen, bassGhost: S.sndBassGhost, drums: S.sndDrums, kit: S.sndKit, genre: S.sndGenre, beat: S.sndBeat, vary: S.sndVary, fills: S.sndFills, follow: S.sndFollow, beatChange: S.sndBeatChange, padSound: S.sndPadSound, padPump: S.sndPadPump, padTone: S.sndPadTone, padWidth: S.sndPadWidth, padBreath: S.sndPadBreath, padGlide: S.sndPadGlide, padHold: S.sndPadHold, padOct: S.sndPadOct === 'low' ? -1 : S.sndPadOct === 'high' ? 1 : 0, attack: S.sndAttack, bright: S.sndBright, drive: S.sndDrive, lofi: S.sndLofi, lofiMode: S.sndLofiMode, ping: S.sndPing, phaser: S.sndPhaser, trem: S.sndTrem, tremMode: S.sndTremMode, shimmer: S.sndShimmer, glue: S.sndGlue, lowEnd: S.sndLowEnd, kickPunch: S.sndKickPunch, kitShape: [S.sndKickTune, S.sndKickLen, S.sndSnareTune, S.sndSnap, S.sndHats, S.sndRoom], crunch: S.sndCrunch, sub: S.sndSub, tape: S.sndTape, groove: liveG, grooveTight: S.sndGrooveTight, grooveDyn: S.sndGrooveDyn, grid: S.sndGrid, polish: S.sndPolishAmt, verb: S.sndVerb, unison: S.sndUnisonAmt, wave: S.sndWaveAmt, human: S.sndHumanAmt, engine: S.sndEngine };
+    echo: S.sndEcho, sweep: S.sndSweep, field: S.sndField, chorus: S.sndChorus, depth: S.sndDepth, bass: S.sndBass, bassSound: S.sndBassSound, bassTone: S.sndBassTone, bassShape: [S.sndBassSnap, S.sndBassRes, S.sndBassGrit, S.sndBassDecay, S.sndBassWidth], bassMove: S.sndBassMove, bassPattern: S.sndBassPattern, bassWalk: S.sndBassWalk, bassOct: S.sndBassOct === 'sub' ? -1 : S.sndBassOct === 'mid' ? 1 : 0, bassGlide: S.sndBassGlide, bassLen: S.sndBassLen, bassGhost: S.sndBassGhost, drums: S.sndDrums, kit: S.sndKit, genre: S.sndGenre, beat: S.sndBeat, vary: S.sndVary, fills: S.sndFills, follow: S.sndFollow, beatChange: S.sndBeatChange, padSound: S.sndPadSound, padPump: S.sndPadPump, padTone: S.sndPadTone, padWidth: S.sndPadWidth, padBreath: S.sndPadBreath, padGlide: S.sndPadGlide, padHold: S.sndPadHold, padOct: S.sndPadOct === 'low' ? -1 : S.sndPadOct === 'high' ? 1 : 0, attack: S.sndAttack, bright: S.sndBright, drive: S.sndDrive, lofi: S.sndLofi, lofiMode: S.sndLofiMode, ping: S.sndPing, phaser: S.sndPhaser, trem: S.sndTrem, tremMode: S.sndTremMode, shimmer: S.sndShimmer, glue: S.sndGlue, lowEnd: S.sndLowEnd, kickPunch: S.sndKickPunch, kitShape: [S.sndKickTune, S.sndKickLen, S.sndSnareTune, S.sndSnap, S.sndHats, S.sndRoom], crunch: S.sndCrunch, sub: S.sndSub, tape: S.sndTape, groove: liveG, grooveTight: S.sndGrooveTight, grooveDyn: S.sndGrooveDyn, grid: S.sndGrid, polish: S.sndPolishAmt, verb: S.sndVerb, unison: S.sndUnisonAmt, wave: S.sndWaveAmt, human: S.sndHumanAmt, engine: S.sndEngine, fieldSong: S.sndStyle.startsWith('field/') };
 }
 // Your chords: "1 5 6 4" (or 1-5-6-4, I V vi IV) to scale degrees from 0.
 const ROMAN: Record<string, number> = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7 };
@@ -22951,6 +22994,7 @@ function soundTick(dt: number) {
     for (let k = 0; k < 12; k++) songNow[k] *= 0.95;
     if (L.note) songNow[L.notePc] += 1;
   }
+  fieldLook();
   const P = sndParams();
   const sig = Object.values(P).join();
   if (sig !== sndSig) {
@@ -23003,6 +23047,7 @@ function soundTick(dt: number) {
       depthOn: settings.depth > 0,
       drop: musicOn && !!L.drop,
       chroma: follow ? songNow : null,
+      hue: paletteTone().hue,
     });
   } catch (err) {
     if (!sndErrSeen) console.warn('particle sound', (sndErrSeen = err));
