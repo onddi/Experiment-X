@@ -17,8 +17,8 @@ export type CamMode = 'face' | 'features' | 'mixed' | 'hands' | 'pose' | 'body' 
 export type MaskFx = 'none' | 'flames' | 'crown' | 'tears' | 'beard' | 'halo' | 'lasers';
 // What an expression does: a moment (fires once as the expression starts),
 // "while held", or an amount that follows how strong the expression is.
-export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray';
-export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral';
+export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray' | 'stir';
+export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral' | 'fluid';
 export type Edges = 'wrap' | 'enter' | 'bounce';
 // Spawning: when a particle makes new ones.
 export type SpawnOn = 'none' | 'death' | 'hit' | 'trail' | 'beat';
@@ -505,6 +505,10 @@ export interface Settings {
   depthFog: number;
   /** Far particles go soft and out of focus. */
   depthSoft: number;
+  /** Where the focus sits for Soft (0 far … 1 near): in front of and behind it goes soft. */
+  depthFocus: number;
+  /** The camera swings round the cloud (with 3D depth): how fast, 0 off. */
+  depthOrbit: number;
   /** Tilting the phone moves the parallax and turns solids. */
   tiltLook: boolean;
   trail: number;
@@ -609,15 +613,19 @@ export interface Settings {
   gfxSpread: number;
   gfxSplit: number;
   gfxRays: number;
+  /** 0 keeps the rays' rings (copies of each bright spot), 1 joins them into one beam. */
+  gfxRaySmooth: number;
   gfxFlare: number;
   gfxTint: 'white' | 'warm' | 'cool' | 'pink' | 'green' | 'gold' | 'amber' | 'red' | 'rose' | 'violet' | 'blue' | 'ice' | 'teal' | 'mint' | 'lime';
   gfxBloomKick: boolean;
-  gfxFeedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread';
+  gfxFeedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose';
   gfxZoom: number;
   gfxSpin: number;
   gfxFlow: number;
   gfxLength: number;
-  gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad';
+  gfxWarp: number;
+  gfxWarpBy: 'noise' | 'field';
+  gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom';
   gfxLensSize: number;
   gfxBend: number;
   gfxShock: number;
@@ -625,9 +633,31 @@ export interface Settings {
   gfxLensMix: number;
   gfxFollow: 'finger' | 'wander' | 'centre';
   gfxCount: number;
-  gfxSurface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon';
+  gfxSurface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut';
   gfxCell: number;
   gfxSurfMix: number;
+  partMaterial: 'off' | 'matte' | 'gloss' | 'metal' | 'glass' | 'soap' | 'pearl' | 'velvet' | 'ceramic' | 'ice' | 'mix';
+  lightFrom: 'topleft' | 'top' | 'finger' | 'circle' | 'hand' | 'face';
+  lightRelief: number;
+  lightTint: 'white' | 'warm' | 'cool' | 'rose' | 'mint' | 'gold';
+  rimAmt: number; // a second, coloured light from behind that outlines the particles
+  rimTint: 'cool' | 'warm' | 'rose' | 'mint' | 'white' | 'gold';
+  aoAmt: number; // packed particles shade each other
+  motionBlur: number; // GPU: particles stretch along their motion
+  causticsAmt: number; // Liquid: light patterns inside it (GPU)
+  bokehShape: 'round' | 'hex' | 'heart' | 'star';
+  shadowAmt: number;
+  floorAmt: number;
+  maskMode: 'off' | 'inside' | 'outside';
+  maskShape: 'word' | 'scene' | 'circle' | 'heart' | 'band' | 'body' | 'image';
+  maskText: string;
+  /** Music moves the light: the kick burns the highlights, the melody moves the light, the bass raises the shine. */
+  audioBurn: number;
+  audioLight: number;
+  audioShine: number;
+  skyMode: 'off' | 'dusk' | 'dawn' | 'night' | 'ocean' | 'forest' | 'palette' | 'image';
+  skyHaze: number;
+  gfxBurn: number;
   gfxGrade: 'off' | 'sunset' | 'ocean' | 'acid' | 'mono' | 'scene';
   gfxGradeAmt: number;
   gfxGrain: number;
@@ -1211,6 +1241,8 @@ export const DEFAULTS: Settings = {
   depthParallax: 0.5,
   depthFog: 0,
   depthSoft: 0,
+  depthFocus: 0.8,
+  depthOrbit: 0,
   tiltLook: false,
   trail: 0.75,
   fieldSoft: 0.5,
@@ -1310,6 +1342,7 @@ export const DEFAULTS: Settings = {
   gfxSpread: 0.55,
   gfxSplit: 0,
   gfxRays: 0,
+  gfxRaySmooth: 0,
   gfxFlare: 0,
   gfxTint: 'white',
   gfxBloomKick: false,
@@ -1317,6 +1350,8 @@ export const DEFAULTS: Settings = {
   gfxZoom: 0.5,
   gfxSpin: 0.35,
   gfxFlow: 1,
+  gfxWarp: 0,
+  gfxWarpBy: 'noise',
   gfxLength: 0.94,
   gfxLens: 'off',
   gfxLensSize: 0.8,
@@ -1327,6 +1362,27 @@ export const DEFAULTS: Settings = {
   gfxFollow: 'finger',
   gfxCount: 1,
   gfxSurface: 'off',
+  skyMode: 'off',
+  partMaterial: 'off',
+  lightFrom: 'topleft',
+  lightRelief: 0.5,
+  lightTint: 'white',
+  rimAmt: 0,
+  rimTint: 'cool',
+  aoAmt: 0,
+  motionBlur: 0,
+  causticsAmt: 0,
+  bokehShape: 'round',
+  shadowAmt: 0,
+  floorAmt: 0,
+  maskMode: 'off',
+  maskShape: 'word',
+  maskText: 'LIGHT',
+  audioBurn: 0,
+  audioLight: 0,
+  audioShine: 0,
+  skyHaze: 0,
+  gfxBurn: 0,
   gfxCell: 9,
   gfxSurfMix: 1,
   gfxGrade: 'off',

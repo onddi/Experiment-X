@@ -1,22 +1,23 @@
-import { TOP_LAYER, LAYER_ROLE } from './layerboot.ts';
+import { FieldGL } from './fieldgl.ts';
+import { TOP_LAYER, LAYER_ROLE, FEED } from './layerboot.ts';
+import { mountFeed } from './feed.ts';
 import { fillPattern, FILL_PATTERNS, PATTERN_FORM, PATTERN_VARY, patternArms, isFillPattern } from './patterns.ts';
 import './style.css';
 import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
 import { xframe } from './xframe.ts';
-import { GLYPH_SETS, PALETTES, PAL_GROUPS, hexToRgb, rgbToHsl, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type Settings, type PaletteDef } from './settings.ts';
+import { GLYPH_SETS, PALETTES, PAL_GROUPS, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type Settings, type PaletteDef } from './settings.ts';
 import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, geoPoint, GEO_SPINS, solidPoint, setModel, modelClips, poseModel, hasModel, MODEL_SOLIDS, setTextSolid, textNormal } from './shapes.ts';
 import { modelFromFile, gltfModel, decodeFrames, sliceSheet, detectGrid, keyBackground, butterflySheet } from './media.ts';
 import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY_OF, ADDED, type VibeFamily, type VibeLead, type VibeDef, type Family } from './scenes.ts';
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
-import { Recorder, canRecord, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
+import { Recorder, canRecord, paintField, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
 import { Projector } from './projector.ts';
-import { GLSprites, type Blend } from './webgl.ts';
+import { GLSprites, ResField, RES_SHADES, type Blend } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
 import { TIPS as ABOUT, LENSES } from './tips.ts';
-import { GpuFx } from './gpufx.ts';
+import { GpuFx, type GpuFxParams, type GpuFxFrame } from './gpufx.ts';
 import { FONT_OPTS, addFontCss, fontCss, fontReady, fontStyle } from './fonts.ts';
 import type { ParticleSound, SoundParams, Layer, BeatMove, PicMove } from './sound.ts';
-import type { Engine } from './engines.ts';
 import { STYLES, FAMILIES as STYLE_FAMILIES, styleById, styleGroups, type Style } from './styles.ts';
 import { GENRES as DRUM_GENRES, KIT_OPTIONS, genreById as drumGenre, type DrumKit } from './drums.ts';
 import { GENRE_FEEL } from './beatlearn.ts';
@@ -26,43 +27,16 @@ import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLE
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
+import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SOUNDS, TICK_PATTERNS, STEP_SOUNDS, SCAN_DIRS, STEP_RATES, CHIME_SOUNDS, PAD_SOUNDS, ENGINES, BASS_SOUNDS, pct, GFX_LENSES, GFX_BLURS, GFX_SURFACES, FLOW_TYPES, label, POINTER_MODES, CLICK_MODES, RENDERS, PAL_BGS, SPEC_LAYOUTS, COLOR_BY, BEAT_ACTIONS, TOP_BLENDS } from './options.ts';
+import { FX_LOOKS } from './fxlooks.ts';
+import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
+import { STORAGE_KEY, settings } from './state.ts';
+import { pal, hslToRgb, type Rgb } from './palette.ts';
+import { Fluid } from './fluid.ts';
+import { GpuSim, type SimForces, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
-// The current palette, including a custom one built from colour pickers,
-// with the Saturation, Brightness and Background dials applied.
-function basePal(): PaletteDef {
-  if (settings.palette !== 'custom') return PALETTES[settings.palette];
-  return {
-    label: 'Custom',
-    bg: hexToRgb(settings.customBg),
-    stops: settings.customColors.split(',').filter(Boolean).map((hex) => rgbToHsl(hexToRgb(hex))),
-  };
-}
-let palCache: { key: string; def: PaletteDef } | null = null;
-function pal(): PaletteDef {
-  const S = settings;
-  if (S.palSat === 1 && S.palLight === 0 && S.palBg === 'own') return basePal();
-  const key = `${S.palette}|${S.palette === 'custom' ? S.customColors + S.customBg : ''}|${S.palSat}|${S.palLight}|${S.palBg}`;
-  if (palCache?.key === key) return palCache.def;
-  const b = basePal();
-  const light = S.palBg === 'light';
-  const stops = b.stops.map(([h, sat, l]): [number, number, number] => {
-    let L = Math.max(4, Math.min(97, l + S.palLight * 35));
-    // On a light background the colours run dark to mid, so they still show.
-    if (light) L = Math.max(10, Math.min(62, 12 + (100 - L) * 0.55));
-    return [h, Math.min(100, sat * S.palSat), L];
-  });
-  const mid = b.stops[Math.floor(b.stops.length / 2)] ?? [0, 0, 50];
-  const rgbOf = (h: number, sat: number, l: number) => hslToRgb(h, sat, l).map(Math.round) as [number, number, number];
-  const bg = S.palBg === 'black' ? [0, 0, 0] as const : S.palBg === 'tinted' ? rgbOf(mid[0], 45, 9) : light ? rgbOf(mid[0], 30, 93) : b.bg;
-  const def: PaletteDef = { ...b, bg, stops };
-  palCache = { key, def };
-  return def;
-}
-
-const STORAGE_KEY = 'particle-field:settings';
-const settings: Settings = { ...DEFAULTS, ...upgradeShape(load()) };
 // Scenes you left, for Undo and Previous scene (see rememberScene).
 type SceneSnap = { snap: Settings; base: Settings | null; name: string; mine: MyPreset | null };
 const sceneHist: SceneSnap[] = [];
@@ -100,28 +74,6 @@ try {
   }
 } catch {}
 
-// Sound quality was a switch plus an amount; now the amount alone (0 = off),
-// and the Mix polish reverb became Reverb type, for any mix.
-function qualityOneSlider(o: Record<string, unknown>) {
-  if (!o || typeof o !== 'object') return o;
-  for (const [sw, amt] of [['sndPolish', 'sndPolishAmt'], ['sndUnison', 'sndUnisonAmt'], ['sndWave', 'sndWaveAmt'], ['sndHuman', 'sndHumanAmt']]) {
-    if (typeof o[sw] !== 'boolean') continue;
-    if (!o[sw]) o[amt] = 0;
-    delete o[sw];
-  }
-  if (typeof o.sndPolishVerb === 'string') {
-    if (Number(o.sndPolishAmt) > 0 && !o.sndVerb) o.sndVerb = o.sndPolishVerb;
-    delete o.sndPolishVerb;
-  }
-  return o;
-}
-function load(): Partial<Settings> {
-  try {
-    return migrateLegacy(qualityOneSlider(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')));
-  } catch {
-    return {};
-  }
-}
 
 // Crossfader: two scenes and a fader between them (state; the engine is with
 // the timeline further down).
@@ -285,6 +237,245 @@ let dpr = 1;
 // Most particles the Count slider offers: more with the WebGL renderer
 // (shuffles stay capped lower). The Density macro may go a little past it.
 const MAX_COUNT = new URLSearchParams(location.search).get('renderer') === '2d' ? 8000 : 500000;
+// The particles move on the GPU where it can (gpusim.ts); ?sim=cpu keeps them
+// on the CPU (for comparing). Small counts stay on the CPU, where it's quicker.
+const gpuSim = new GpuSim();
+const simParam = new URLSearchParams(location.search).get('sim');
+let gpuSimOn = simParam !== 'cpu';
+gpuSim.force = simParam === 'gpu';
+const GPU_SIM_MIN = simParam === 'gpu' ? 1 : 1500;
+// GPUs range from far quicker than the CPU to slower, so each device is timed:
+// 20 steps on the CPU, then 20 on the GPU (given up at once if it's much
+// slower), and the quicker one is kept. Timed again when the count changes a lot.
+const simPick = { phase: 'cpu' as 'cpu' | 'gpu' | 'done', n: 0, k: 0, msC: 0, msG: 0, gpu: false };
+let simElig = false;
+function simWantGpu() {
+  const P = simPick;
+  if (simParam === 'gpu') return true;
+  if (!P.n || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msG: 0 });
+  return P.phase === 'gpu' || (P.phase === 'done' && P.gpu);
+}
+function simNote(ms: number) {
+  const P = simPick;
+  if (!simElig || P.phase === 'done' || simParam === 'gpu') return;
+  P.k++;
+  if (P.phase === 'cpu') {
+    if (P.k > 3) P.msC += ms;
+    if (P.k >= 23) Object.assign(P, { phase: 'gpu', k: 0, msC: P.msC / 20 });
+  } else {
+    if (P.k > 3) P.msG += ms;
+    if (P.k > 2 && ms > P.msC * 2 + 8) Object.assign(P, { phase: 'done', gpu: false });
+    else if (P.k >= 23) Object.assign(P, { phase: 'done', msG: P.msG / 20, gpu: P.msG / 20 < P.msC * 0.9 });
+  }
+}
+// Resident: when nothing in the scene needs the CPU to touch each particle
+// (see step() and resLook()), they stay on the GPU between frames and are
+// drawn straight from there. Anything on the CPU that changes particles
+// first calls simSync(), which brings them back. Timed like the GPU step:
+// 40 frames each way, and kept only where it's quicker. ?sim=resident forces it.
+const RES_MIN = simParam === 'resident' ? 1 : 20000;
+if (simParam === 'resident') gpuSim.force = true;
+let resN = 0;
+const resPick = { phase: 'off' as 'off' | 'cpu' | 'res' | 'done', n: 0, k: 0, msC: 0, msR: 0, res: false };
+function resWanted() {
+  if (simParam === 'cpu' || n < RES_MIN || !resLook()) return false;
+  if (simParam === 'resident') return true;
+  if (performance.now() < resHold) return false;
+  const P = resPick;
+  if (P.phase === 'off' || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msR: 0 });
+  return P.phase === 'res' || (P.phase === 'done' && P.res);
+}
+// Whole frames are timed: on the GPU the work shows up as painting, not script.
+function resNote(ms: number) {
+  const P = resPick;
+  if (P.phase !== 'cpu' && P.phase !== 'res') return;
+  if (P.phase === 'cpu' && gpuSim.resident) return;
+  if (P.phase === 'res' && !gpuSim.resident) return;
+  P.k++;
+  if (P.k <= 5) return;
+  if (P.phase === 'cpu') {
+    P.msC += ms;
+    if (P.k >= 45) Object.assign(P, { phase: 'res', k: 0, msC: P.msC / 40 });
+  } else {
+    P.msR += ms;
+    if (P.k >= 45) Object.assign(P, { phase: 'done', msR: P.msR / 40, res: P.msR / 40 < P.msC * 0.95 });
+  }
+}
+let lastLight = false;
+const RES_EMIT: Record<string, number> = { none: 0, point: 1, pointer: 2, line: 3, circle: 4, ring: 5, edges: 6 };
+const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles']);
+const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10 };
+// Surfaces built from a grid the particles add themselves to (in any order),
+// not from each particle: splatted on the GPU, and only the grid comes back.
+const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia']);
+const resSurface = () => RES_FIELD.has(settings.render);
+// The look can be drawn from the GPU's copy: one of these styles, added
+// light (any order sums the same), or a surface; and no light or camera colours.
+function resLook() {
+  const S = settings;
+  if (!glr || !glOnly) return false;
+  if (resSurface()) return !facingOn && (S.colorBy in RES_COLOR || (S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image')));
+  if (!RES_STYLES.has(S.render) || !S.glow || lastLight) return false;
+  if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
+  if (S.render === 'bubbles' && S.lifespan > 0) return false;
+  if (lightOn) return false;
+  // Image colours only differ from the palette's with an image shape.
+  if (!(S.colorBy in RES_COLOR) && !(S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image'))) return false;
+  if (S.predLook === 'bigger' && huntersNow() > 0) return false;
+  return true;
+}
+// Hand the particles to the GPU (false: some can't go, so the CPU keeps them).
+function resEnter() {
+  if (!gpuSim.reserve(n)) return false;
+  const S = gpuSim.S, A = gpuSim.A, C = gpuSim.C, G = gpuSim.G;
+  for (let i = 0, q = 0; i < n; i++, q += 4) {
+    if (free[i] || kid[i] || rest[i] > 1) return false;
+    S[q] = px[i];
+    S[q + 1] = py[i];
+    S[q + 2] = vx[i];
+    S[q + 3] = vy[i];
+    A[q] = hx[i];
+    A[q + 1] = hy[i];
+    A[q + 2] = pz[i];
+    A[q + 3] = 0;
+    C[q] = age[i];
+    C[q + 1] = span[i];
+    C[q + 2] = tone[i];
+    C[q + 3] = rnd[i];
+    G[q] = gl[i];
+    G[q + 1] = gone[i];
+    G[q + 2] = dead[i] ? 1 : 0;
+    G[q + 3] = rest[i] ? 1 : 0;
+  }
+  if (!gpuSim.enter(n)) return false;
+  resN = n;
+  resEnteredAt = performance.now();
+  resHomesDirty = false;
+  return true;
+}
+// New homes (a shape moving): sent with the next resident step.
+let resHomesDirty = false;
+function resHomes() {
+  if (gpuSim.resident) resHomesDirty = true;
+}
+// Something keeps changing particles on the CPU right after they went to the
+// GPU: wait longer each time before handing them over again.
+let resEnteredAt = 0;
+let resHold = 0;
+let resHoldMs = 1000;
+// Bring resident particles back to the CPU (before anything there changes them).
+function simSync() {
+  if (!gpuSim.resident) return;
+  resField?.drop();
+  const now = performance.now();
+  if (now - resEnteredAt < 500) {
+    resHold = now + resHoldMs;
+    resHoldMs = Math.min(30000, resHoldMs * 2);
+  } else if (now - resEnteredAt > 10000) resHoldMs = 1000;
+  const m = Math.min(resN, n);
+  if (!gpuSim.pull(resN)) return;
+  const S = gpuSim.S, C = gpuSim.C, G = gpuSim.G;
+  for (let i = 0, q = 0; i < m; i++, q += 4) {
+    dead[i] = G[q + 2] > 0.5 ? 1 : 0;
+    rest[i] = G[q + 3] > 0.5 ? 1 : 0;
+    px[i] = ox[i] = S[q];
+    py[i] = oy[i] = S[q + 1];
+    vx[i] = S[q + 2];
+    vy[i] = S[q + 3];
+    age[i] = C[q];
+    span[i] = C[q + 1];
+    tone[i] = C[q + 2];
+    rnd[i] = C[q + 3];
+  }
+}
+// Queue the resident particles for drawing, as drawStyle would (s: size).
+function resDraw(s: number) {
+  const st = settings.render as SpriteStyle | 'dots';
+  const dots = st === 'dots';
+  const sprite = dots ? null : SPRITES[st];
+  const kind = dots ? 2 : FLICKER.has(st) ? 1 : 0;
+  const full: HTMLCanvasElement[] = [];
+  for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : spriteFor(st as SpriteStyle, k));
+  let core = full;
+  let halo = full;
+  let splitPx = 0;
+  let coreF = 1;
+  let haveCore = 1;
+  if (kind === 0 && glOnly && halfHalos && HALO_CUT[st as SpriteStyle] !== undefined) {
+    const sp = full.map((img) => splitFor(img)!);
+    halo = sp.map((e) => e.halo);
+    core = sp.map((e, k) => e.core ?? full[k]);
+    haveCore = sp[0].core ? 1 : 0;
+    coreF = sp[0].f;
+    splitPx = 14 / dpr;
+  }
+  const S = settings;
+  const ls = S.lifespan > 0 ? S.lifeSize : 'none';
+  const bands = reacting() ? S.audioBands : 0;
+  const L = audio.levels;
+  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0;
+  const f: Record<string, number | number[]> = {
+    ...resLookU(),
+    d0: dots ? s : s * sprite!.scale,
+    alphaK: sprite ? sprite.alpha : 1,
+    splitPx,
+    coreF,
+    haveCore,
+    mb: S.motionBlur * 6,
+    mbS: kind === 0 && S.motionBlur > 0 ? 6 * S.motionBlur : 0,
+    tNow: t,
+    uniformSz: uni ? 1 : 0,
+    sizeVar: S.sizeVar,
+    lifeSz: ls === 'none' ? 0 : ls === 'grow' ? 1 : ls === 'shrink' ? 2 : 3,
+    bandSize: bands > 0 ? [1 + (0.5 + L.bass * 0.8) * bands, 1 + (L.mid - 0.3) * 0.6 * bands, 1 + (L.treble * 0.8 - 0.45) * bands] : [1, 1, 1],
+    fadeQ: dots ? 1 : 0,
+  };
+  const tex = gpuSim.tex();
+  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2, full, core, halo, f });
+  if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f });
+}
+// What both resident drawings need: the fade, the colour and where it's drawn.
+function resLookU(): Record<string, number | number[]> {
+  const S = settings;
+  const L = audio.levels;
+  return {
+    lifeOn: S.lifespan > 0 ? 1 : 0,
+    lifeFade: S.lifeFade === 'out' ? 1 : S.lifeFade === 'swell' ? 2 : S.lifeFade === 'flash' ? 3 : 0,
+    fadeIn: FADE_IN,
+    fadeOut: FADE_OUT,
+    nowSec: fadeClock,
+    outSec: OUT_SEC,
+    colorBy: RES_COLOR[S.colorBy] ?? 0,
+    cyclic: pal().cyclic ? 1 : 0,
+    ptrOn: pointer.active ? 1 : 0,
+    ptr: [pointer.x, pointer.y, S.radius * 3],
+    tCol: t,
+    level: L.level,
+    bandL: [L.bass, L.mid, L.treble],
+    camA,
+    depth: S.depth,
+    fog: S.depth > 0 ? Math.min(1, S.depthFog + macro.fog) : 0,
+    soft: S.depth > 0 ? S.depthSoft : 0,
+    focus: S.depthFocus,
+    dof: dofOn() ? 1 : 0,
+    par: [camX, camY, parAmt],
+    // Its angle's sine and cosine from here: the GPU's are rougher.
+    orb: S.depth > 0 && S.depthOrbit > 0 ? [Math.cos(Math.sin(orbitT * 0.5) * 0.75), Math.sin(Math.sin(orbitT * 0.5) * 0.75) * w * 0.7 * Math.min(1.5, S.depth), 1] : [1, 0, 0],
+  };
+}
+// A surface from the resident particles: the grid from last frame's splat
+// (the GPU has it done by now), and this frame's splat started.
+let resField: ResField | null = null;
+function resSplat() {
+  if (!resField) resField = new ResField(glr!.gl);
+  const { gw, gh, c } = fieldR;
+  const go = () => resField!.splat(gpuSim.tex(), resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h] });
+  if (!resField.has() && !go()) return;
+  const g = resField.take();
+  go();
+  if (g && g.gw === gw && g.gh === gh && g.c === c) fieldR.addGrid(g.d, g.z);
+}
+
 // The particle count with the Density macro applied.
 const countNow = () => {
   const c = settings.count * densityK;
@@ -305,6 +496,7 @@ function growCap(full: number) {
   return Math.round(growFx.from * Math.pow(Math.max(1, full / growFx.from), u));
 }
 function ensureCount(want = countNow()) {
+  simSync();
   if (want > cap) {
     const grow = (a: Float32Array) => {
       const b = new Float32Array(want);
@@ -337,6 +529,7 @@ function ensureCount(want = countNow()) {
 // faded, instead of vanishing. More: any that were fading come back first.
 const OUT_SEC = 0.9;
 function setCount(want: number) {
+  simSync();
   for (let i = 0; i < Math.min(want, n); i++) gone[i] = 0;
   if (want >= n) return ensureCount(want);
   const now = performance.now() / 1000;
@@ -353,6 +546,7 @@ function trimGone() {
 let fadeClock = 0;
 
 function spawn(i: number, x: number, y: number) {
+  simSync();
   if (sndOn) sndBorn++;
   px[i] = ox[i] = x;
   py[i] = oy[i] = y;
@@ -365,6 +559,7 @@ function spawn(i: number, x: number, y: number) {
 
 // Starting velocity: a gentle random drift, plus the Launch settings.
 function launch(i: number) {
+  simSync();
   vx[i] = (Math.random() - 0.5) * 0.4;
   vy[i] = (Math.random() - 0.5) * 0.4;
   const v = settings.launchSpeed;
@@ -377,6 +572,7 @@ function launch(i: number) {
 }
 
 function rebirth(i: number) {
+  simSync();
   age[i] = 0;
   rest[i] = 0;
   rnd[i] = Math.random();
@@ -405,7 +601,7 @@ function fadeOf(i: number) {
       const f = Math.max(0, Math.min(1, (far - 0.2) / 0.55));
       a *= 1 - fog * 0.95 * f * f * (3 - 2 * f);
     }
-    if (settings.depthSoft > 0) a /= 1 + settings.depthSoft * Math.max(0, far - 0.35) * 5;
+    if (settings.depthSoft > 0 && !dofOn()) a /= 1 + settings.depthSoft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 5;
   }
   return lightOn ? a * shadeLit[i] : a;
 }
@@ -435,10 +631,11 @@ try {
   autoQuality = localStorage.getItem('pf-autoq') !== '0';
 } catch {}
 function resize() {
+  simSync();
   // Auto: phones at their native density (a stretched canvas measured slower
   // on iPhones than drawing every pixel), desktop at most 2× as before.
   const cap = densityPref || (PHONE ? 3 : 2);
-  dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, cap) * renderScale);
+  dpr = printDpr || Math.max(0.5, Math.min(window.devicePixelRatio || 1, cap) * renderScale);
   const ow = w, oh = h;
   w = canvas.clientWidth;
   h = canvas.clientHeight;
@@ -509,6 +706,8 @@ const SND_MEM_KEY = 'particle-field:sound-layer-levels';
 const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndEngine', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
 const SND_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 let sndOn = false;
+// Feed's Mute: the sound sleeps, so nothing plays and nothing moves the field.
+let feedQuiet = false;
 const sndHitQ: number[] = [];
 let sndThump = 0;
 let sndBorn = 0;
@@ -1317,8 +1516,36 @@ function updateFlowFreqs() {
 // and never pile up into streams. Its waves also tile in wrap mode.
 let fvx = 0;
 let fvy = 0;
+// Flow type Fluid: a real fluid underneath (fluid.ts), stepped once a frame.
+const fluid = new Fluid();
+let fluidPtr = { x: -1e4, y: -1e4 };
+// Each hand's index fingertip last frame (hands stir the fluid as the pointer does).
+const fluidHand: (Pt2 | null)[] = [null, null];
+function fluidStep(dt: number, kick: number) {
+  const S = settings;
+  const p = pointer;
+  const cap = (v: number) => Math.max(-30, Math.min(30, v));
+  const ptr: { x: number; y: number; dx: number; dy: number; r: number; k?: number }[] = [];
+  if (fluidPtr.x > -1e3 && p.x > -1e3 && (p.active || p.down)) ptr.push({ x: p.x, y: p.y, dx: cap(p.x - fluidPtr.x), dy: cap(p.y - fluidPtr.y), r: S.radius * 0.6 });
+  fluidPtr = { x: p.active || p.down ? p.x : -1e4, y: p.y };
+  const hs = handsOn() && !isPaint() ? cam.hands : [];
+  for (let k = 0; k < 2; k++) {
+    const hd = hs[k];
+    const at = hd ? { x: toSx(hd.x[8]), y: toSy(hd.y[8]) } : null;
+    const was = fluidHand[k];
+    if (at && was) ptr.push({ x: at.x, y: at.y, dx: cap(at.x - was.x), dy: cap(at.y - was.y), r: S.camHandReach * 0.6, k: S.camHandForce });
+    fluidHand[k] = at;
+  }
+  fluid.step({ w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2], wrap: S.edges === 'wrap', ptr, kick });
+}
 function flowVec(x: number, y: number) {
   const type = settings.flowType;
+  if (type === 'fluid') {
+    fluid.sample(x, y);
+    fvx = fluid.fx;
+    fvy = fluid.fy;
+    return;
+  }
   if (type === 'waves') {
     const a = flowAngle(x, y);
     fvx = Math.cos(a);
@@ -1457,6 +1684,7 @@ function pileBuild(floorY: number, bowlD: number) {
 }
 
 function step(dt: number) {
+  simLand();
   updateFlowFreqs();
   recordHistory();
   t += dt / 60;
@@ -1531,6 +1759,7 @@ function step(dt: number) {
   const lk = linkRun.out.amounts;
   if (lk.flow > 1 && flowNow < 0.15) flowNow = 0.15;
   flowNow *= (1 - blastK) * handDial.flow * lk.flow;
+  if (flowNow > 0 && S.flowType === 'fluid') fluidStep(dt, on && A.beat ? 0.4 + A.pulse * 0.6 : 0);
   speedNow *= handDial.speed * lk.speed;
   // Energy shake: the field trembles harder as the music lifts.
   const jitterNow = jitter + (on ? A.liftLevel * S.audioEnergyShake * 2.5 * I + hatJitA * S.audioHatJitter * 3 * I : 0);
@@ -1678,7 +1907,12 @@ function step(dt: number) {
   }
   // Children's slots first, so the emitter only launches parents.
   syncKids();
-  runEmitter(dt, on && A.beat);
+  // Resident particles are born on the GPU (see below); others here as always.
+  let births = emitCount(dt, on && A.beat);
+  if (!gpuSim.resident && births) {
+    emitMany(births);
+    births = 0;
+  }
   spawnTick(dt, on && A.beat);
   const deathKids = S.spawnOn === 'death' ? S.spawnCount : 0;
   const hitKids = S.spawnOn === 'hit';
@@ -1691,8 +1925,127 @@ function step(dt: number) {
   const bowlD = hitW === 'bowl' ? h * 0.3 : 0;
   if (pile) pileBuild(floorY, bowlD);
   const restHold = (0.3 + jitterNow * 0.6) ** 2;
-  const swarm = swarmForces();
+  // Flocking and personal space: on the GPU for resident particles, else here (below).
+  const swFl = S.flock * macro.flock;
+  const hunters = huntersNow();
+  const swarmWant = swFl > 0 || S.space > 0 || hunters > 0;
+  let swarm = false;
   const depthOn = settings.depth > 0;
+  // The forces and the move run on the GPU when they can (gpusim.ts), the
+  // bookkeeping before and the edges after stay here. Anything the GPU step
+  // can't take (more waves, wells or camera points than it has room for)
+  // keeps the whole step on the CPU, so a scene never changes with the path.
+  simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
+  // Everything the GPU step needs to know this frame.
+  const simF = (aux = false): SimForces => {
+    const fl = S.flowType === 'fluid' ? fluid : null;
+    const wv: number[] = [];
+    for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
+    const wl: number[] = [];
+    for (const p of wellsNow) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
+    const hop = hopKick > 0.02 && hopMax > hopMin ? hopKick * hopAmt * 1.2 : 0;
+    return {
+      w, h, dt, t,
+      jitter: jitterNow,
+      gravX: swayF,
+      gravY: gravNow * 0.05,
+      windX, windY,
+      flowType: SIM_FLOWS[settings.flowType] ?? 2,
+      flow: flowNow,
+      flowScale: settings.flowScale,
+      tt: t * settings.flowSpeed,
+      fk: [fk.x1, fk.y1, fk.x2, fk.y2],
+      tick: tickNow,
+      homeK, homeDamp, wordScale, hop, hopMin, hopMax, hopLetters, hopIdx,
+      shiver: homeK > 0 ? wordShiver : 0,
+      ent: entK,
+      wells: wl, wellF, wellReach,
+      tension, kick, kickBand: kickBand as [number, number, number], swirl, swirlBand: swirlBand as [number, number, number],
+      ptr: [pointer.x, pointer.y, radius, force, usePointer ? (pointerMode === 'repel' ? 1 : pointerMode === 'attract' ? 2 : 3) : 0],
+      whirl: whirlK,
+      gather: [gathering ? 1 : 0, gx, gy, gatherR, gatherMin, gatherCore, holdGather ? 1 : 0, holdImplode ? 1 : 0, cf],
+      waves: wv,
+      damp,
+      speed: speedNow,
+      depth: depthOn ? settings.depth : 0,
+      place: [place.on ? 1 : 0, place.cx, place.cy, place.ox, place.oy, place.c, place.s],
+      hands: handPts.flatMap((q) => [q.x, q.y]),
+      handR, handF,
+      handMode: settings.camHands === 'attract' ? 1 : settings.camHands === 'repel' ? 2 : 3,
+      pinches: pinchPts.flatMap((q) => [q.x, q.y]),
+      sweeps: sweepPts.flatMap((q) => [q.x, q.y, q.vx, q.vy, q.r]),
+      sweepK: settings.poseSweep,
+      pulls: pullPts.flatMap((q) => [q.x, q.y, q.r, q.f]),
+      restHold: sticky && blastK === 0 ? restHold : 0,
+      swarm: !!swarm,
+      aux,
+      fluid: fl && { W: fl.W, H: fl.H, cell: fl.cell, wrap: S.edges === 'wrap', u: fl.u, v: fl.v, gen: fl.gen },
+    };
+  };
+  // Resident: nothing here needs the CPU to touch each particle, so they
+  // stay on the GPU between frames and are drawn from there (no copy back).
+  const resGo =
+    simElig && resWanted() && !pile && stones.length <= RES_MAX_STONES && !(sndOn && (ob || stones.length)) && !(swarmWant && hunters > 0) && !(kidTo > kidFrom) && !hitKids &&
+    !(deathKids && lifeOn) && !(sndOn && (settings.edges === 'bounce' || settings.sndHitFrom === 'edge'));
+  if (resGo && (gpuSim.resident ? resN === n : resEnter())) {
+    let renewP = 0;
+    if (settings.renew > 0 && !lifeOn && !emitting && settings.shape === 'none' && n > 0) {
+      // The CPU picks this many at random a frame; here each has that chance.
+      renewAcc += (n * settings.renew * dt) / 1200;
+      const k = Math.floor(renewAcc);
+      renewAcc -= k;
+      renewP = k / n;
+    }
+    if (resHomesDirty) {
+      resHomesDirty = false;
+      const A = gpuSim.A;
+      for (let i = 0, q = 0; i < n; i++, q += 4) {
+        A[q] = hx[i];
+        A[q + 1] = hy[i];
+        A[q + 2] = pz[i];
+      }
+      gpuSim.homes(n);
+    }
+    const S2 = settings;
+    swarm = swarmWant;
+    const swR = Math.max(swFl > 0 ? S2.flockRange : 0, S2.space > 0 ? S2.spaceDist : 0);
+    gpuSim.step(n, { ...simF(), life: S2.lifespan * 60, swallow: S2.shape === 'none' && !emitting, coast }, {
+      edge: S2.edges === 'bounce' ? 1 : 0,
+      enter: S2.edges === 'enter' && flow > 0,
+      lifeOn,
+      renewP,
+      fadeIn: FADE_IN,
+      fadeOut: FADE_OUT,
+      launch: [S2.launchSpeed, (S2.launchDir / 180) * Math.PI, (S2.launchSpread / 360) * Math.PI * 2],
+      emit: RES_EMIT[S2.emitter] ?? 0,
+      emitOut: S2.emitOut,
+      emitXY: [S2.emitX * w, S2.emitY * h],
+      emitR: S2.emitSize,
+      emitAng: (S2.emitAngle / 180) * Math.PI,
+      camA,
+      ptrAt: [pointer.x, pointer.y, pointer.x > -1e3 ? 1 : 0],
+      births,
+      hitW: hitW === 'floor' ? 1 : hitW === 'box' ? 2 : hitW === 'bowl' ? 3 : 0,
+      hitDo: S2.hitDo === 'slide' ? 1 : S2.hitDo === 'stick' ? 2 : S2.hitDo === 'bounce' ? 0 : 3,
+      floorY,
+      bowlD,
+      hitFric: S2.hitFriction,
+      hitBounce: S2.hitBounce,
+      ob,
+      cell: OB_CELL,
+      hitOb,
+      obMargin,
+      obF,
+      obIn: settings.obsInside ? 1.8 : 1,
+      stones,
+      stoneM: OB_MARGIN,
+      swarm: swarmWant ? { range: swR, cols: Math.ceil(w / swR) + 1, rows: Math.ceil(h / swR) + 1, fl: swFl, sp: S2.space, fr: S2.flockRange, sd: S2.spaceDist, align: S2.flockAlign * macro.align, coh: S2.flockCohesion, sep: S2.flockSep } : null,
+    });
+    return;
+  }
+  simSync();
+  swarm = swarmWant && swarmForces();
+  if (births) emitMany(births);
   // Keep fresh: mark a trickle of particles to fade out and start over, so
   // flows and forces can't pull the whole field into a few lines for good.
   if (settings.renew > 0 && !lifeOn && !emitting && settings.shape === 'none' && n > 0) {
@@ -1703,6 +2056,476 @@ function step(dt: number) {
       if (!dead[i] && span[i] <= 0) span[i] = age[i] + FADE_OUT;
     }
   }
+  const gpuGo = simElig && simWantGpu() && gpuSim.reserve(n);
+  const gS = gpuSim.S;
+  const gA = gpuSim.A;
+  const gB = gpuSim.B;
+  const gAux = gpuGo && (!!swarm || coast);
+  if (gpuGo) for (let q = 3; q < n * 4; q += 4) gA[q] = 2;
+  const gSwallow = gpuGo && settings.shape === 'none' && !emitting && wellsNow.some((p) => p.kind === 'attract');
+  // After the move: floors, edges, obstacles and stones (the CPU and GPU paths share it).
+  const afterMove = (i: number) => {
+
+      if (hitW !== 'none') {
+        let hit = 0;
+        let hnx = 0;
+        let hny = -1;
+        // The floor (a bowl curves up to the sides), with piles on top.
+        let fy = floorY;
+        if (bowlD) {
+          const u = (px[i] / w) * 2 - 1;
+          fy = floorY - bowlD * u * u;
+          const sl = (-bowlD * 2 * u * 2) / w;
+          const l = Math.hypot(sl, 1);
+          hnx = sl / l;
+          hny = -1 / l;
+        }
+        if (pile) {
+          const c = Math.min(pileN - 1, Math.max(0, (px[i] / pileCell) | 0));
+          const top = pileTop[c];
+          if (py[i] >= top && oy[i] <= top + pileGrain * 2) {
+            const lo = c > 0 ? pileTop[c - 1] : -1e9;
+            const ro = c < pileN - 1 ? pileTop[c + 1] : -1e9;
+            const right = ro > lo || (ro === lo && Math.random() < 0.5);
+            if (Math.max(lo, ro) - top > pileGrain * 1.5) {
+              // Rolls down the side of the heap.
+              px[i] += (right ? 1 : -1) * pileCell;
+              py[i] = top;
+              vx[i] = (right ? 1 : -1) * 0.4;
+              vy[i] = 0.3;
+            } else {
+              py[i] = oy[i] = top;
+              hit = Math.max(0, vy[i]);
+              vx[i] = vy[i] = 0;
+              rest[i] = 2;
+              pileTop[c] -= pileGrain;
+            }
+          } else if (py[i] > fy) {
+            py[i] = fy;
+            hit = hitResp(i, hnx, hny);
+          }
+        } else if (py[i] > fy) {
+          py[i] = fy;
+          hit = hitResp(i, hnx, hny);
+        }
+        // A ceiling, so nothing wraps round to below the floor.
+        if (py[i] < 0 && !emitting) {
+          py[i] = 0;
+          hit = Math.max(hit, hitResp(i, 0, 1));
+        }
+        if (hitW === 'box') {
+          if (px[i] < 0) {
+            px[i] = 0;
+            hit = Math.max(hit, hitResp(i, 1, 0));
+            hnx = 1;
+            hny = 0;
+          } else if (px[i] >= w) {
+            px[i] = w - 0.5;
+            hit = Math.max(hit, hitResp(i, -1, 0));
+            hnx = -1;
+            hny = 0;
+          }
+        }
+        if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, hnx, hny, Math.min(1.5, 0.4 + hit / 2.5));
+        if (rest[i]) return;
+      }
+
+      if (px[i] < 0 || px[i] >= w || py[i] < 0 || py[i] >= h) {
+        const edges = settings.edges;
+        if (kid[i] && kid[i] < 3 && i >= kidFrom && i < kidTo) {
+          // Children that leave the screen are done (no wrapping back in).
+          kidDied(i);
+          return;
+        } else if (emitting) {
+          // Emitted particles leave for good and wait to be emitted again.
+          dead[i] = 1;
+          px[i] = ox[i] = Math.min(w - 1, Math.max(0, px[i]));
+          py[i] = oy[i] = Math.min(h - 1, Math.max(0, py[i]));
+        } else if (edges === 'bounce') {
+          if (sndOn) sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
+          if (px[i] < 0 || px[i] >= w) vx[i] = -vx[i];
+          if (py[i] < 0 || py[i] >= h) vy[i] = -vy[i];
+          px[i] = Math.min(w - 0.5, Math.max(0, px[i]));
+          py[i] = Math.min(h - 0.5, Math.max(0, py[i]));
+        } else if (edges === 'enter' && flow > 0) {
+          // Come back in at an edge where the current flows inwards.
+          enterFromEdge(i);
+        } else {
+          if (sndOn && settings.sndHitFrom === 'edge') sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
+          // Wrap. The flow field tiles the screen in this mode, so there's no
+          // seam where opposing currents could trap particles.
+          px[i] = ox[i] = ((px[i] % w) + w) % w;
+          py[i] = oy[i] = ((py[i] % h) + h) % h;
+        }
+      }
+
+      if (ob) {
+        const gx = (px[i] / OB_CELL) | 0;
+        const gy = (py[i] / OB_CELL) | 0;
+        if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
+          const c = gy * ob.W + gx;
+          const d = ob.sd[c];
+          if (hitOb) {
+            // Solid: bounce, slide or stick on the edge.
+            if (d < 1.5) {
+              const nx = ob.nx[c];
+              const ny = ob.ny[c];
+              px[i] += nx * (1.5 - d);
+              py[i] += ny * (1.5 - d);
+              const hit = hitResp(i, nx, ny);
+              if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, nx, ny, Math.min(1.5, 0.4 + hit / 2.5));
+            }
+          } else if (d < obMargin) {
+            const nx = ob.nx[c];
+            const ny = ob.ny[c];
+            const near = 1 - Math.max(0, d) / obMargin;
+            // Slide: drop the part of the velocity that heads into the edge.
+            const vn = vx[i] * nx + vy[i] * ny;
+            if (vn < 0) {
+              if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
+              // Inside: bounce off the edge (k up to 2) so they keep moving round the room.
+              const k = Math.min(1, near * obF) * (settings.obsInside ? 1.8 : 1);
+              vx[i] -= vn * nx * k;
+              vy[i] -= vn * ny * k;
+            }
+            vx[i] += nx * near * near * 0.3 * obF * dt;
+            vy[i] += ny * near * near * 0.3 * obF * dt;
+            if (d < 0) {
+              const out = Math.min(-d + 1, 6 * dt);
+              px[i] += nx * out;
+              py[i] += ny * out;
+            }
+          }
+        }
+      }
+      for (let si = 0; si < stones.length; si++) {
+        const st = stones[si];
+        const dx = px[i] - st.x;
+        const dy = py[i] - st.y;
+        if (dx > st.r + OB_MARGIN || dx < -st.r - OB_MARGIN || dy > st.r + OB_MARGIN || dy < -st.r - OB_MARGIN) continue;
+        const thumbRad = st.r;
+        const thumbReach = st.r + OB_MARGIN;
+        const dd = dx * dx + dy * dy;
+        if (dd < thumbReach * thumbReach) {
+          const dist = Math.sqrt(dd) || 1;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          const d = dist - thumbRad;
+          const near = 1 - Math.max(0, d) / OB_MARGIN;
+          const vn = vx[i] * nx + vy[i] * ny;
+          if (vn < 0) {
+            if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
+            const k = Math.min(1, near);
+            vx[i] -= vn * nx * k;
+            vy[i] -= vn * ny * k;
+          }
+          vx[i] += nx * near * near * 0.3 * dt;
+          vy[i] += ny * near * near * 0.3 * dt;
+          // Anything under the thumb when it lands is pushed out, not trapped.
+          if (d < 0) {
+            const out = Math.min(-d + 1, 10 * dt);
+            px[i] += nx * out;
+            py[i] += ny * out;
+          }
+        }
+      }
+  };
+  // The forces and the move for one particle, on the CPU. False: it stayed put (resting).
+  const cpuMove = (i: number) => {
+      let ax = (Math.random() - 0.5) * jitterNow;
+      let ay = (Math.random() - 0.5) * jitterNow + gravNow * 0.05;
+      ax += swayF;
+
+      if (flowNow > 0) {
+        flowVec(px[i], py[i]);
+        if (tickNow !== 0) {
+          const c = Math.cos(tickNow);
+          const sn = Math.sin(tickNow);
+          const fx = fvx;
+          fvx = fx * c - fvy * sn;
+          fvy = fx * sn + fvy * c;
+        }
+        if (settings.flowType !== 'waves') {
+          // Steer the velocity towards the field (advection) rather than pushing:
+          // inertia would fling particles out of the swirls and into streams.
+          ax += (fvx * flowNow * 0.9 - vx[i]) * 0.06;
+          ay += (fvy * flowNow * 0.9 - vy[i]) * 0.06;
+        } else {
+          ax += fvx * flowNow * 0.05;
+          ay += fvy * flowNow * 0.05;
+        }
+      }
+
+      if (swarm) {
+        ax += swx[i];
+        ay += swy[i];
+      }
+      if (homeK > 0 && !free[i] && !kid[i]) {
+        // Spring towards the home position, with a little extra damping so it
+        // settles instead of wobbling forever.
+        // Word pulse scales the target about the centre with the kick.
+        let tx = wordScale === 1 ? hx[i] : cxW + (hx[i] - cxW) * wordScale;
+        let ty = wordScale === 1 ? hy[i] : cyH + (hy[i] - cyH) * wordScale;
+        if (place.on) [tx, ty] = placed(tx, ty);
+        ax += (tx - px[i]) * homeK - vx[i] * homeDamp;
+        ay += (ty - py[i]) * homeK - vy[i] * homeDamp;
+        // Letter hop: one letter (a slice of the shape) jumps on each kick.
+        if (hopKick > 0.02 && hopMax > hopMin) {
+          const li = Math.min(hopLetters - 1, (((hx[i] - hopMin) / (hopMax - hopMin + 0.01)) * hopLetters) | 0);
+          if (li === hopIdx) ay -= hopKick * hopAmt * 1.2;
+        }
+        // Build-up scatter: the shape shivers apart as the tension rises.
+        if (wordShiver > 0) {
+          ax += (Math.random() - 0.5) * wordShiver;
+          ay += (Math.random() - 0.5) * wordShiver;
+        }
+      }
+      if (entK > 0) {
+        const [ex, ey] = place.on ? placed(hx[i], hy[i]) : [hx[i], hy[i]];
+        ax += ((ex - px[i]) * 0.06 - vx[i] * 0.4) * entK;
+        ay += ((ey - py[i]) * 0.06 - vy[i] * 0.4) * entK;
+      }
+      if (windX !== 0 || windY !== 0) {
+        ax += windX;
+        ay += windY;
+      }
+      // Hands: each fingertip is a small force; a pinch grabs what's near.
+      for (const hp of handPts) {
+        const dx = px[i] - hp.x;
+        const dy = py[i] - hp.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > handR2) continue;
+        const d = Math.sqrt(d2) + 0.001;
+        const f = handF * (1 - d / handR) * Math.min(1, d / 10);
+        const nx = dx / d;
+        const ny = dy / d;
+        if (settings.camHands === 'attract') {
+          ax -= nx * f;
+          ay -= ny * f;
+        } else if (settings.camHands === 'repel') {
+          ax += nx * f;
+          ay += ny * f;
+        } else {
+          ax += (-ny - nx * 0.2) * f;
+          ay += (nx - ny * 0.2) * f;
+        }
+      }
+      // Body: wrists sweep particles along with them. Eyes and gaze pull.
+      for (const sp of sweepPts) {
+        const dx = px[i] - sp.x;
+        const dy = py[i] - sp.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > sp.r * sp.r) continue;
+        const k = (1 - Math.sqrt(d2) / sp.r) * 0.12 * settings.poseSweep;
+        ax += (sp.vx - vx[i]) * k;
+        ay += (sp.vy - vy[i]) * k;
+      }
+      for (const pl of pullPts) {
+        const dx = pl.x - px[i];
+        const dy = pl.y - py[i];
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d > pl.r) continue;
+        const f = pl.f * Math.min(1, d / 12) * (1 - (d / pl.r) * 0.5);
+        ax += (dx / d) * f;
+        ay += (dy / d) * f;
+      }
+      for (const pp of pinchPts) {
+        const dx = pp.x - px[i];
+        const dy = pp.y - py[i];
+        const d2 = dx * dx + dy * dy;
+        if (d2 > handR2 * 4) continue;
+        ax += dx * 0.02 - vx[i] * 0.15;
+        ay += dy * 0.02 - vy[i] * 0.15;
+      }
+      for (const wl of wellsNow) {
+        const dx = px[i] - wl.x;
+        const dy = py[i] - wl.y;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d > wellReach * 3) continue;
+        // Smooth falloff over the reach, softened at the core so nothing
+        // collapses to a single point.
+        const f = wellF * Math.exp(-d / wellReach) * Math.min(1, d / 18);
+        const nx = dx / d;
+        const ny = dy / d;
+        if (wl.kind === 'attract') {
+          ax -= nx * f;
+          ay -= ny * f;
+          // Swallowed at the core: comes back in from a random edge, so an
+          // attractor keeps feeding instead of ending as one tight ring.
+          if (d < 28 && settings.shape === 'none' && !emitting) {
+            const e = Math.random() * 4;
+            const u = Math.random();
+            px[i] = ox[i] = e < 1 ? u * w : e < 2 ? u * w : e < 3 ? 1 : w - 1;
+            py[i] = oy[i] = e < 1 ? 1 : e < 2 ? h - 1 : u * h;
+            vx[i] = vy[i] = 0;
+            rebirth(i);
+          }
+        } else if (wl.kind === 'repel') {
+          ax += nx * f;
+          ay += ny * f;
+        } else {
+          // Vortex: mostly spin, with a little pull so particles orbit.
+          ax += (-ny - nx * 0.25) * f;
+          ay += (nx - ny * 0.25) * f;
+        }
+      }
+
+      if (tension > 0) {
+        ax += (cx - px[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
+        ay += (cy - py[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
+      }
+
+      if (kick !== 0) {
+        const dx = px[i] - cx;
+        const dy = py[i] - cy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        // Outer particles move more, so it reads as the whole field expanding.
+        const k = kick * kickBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.5));
+        ax += (dx / d) * k;
+        ay += (dy / d) * k;
+      }
+
+      if (swirl !== 0) {
+        const dx = px[i] - cx;
+        const dy = py[i] - cy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        const k = swirl * swirlBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.4));
+        ax += (-dy / d) * k;
+        ay += (dx / d) * k;
+      }
+
+      if (usePointer) {
+        const dx = px[i] - pointer.x;
+        const dy = py[i] - pointer.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < r2) {
+          const d = Math.sqrt(d2) + 0.001;
+          const f = (1 - d / radius) * force * (depthOn ? Math.max(0.1, 1 + (pz[i] * 1.5 - 0.75) * settings.depth) : 1);
+          const nx = dx / d;
+          const ny = dy / d;
+          if (pointerMode === 'repel') {
+            ax += nx * f;
+            ay += ny * f;
+          } else if (pointerMode === 'attract') {
+            ax -= nx * f * 0.6;
+            ay -= ny * f * 0.6;
+          } else {
+            // Swirl around the pointer with a slight pull inward.
+            ax += (-ny - nx * 0.25) * f;
+            ay += (nx - ny * 0.25) * f;
+          }
+        }
+      }
+
+      if (whirlK > 0) {
+        // Whirl transition: everything spins round the centre for a moment.
+        const dx = px[i] - w / 2;
+        const dy = py[i] - h / 2;
+        const d = Math.sqrt(dx * dx + dy * dy) + 1;
+        ax += (-dy / d - (dx / d) * 0.2) * whirlK;
+        ay += (dx / d - (dy / d) * 0.2) * whirlK;
+      }
+
+      if (gathering) {
+        // Pull into a spinning orb: a spring towards the pointer plus a
+        // tangential push, so particles orbit instead of collapsing to a dot.
+        const dx = px[i] - gx;
+        const dy = py[i] - gy;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        if (d < gatherR || gatherMin > 0) {
+          const f = Math.max(gatherMin, 1 - d / gatherR) * cf * (holdImplode ? 0.55 : 1);
+          const nx = dx / d;
+          const ny = dy / d;
+          // Hold: ease off at the core. Full-field: each particle settles at its
+          // own radius (spread evenly over a disc), so the orb fills in.
+          const rest = holdGather ? 0 : gatherCore * Math.sqrt((i * 0.618034) % 1);
+          const pull = holdGather ? Math.min(1, d / gatherCore) : Math.max(-1, Math.min(1, (d - rest) / 40));
+          // Extra drag inside the well keeps the orb dense instead of a ring.
+          const spin = holdGather ? 0.3 : 0.25 * Math.min(1, rest / gatherCore + 0.2);
+          const drag = holdGather ? 0.08 : 0.12;
+          ax += (-nx * 1.2 * pull - ny * spin) * f - vx[i] * drag * f;
+          ay += (-ny * 1.2 * pull + nx * spin) * f - vy[i] * drag * f;
+        }
+      }
+
+      for (const wv of waves) {
+        const band = wv.width;
+        if (wv.kind === 'sweep') {
+          // A line across the screen pushing particles along its travel.
+          const along = wv.angle === 0 ? px[i] : py[i];
+          const off = along - wv.r;
+          if (Math.abs(off) < band) {
+            const prof = wv.soft ? Math.sin((off / band) * Math.PI) * 0.7 : 1 - Math.abs(off) / band;
+            const f = prof * wv.life * 1.6 * wv.force * wv.dir;
+            if (wv.angle === 0) ax += f;
+            else ay += f;
+          }
+          continue;
+        }
+        const dx = px[i] - wv.x;
+        const dy = py[i] - wv.y;
+        const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
+        const off = d - wv.r;
+        if (Math.abs(off) < band) {
+          const nx = dx / d;
+          const ny = dy / d;
+          const edge = 1 - Math.abs(off) / band;
+          let f: number;
+          // Smooth push-then-pull profile used by ripples and soft waves.
+          const wobble = Math.sin((off / band) * Math.PI);
+          if (wv.soft && wv.kind !== 'twist') {
+            let m = 1;
+            if (wv.kind === 'star') m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle))) ** 6 * 2.5;
+            f = wobble * wv.life * 0.7 * m * (wv.kind === 'implode' ? -1 : 1);
+          } else if (wv.kind === 'ripple') {
+            // Push ahead of the ring, pull behind it: particles bob as it
+            // passes and settle back near where they were.
+            f = wobble * wv.life * 0.9;
+          } else if (wv.kind === 'implode') {
+            f = -edge * wv.life * 1.4;
+          } else if (wv.kind === 'twist') {
+            const t2 = edge * wv.life * 1.6 * wv.force * wv.dir;
+            ax += -ny * t2;
+            ay += nx * t2;
+            continue;
+          } else if (wv.kind === 'star') {
+            // Six spokes: only push where the angle lines up with one.
+            const m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle)));
+            f = edge * wv.life * 3 * m ** 6;
+          } else {
+            f = edge * wv.life * 2.2;
+          }
+          f *= wv.force;
+          ax += nx * f;
+          ay += ny * f;
+        }
+      }
+
+      if (rest[i]) {
+        // Stuck or resting on a pile: stays put until something pushes harder
+        // than gravity (a blast, a wave, the pointer).
+        const ey = ay - gravNow * 0.05;
+        if (sticky && blastK === 0 && ax * ax + ey * ey < restHold) {
+          vx[i] = vy[i] = 0;
+          ox[i] = px[i];
+          oy[i] = py[i];
+          return false;
+        }
+        rest[i] = 0;
+      }
+      // Launched particles coast: friction eases in over their first second,
+      // so Launch speed carries them visibly before the field takes over.
+      let dmp = damp;
+      if (coast && age[i] < 62) dmp = 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30));
+      vx[i] = (vx[i] + ax * dt) * Math.pow(dmp, dt);
+      vy[i] = (vy[i] + ay * dt) * Math.pow(dmp, dt);
+      ox[i] = px[i];
+      oy[i] = py[i];
+      const zs = depthOn ? depthK(0.35 + pz[i], settings.depth) : 1;
+      px[i] += vx[i] * speedNow * zs * dt;
+      py[i] += vy[i] * speedNow * zs * dt;
+    return true;
+  };
   for (let i = 0; i < n; i++) {
     if (dead[i]) continue;
     age[i] += dt;
@@ -1745,463 +2568,96 @@ function step(dt: number) {
       rebirth(i);
       launch(i);
     }
-    let ax = (Math.random() - 0.5) * jitterNow;
-    let ay = (Math.random() - 0.5) * jitterNow + gravNow * 0.05;
-    ax += swayF;
-
-    if (flowNow > 0) {
-      flowVec(px[i], py[i]);
-      if (tickNow !== 0) {
-        const c = Math.cos(tickNow);
-        const sn = Math.sin(tickNow);
-        const fx = fvx;
-        fvx = fx * c - fvy * sn;
-        fvy = fx * sn + fvy * c;
+    // A particle an attractor is about to swallow takes the CPU path this
+    // frame, so its forces land in the same order as they always have.
+    if (gpuGo && !(gSwallow && wellsNow.some((wl) => wl.kind === 'attract' && Math.hypot(px[i] - wl.x, py[i] - wl.y) + 0.001 < Math.min(28, wellReach * 3 + 1e-9)))) {
+      const q = i * 4;
+      gS[q] = px[i];
+      gS[q + 1] = py[i];
+      gS[q + 2] = vx[i];
+      gS[q + 3] = vy[i];
+      gA[q] = hx[i];
+      gA[q + 1] = hy[i];
+      gA[q + 2] = pz[i];
+      gA[q + 3] = (free[i] || kid[i] ? 1 : 0) + (rest[i] ? 4 : 0);
+      if (gAux) {
+        gB[q] = swarm ? swx[i] : 0;
+        gB[q + 1] = swarm ? swy[i] : 0;
+        gB[q + 2] = coast && age[i] < 62 ? 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30)) : 0;
       }
-      if (settings.flowType !== 'waves') {
-        // Steer the velocity towards the field (advection) rather than pushing:
-        // inertia would fling particles out of the swirls and into streams.
-        ax += (fvx * flowNow * 0.9 - vx[i]) * 0.06;
-        ay += (fvy * flowNow * 0.9 - vy[i]) * 0.06;
-      } else {
-        ax += fvx * flowNow * 0.05;
-        ay += fvy * flowNow * 0.05;
-      }
+      continue;
     }
-
-    if (swarm) {
-      ax += swx[i];
-      ay += swy[i];
-    }
-    if (homeK > 0 && !free[i] && !kid[i]) {
-      // Spring towards the home position, with a little extra damping so it
-      // settles instead of wobbling forever.
-      // Word pulse scales the target about the centre with the kick.
-      let tx = wordScale === 1 ? hx[i] : cxW + (hx[i] - cxW) * wordScale;
-      let ty = wordScale === 1 ? hy[i] : cyH + (hy[i] - cyH) * wordScale;
-      if (place.on) [tx, ty] = placed(tx, ty);
-      ax += (tx - px[i]) * homeK - vx[i] * homeDamp;
-      ay += (ty - py[i]) * homeK - vy[i] * homeDamp;
-      // Letter hop: one letter (a slice of the shape) jumps on each kick.
-      if (hopKick > 0.02 && hopMax > hopMin) {
-        const li = Math.min(hopLetters - 1, (((hx[i] - hopMin) / (hopMax - hopMin + 0.01)) * hopLetters) | 0);
-        if (li === hopIdx) ay -= hopKick * hopAmt * 1.2;
-      }
-      // Build-up scatter: the shape shivers apart as the tension rises.
-      if (wordShiver > 0) {
-        ax += (Math.random() - 0.5) * wordShiver;
-        ay += (Math.random() - 0.5) * wordShiver;
-      }
-    }
-    if (entK > 0) {
-      const [ex, ey] = place.on ? placed(hx[i], hy[i]) : [hx[i], hy[i]];
-      ax += ((ex - px[i]) * 0.06 - vx[i] * 0.4) * entK;
-      ay += ((ey - py[i]) * 0.06 - vy[i] * 0.4) * entK;
-    }
-    if (windX !== 0 || windY !== 0) {
-      ax += windX;
-      ay += windY;
-    }
-    // Hands: each fingertip is a small force; a pinch grabs what's near.
-    for (const hp of handPts) {
-      const dx = px[i] - hp.x;
-      const dy = py[i] - hp.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 > handR2) continue;
-      const d = Math.sqrt(d2) + 0.001;
-      const f = handF * (1 - d / handR) * Math.min(1, d / 10);
-      const nx = dx / d;
-      const ny = dy / d;
-      if (settings.camHands === 'attract') {
-        ax -= nx * f;
-        ay -= ny * f;
-      } else if (settings.camHands === 'repel') {
-        ax += nx * f;
-        ay += ny * f;
-      } else {
-        ax += (-ny - nx * 0.2) * f;
-        ay += (nx - ny * 0.2) * f;
-      }
-    }
-    // Body: wrists sweep particles along with them. Eyes and gaze pull.
-    for (const sp of sweepPts) {
-      const dx = px[i] - sp.x;
-      const dy = py[i] - sp.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 > sp.r * sp.r) continue;
-      const k = (1 - Math.sqrt(d2) / sp.r) * 0.12 * settings.poseSweep;
-      ax += (sp.vx - vx[i]) * k;
-      ay += (sp.vy - vy[i]) * k;
-    }
-    for (const pl of pullPts) {
-      const dx = pl.x - px[i];
-      const dy = pl.y - py[i];
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d > pl.r) continue;
-      const f = pl.f * Math.min(1, d / 12) * (1 - (d / pl.r) * 0.5);
-      ax += (dx / d) * f;
-      ay += (dy / d) * f;
-    }
-    for (const pp of pinchPts) {
-      const dx = pp.x - px[i];
-      const dy = pp.y - py[i];
-      const d2 = dx * dx + dy * dy;
-      if (d2 > handR2 * 4) continue;
-      ax += dx * 0.02 - vx[i] * 0.15;
-      ay += dy * 0.02 - vy[i] * 0.15;
-    }
-    for (const wl of wellsNow) {
-      const dx = px[i] - wl.x;
-      const dy = py[i] - wl.y;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d > wellReach * 3) continue;
-      // Smooth falloff over the reach, softened at the core so nothing
-      // collapses to a single point.
-      const f = wellF * Math.exp(-d / wellReach) * Math.min(1, d / 18);
-      const nx = dx / d;
-      const ny = dy / d;
-      if (wl.kind === 'attract') {
-        ax -= nx * f;
-        ay -= ny * f;
-        // Swallowed at the core: comes back in from a random edge, so an
-        // attractor keeps feeding instead of ending as one tight ring.
-        if (d < 28 && settings.shape === 'none' && !emitting) {
-          const e = Math.random() * 4;
-          const u = Math.random();
-          px[i] = ox[i] = e < 1 ? u * w : e < 2 ? u * w : e < 3 ? 1 : w - 1;
-          py[i] = oy[i] = e < 1 ? 1 : e < 2 ? h - 1 : u * h;
-          vx[i] = vy[i] = 0;
-          rebirth(i);
-        }
-      } else if (wl.kind === 'repel') {
-        ax += nx * f;
-        ay += ny * f;
-      } else {
-        // Vortex: mostly spin, with a little pull so particles orbit.
-        ax += (-ny - nx * 0.25) * f;
-        ay += (nx - ny * 0.25) * f;
-      }
-    }
-
-    if (tension > 0) {
-      ax += (cx - px[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
-      ay += (cy - py[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
-    }
-
-    if (kick !== 0) {
-      const dx = px[i] - cx;
-      const dy = py[i] - cy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      // Outer particles move more, so it reads as the whole field expanding.
-      const k = kick * kickBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.5));
-      ax += (dx / d) * k;
-      ay += (dy / d) * k;
-    }
-
-    if (swirl !== 0) {
-      const dx = px[i] - cx;
-      const dy = py[i] - cy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      const k = swirl * swirlBand[i % 3] * Math.min(1, d / (Math.min(w, h) * 0.4));
-      ax += (-dy / d) * k;
-      ay += (dx / d) * k;
-    }
-
-    if (usePointer) {
-      const dx = px[i] - pointer.x;
-      const dy = py[i] - pointer.y;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < r2) {
-        const d = Math.sqrt(d2) + 0.001;
-        const f = (1 - d / radius) * force * (depthOn ? Math.max(0.1, 1 + (pz[i] * 1.5 - 0.75) * settings.depth) : 1);
-        const nx = dx / d;
-        const ny = dy / d;
-        if (pointerMode === 'repel') {
-          ax += nx * f;
-          ay += ny * f;
-        } else if (pointerMode === 'attract') {
-          ax -= nx * f * 0.6;
-          ay -= ny * f * 0.6;
-        } else {
-          // Swirl around the pointer with a slight pull inward.
-          ax += (-ny - nx * 0.25) * f;
-          ay += (nx - ny * 0.25) * f;
-        }
-      }
-    }
-
-    if (whirlK > 0) {
-      // Whirl transition: everything spins round the centre for a moment.
-      const dx = px[i] - w / 2;
-      const dy = py[i] - h / 2;
-      const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      ax += (-dy / d - (dx / d) * 0.2) * whirlK;
-      ay += (dx / d - (dy / d) * 0.2) * whirlK;
-    }
-
-    if (gathering) {
-      // Pull into a spinning orb: a spring towards the pointer plus a
-      // tangential push, so particles orbit instead of collapsing to a dot.
-      const dx = px[i] - gx;
-      const dy = py[i] - gy;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      if (d < gatherR || gatherMin > 0) {
-        const f = Math.max(gatherMin, 1 - d / gatherR) * cf * (holdImplode ? 0.55 : 1);
-        const nx = dx / d;
-        const ny = dy / d;
-        // Hold: ease off at the core. Full-field: each particle settles at its
-        // own radius (spread evenly over a disc), so the orb fills in.
-        const rest = holdGather ? 0 : gatherCore * Math.sqrt((i * 0.618034) % 1);
-        const pull = holdGather ? Math.min(1, d / gatherCore) : Math.max(-1, Math.min(1, (d - rest) / 40));
-        // Extra drag inside the well keeps the orb dense instead of a ring.
-        const spin = holdGather ? 0.3 : 0.25 * Math.min(1, rest / gatherCore + 0.2);
-        const drag = holdGather ? 0.08 : 0.12;
-        ax += (-nx * 1.2 * pull - ny * spin) * f - vx[i] * drag * f;
-        ay += (-ny * 1.2 * pull + nx * spin) * f - vy[i] * drag * f;
-      }
-    }
-
-    for (const wv of waves) {
-      const band = wv.width;
-      if (wv.kind === 'sweep') {
-        // A line across the screen pushing particles along its travel.
-        const along = wv.angle === 0 ? px[i] : py[i];
-        const off = along - wv.r;
-        if (Math.abs(off) < band) {
-          const prof = wv.soft ? Math.sin((off / band) * Math.PI) * 0.7 : 1 - Math.abs(off) / band;
-          const f = prof * wv.life * 1.6 * wv.force * wv.dir;
-          if (wv.angle === 0) ax += f;
-          else ay += f;
-        }
-        continue;
-      }
-      const dx = px[i] - wv.x;
-      const dy = py[i] - wv.y;
-      const d = Math.sqrt(dx * dx + dy * dy) + 0.001;
-      const off = d - wv.r;
-      if (Math.abs(off) < band) {
-        const nx = dx / d;
-        const ny = dy / d;
-        const edge = 1 - Math.abs(off) / band;
-        let f: number;
-        // Smooth push-then-pull profile used by ripples and soft waves.
-        const wobble = Math.sin((off / band) * Math.PI);
-        if (wv.soft && wv.kind !== 'twist') {
-          let m = 1;
-          if (wv.kind === 'star') m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle))) ** 6 * 2.5;
-          f = wobble * wv.life * 0.7 * m * (wv.kind === 'implode' ? -1 : 1);
-        } else if (wv.kind === 'ripple') {
-          // Push ahead of the ring, pull behind it: particles bob as it
-          // passes and settle back near where they were.
-          f = wobble * wv.life * 0.9;
-        } else if (wv.kind === 'implode') {
-          f = -edge * wv.life * 1.4;
-        } else if (wv.kind === 'twist') {
-          const t2 = edge * wv.life * 1.6 * wv.force * wv.dir;
-          ax += -ny * t2;
-          ay += nx * t2;
-          continue;
-        } else if (wv.kind === 'star') {
-          // Six spokes: only push where the angle lines up with one.
-          const m = Math.max(0, Math.cos(3 * (Math.atan2(dy, dx) - wv.angle)));
-          f = edge * wv.life * 3 * m ** 6;
-        } else {
-          f = edge * wv.life * 2.2;
-        }
-        f *= wv.force;
-        ax += nx * f;
-        ay += ny * f;
-      }
-    }
-
-    if (rest[i]) {
-      // Stuck or resting on a pile: stays put until something pushes harder
-      // than gravity (a blast, a wave, the pointer).
-      const ey = ay - gravNow * 0.05;
-      if (sticky && blastK === 0 && ax * ax + ey * ey < restHold) {
-        vx[i] = vy[i] = 0;
-        ox[i] = px[i];
-        oy[i] = py[i];
-        continue;
-      }
-      rest[i] = 0;
-    }
-    // Launched particles coast: friction eases in over their first second,
-    // so Launch speed carries them visibly before the field takes over.
-    let dmp = damp;
-    if (coast && age[i] < 62) dmp = 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30));
-    vx[i] = (vx[i] + ax * dt) * Math.pow(dmp, dt);
-    vy[i] = (vy[i] + ay * dt) * Math.pow(dmp, dt);
-    ox[i] = px[i];
-    oy[i] = py[i];
-    const zs = depthOn ? depthK(0.35 + pz[i], settings.depth) : 1;
-    px[i] += vx[i] * speedNow * zs * dt;
-    py[i] += vy[i] * speedNow * zs * dt;
-
-    if (hitW !== 'none') {
-      let hit = 0;
-      let hnx = 0;
-      let hny = -1;
-      // The floor (a bowl curves up to the sides), with piles on top.
-      let fy = floorY;
-      if (bowlD) {
-        const u = (px[i] / w) * 2 - 1;
-        fy = floorY - bowlD * u * u;
-        const sl = (-bowlD * 2 * u * 2) / w;
-        const l = Math.hypot(sl, 1);
-        hnx = sl / l;
-        hny = -1 / l;
-      }
-      if (pile) {
-        const c = Math.min(pileN - 1, Math.max(0, (px[i] / pileCell) | 0));
-        const top = pileTop[c];
-        if (py[i] >= top && oy[i] <= top + pileGrain * 2) {
-          const lo = c > 0 ? pileTop[c - 1] : -1e9;
-          const ro = c < pileN - 1 ? pileTop[c + 1] : -1e9;
-          const right = ro > lo || (ro === lo && Math.random() < 0.5);
-          if (Math.max(lo, ro) - top > pileGrain * 1.5) {
-            // Rolls down the side of the heap.
-            px[i] += (right ? 1 : -1) * pileCell;
-            py[i] = top;
-            vx[i] = (right ? 1 : -1) * 0.4;
-            vy[i] = 0.3;
-          } else {
-            py[i] = oy[i] = top;
-            hit = Math.max(0, vy[i]);
-            vx[i] = vy[i] = 0;
-            rest[i] = 2;
-            pileTop[c] -= pileGrain;
-          }
-        } else if (py[i] > fy) {
-          py[i] = fy;
-          hit = hitResp(i, hnx, hny);
-        }
-      } else if (py[i] > fy) {
-        py[i] = fy;
-        hit = hitResp(i, hnx, hny);
-      }
-      // A ceiling, so nothing wraps round to below the floor.
-      if (py[i] < 0 && !emitting) {
-        py[i] = 0;
-        hit = Math.max(hit, hitResp(i, 0, 1));
-      }
-      if (hitW === 'box') {
-        if (px[i] < 0) {
-          px[i] = 0;
-          hit = Math.max(hit, hitResp(i, 1, 0));
-          hnx = 1;
-          hny = 0;
-        } else if (px[i] >= w) {
-          px[i] = w - 0.5;
-          hit = Math.max(hit, hitResp(i, -1, 0));
-          hnx = -1;
-          hny = 0;
-        }
-      }
-      if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, hnx, hny, Math.min(1.5, 0.4 + hit / 2.5));
-      if (rest[i]) continue;
-    }
-
-    if (px[i] < 0 || px[i] >= w || py[i] < 0 || py[i] >= h) {
-      const edges = settings.edges;
-      if (kid[i] && kid[i] < 3 && i >= kidFrom && i < kidTo) {
-        // Children that leave the screen are done (no wrapping back in).
-        kidDied(i);
-        continue;
-      } else if (emitting) {
-        // Emitted particles leave for good and wait to be emitted again.
-        dead[i] = 1;
-        px[i] = ox[i] = Math.min(w - 1, Math.max(0, px[i]));
-        py[i] = oy[i] = Math.min(h - 1, Math.max(0, py[i]));
-      } else if (edges === 'bounce') {
-        if (sndOn) sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
-        if (px[i] < 0 || px[i] >= w) vx[i] = -vx[i];
-        if (py[i] < 0 || py[i] >= h) vy[i] = -vy[i];
-        px[i] = Math.min(w - 0.5, Math.max(0, px[i]));
-        py[i] = Math.min(h - 0.5, Math.max(0, py[i]));
-      } else if (edges === 'enter' && flow > 0) {
-        // Come back in at an edge where the current flows inwards.
-        enterFromEdge(i);
-      } else {
-        if (sndOn && settings.sndHitFrom === 'edge') sndHit(px[i], py[i], Math.min(1, Math.hypot(vx[i], vy[i]) / (meanSpeed * 2 + 0.5)), tone[i]);
-        // Wrap. The flow field tiles the screen in this mode, so there's no
-        // seam where opposing currents could trap particles.
-        px[i] = ox[i] = ((px[i] % w) + w) % w;
-        py[i] = oy[i] = ((py[i] % h) + h) % h;
-      }
-    }
-
-    if (ob) {
-      const gx = (px[i] / OB_CELL) | 0;
-      const gy = (py[i] / OB_CELL) | 0;
-      if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
-        const c = gy * ob.W + gx;
-        const d = ob.sd[c];
-        if (hitOb) {
-          // Solid: bounce, slide or stick on the edge.
-          if (d < 1.5) {
-            const nx = ob.nx[c];
-            const ny = ob.ny[c];
-            px[i] += nx * (1.5 - d);
-            py[i] += ny * (1.5 - d);
-            const hit = hitResp(i, nx, ny);
-            if (hit > 0.6 && hitKids && (!kid[i] || (kid[i] === 1 && S.spawnChain))) spawnBurst(i, kid[i] ? 2 : S.spawnCount, nx, ny, Math.min(1.5, 0.4 + hit / 2.5));
-          }
-        } else if (d < obMargin) {
-          const nx = ob.nx[c];
-          const ny = ob.ny[c];
-          const near = 1 - Math.max(0, d) / obMargin;
-          // Slide: drop the part of the velocity that heads into the edge.
-          const vn = vx[i] * nx + vy[i] * ny;
-          if (vn < 0) {
-            if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
-            // Inside: bounce off the edge (k up to 2) so they keep moving round the room.
-            const k = Math.min(1, near * obF) * (settings.obsInside ? 1.8 : 1);
-            vx[i] -= vn * nx * k;
-            vy[i] -= vn * ny * k;
-          }
-          vx[i] += nx * near * near * 0.3 * obF * dt;
-          vy[i] += ny * near * near * 0.3 * obF * dt;
-          if (d < 0) {
-            const out = Math.min(-d + 1, 6 * dt);
-            px[i] += nx * out;
-            py[i] += ny * out;
-          }
-        }
-      }
-    }
-    for (let si = 0; si < stones.length; si++) {
-      const st = stones[si];
-      const dx = px[i] - st.x;
-      const dy = py[i] - st.y;
-      if (dx > st.r + OB_MARGIN || dx < -st.r - OB_MARGIN || dy > st.r + OB_MARGIN || dy < -st.r - OB_MARGIN) continue;
-      const thumbRad = st.r;
-      const thumbReach = st.r + OB_MARGIN;
-      const dd = dx * dx + dy * dy;
-      if (dd < thumbReach * thumbReach) {
-        const dist = Math.sqrt(dd) || 1;
-        const nx = dx / dist;
-        const ny = dy / dist;
-        const d = dist - thumbRad;
-        const near = 1 - Math.max(0, d) / OB_MARGIN;
-        const vn = vx[i] * nx + vy[i] * ny;
-        if (vn < 0) {
-          if (sndOn && vn < -(meanSpeed * 0.6 + 0.05)) sndHit(px[i], py[i], Math.min(1, -vn / (meanSpeed * 2 + 0.5)), tone[i]);
-          const k = Math.min(1, near);
-          vx[i] -= vn * nx * k;
-          vy[i] -= vn * ny * k;
-        }
-        vx[i] += nx * near * near * 0.3 * dt;
-        vy[i] += ny * near * near * 0.3 * dt;
-        // Anything under the thumb when it lands is pushed out, not trapped.
-        if (d < 0) {
-          const out = Math.min(-d + 1, 10 * dt);
-          px[i] += nx * out;
-          py[i] += ny * out;
-        }
-      }
-    }
+    if (!cpuMove(i)) continue;
+    afterMove(i);
   }
+  if (gpuGo) {
+    const moved = gpuSim.send(n, simF(gAux));
+    if (!moved) gpuSimOn = false;
+    // Alive but not given to the GPU: moved on the CPU in the first pass.
+    for (let i = 0, q = 3; i < n; i++, q += 4) if (gA[q] === 2 && !dead[i]) gA[q] = 6;
+    const sent = n;
+    // The rest of the step lands when the result is fetched: at the start of
+    // the next frame, so the CPU never waits on a GPU that's still painting.
+    // Until then the picture shows the particles where they were (one frame
+    // behind); anything that moved or removed one in between is kept.
+    simLate = () => {
+      const R = moved && gpuSim.take() ? gpuSim.R : null;
+      const m = Math.min(sent, n);
+      for (let i = 0, q = 3; i < m; i++, q += 4) {
+        const f = gA[q];
+        // Born in between (not during this pass): it moves with the next step.
+        if (f > 1.5 && f < 3.5) {
+          if (!dead[i]) gA[q] = 6;
+        } else if (f < 5.5 && dead[i]) gA[q] = 6;
+      }
+      for (let i = 0; i < m; i++) {
+        const q = i * 4;
+        const f = gA[q + 3];
+        if (f > 5.5) continue;
+        if (f > 1.5 && f < 3.5) {
+          // Born during this pass (a hit's sparks) ahead of where it has got
+          // to: the CPU step would move it this frame, so it does here too.
+          if (dead[i] || !R) continue;
+          if (cpuMove(i)) afterMove(i);
+          continue;
+        }
+        if (R) {
+          // Changed since it was sent (a tap, a reset): the move is added on
+          // top of that change. Untouched, these are all zero.
+          const dx = px[i] - gS[q], dy = py[i] - gS[q + 1];
+          const dvx = vx[i] - gS[q + 2], dvy = vy[i] - gS[q + 3];
+          if (R[q + 2] >= SIM_STAYED) {
+            // Resting and not pushed hard enough to leave: stays put, as on the CPU.
+            ox[i] = px[i];
+            oy[i] = py[i];
+            vx[i] = dvx;
+            vy[i] = dvy;
+            continue;
+          }
+          ox[i] = px[i];
+          oy[i] = py[i];
+          px[i] = R[q] + dx;
+          py[i] = R[q + 1] + dy;
+          vx[i] = R[q + 2] + dvx;
+          vy[i] = R[q + 3] + dvy;
+        } else {
+          ox[i] = px[i];
+          oy[i] = py[i];
+        }
+        rest[i] = 0;
+        afterMove(i);
+      }
+    };
+    if (!moved) simLand();
+  }
+}
+
+// The GPU step's second half, waiting for its result (see step()).
+let simLate: (() => void) | null = null;
+function simLand() {
+  const f = simLate;
+  simLate = null;
+  f?.();
 }
 
 // --- swarm: flocking and personal space -------------------------------------
@@ -3044,13 +3500,19 @@ const macro = { speed: 1, flow: 1, flowMin: 0, jitter: 1, jitterAdd: 0, friction
 let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
-const faceTracked = () => (isCam() && faceMode()) || faceExtras() || linkNeed.face;
-const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands;
+const faceTracked = () => (isCam() && faceMode()) || faceExtras() || linkNeed.face || lightFace();
+const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
 const bodyObs = () => settings.obstacles === 'body';
-const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
+// The FX light and mask can follow you too: the light from your hand or face, the mask your body's outline.
+const litOn = () => settings.partMaterial !== 'off' || settings.shadowAmt > 0;
+const lightHand = () => settings.lightFrom === 'hand' && litOn();
+const lightFace = () => settings.lightFrom === 'face' && litOn();
+const maskBody = () => settings.maskMode !== 'off' && settings.maskShape === 'body';
+const bodyCut = () => bodyObs() || maskBody();
+const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyCut() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose || lightHand() || lightFace());
 // Which keys can turn the camera or a tracker on or off.
-const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'maskFx', 'gaze', 'voice', 'links'];
+const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
 
 function grabCamera() {
   if (!cam.ready) return;
@@ -3100,7 +3562,7 @@ function stopCamera() {
 function syncTrackers() {
   if (!cam.on) return;
   if (faceTracked()) loadTracker('face', 'Face tracking on: look at the camera');
-  if ((isCam() && settings.camMode === 'body') || bodyObs()) loadTracker('body', 'Body cut-out on');
+  if ((isCam() && settings.camMode === 'body') || bodyCut()) loadTracker('body', 'Body cut-out on');
   if (handsTracked()) loadTracker('hands', 'Hand tracking on: show your hands');
   if (poseTracked()) loadTracker('pose', 'Body tracking on: step back so the camera sees you');
 }
@@ -3173,6 +3635,7 @@ function assignFace() {
   const mode = settings.camMode;
   const key = `${mode}|${n}|${settings.camMix}`;
   if (key === faceKey && faceEdge.length >= n) return;
+  simSync();
   faceKey = key;
   faceEdge = new Int32Array(n);
   faceSrc = new Uint8Array(n);
@@ -3195,6 +3658,7 @@ function assignFace() {
 function faceHomes() {
   const faces = cam.faces;
   if (!faces.length || !cam.mesh.length) return;
+  resHomes();
   assignFace();
   // Smooth the landmarks a little so the shape doesn't jitter (less when
   // following tightly).
@@ -3278,6 +3742,7 @@ function faceExpressions() {
 function mouthStream(amt: number) {
   const f = cam.on ? cam.face : null;
   if (!f || amt < 0.12) return;
+  simSync();
   const mx = toSx((f.x[13] + f.x[14]) / 2);
   const my = toSy((f.y[13] + f.y[14]) / 2);
   const loud = reacting() ? 0.4 + audio.levels.level * 1.2 : 1;
@@ -3569,6 +4034,11 @@ function handForces() {
     return;
   }
   const paint = isPaint();
+  if (settings.camHands === 'stir') {
+    // Stir: the index fingertips move a Fluid flow (fluidStep); a dot shows each.
+    for (const hd of cam.hands) markPts.push({ x: toSx(hd.x[8]), y: toSy(hd.y[8]) });
+    return;
+  }
   cam.hands.forEach((hd, k) => {
     const tx = toSx(hd.x[4]);
     const ty = toSy(hd.y[4]);
@@ -3637,6 +4107,7 @@ function handForces() {
 
 // A flick on release: what the pinch held flies off with the hand's speed.
 function throwFrom(p: { x: number; y: number; vx: number; vy: number }) {
+  simSync();
   // A cap, so a tracking jump can't fling everything off screen.
   const sp = Math.hypot(p.vx, p.vy);
   const cap = Math.min(1, 30 / sp);
@@ -3658,6 +4129,7 @@ function throwFrom(p: { x: number; y: number; vx: number; vy: number }) {
 }
 
 function eraseAt(x: number, y: number, r: number) {
+  simSync();
   const r2 = r * r;
   for (let i = 0; i < n; i++) {
     if (dead[i]) continue;
@@ -3669,6 +4141,7 @@ function eraseAt(x: number, y: number, r: number) {
 
 // The next particle for drawing: the oldest drawn one (or a parked one).
 function nextInk(x: number, y: number, tn = -1) {
+  simSync();
   const i = drawIdx++ % n;
   px[i] = ox[i] = x;
   py[i] = oy[i] = y;
@@ -3682,6 +4155,7 @@ function nextInk(x: number, y: number, tn = -1) {
 }
 
 function drawStroke(a: Pt2, b: Pt2, wide = 1, tn = -1) {
+  simSync();
   const d = Math.hypot(b.x - a.x, b.y - a.y);
   const steps = Math.min(120, Math.max(2, Math.round((d / 2) * Math.max(1, wide * 0.7))));
   const thick = (1 + settings.size * 1.5) * wide;
@@ -3694,6 +4168,7 @@ function drawStroke(a: Pt2, b: Pt2, wide = 1, tn = -1) {
 }
 
 function sprayFrom(x: number, y: number, dx: number, dy: number) {
+  simSync();
   const k = Math.max(2, Math.round(n / 300));
   const sp = Math.min(w, h) / 800;
   for (let q = 0; q < k; q++) {
@@ -3775,6 +4250,7 @@ function skelHomes() {
   const edges = pose ? cam.poseEdges.filter((e) => e.start > 10 || e.end > 10) : cam.handEdges;
   const list: { x: Float32Array; y: Float32Array }[] = pose ? cam.poses : cam.hands;
   if (!edges.length || !list.length) return;
+  resHomes();
   const key = `${settings.camMode}|${n}`;
   if (key !== skelKey || skelEdge.length < n) {
     skelKey = key;
@@ -3882,6 +4358,7 @@ function syncPool() {
   const want = cam.on && cam.face && (S.maskFx !== 'none' || S.voice) ? Math.round(n * S.maskShare) : 0;
   const from = n - want;
   if (from === poolFrom && n === poolTo) return;
+  simSync();
   for (let i = poolFrom; i < Math.min(poolTo, free.length); i++) {
     if (!free[i]) continue;
     free[i] = 0;
@@ -3902,6 +4379,7 @@ function syncPool() {
 function fxEmit(x: number, y: number, vX: number, vY: number, life: number, tn: number) {
   const size = poolTo - poolFrom;
   if (size <= 0) return;
+  simSync();
   let i = -1;
   for (let q = 0; q < size; q++) {
     const j = poolFrom + ((poolIdx + q) % size);
@@ -4118,6 +4596,7 @@ let paintParked = false;
 function syncPaint() {
   const want = handsOn() && isPaint() && cam.on;
   if (want === paintParked) return;
+  simSync();
   paintParked = want;
   if (want) {
     for (let i = 0; i < n; i++) dead[i] = 1;
@@ -4373,14 +4852,14 @@ function cameraTick(now: number) {
   }
   camColours(now);
   const rateMs = 1000 / settings.camRate;
-  if (bodyObs() && now - bodyAt > rateMs) {
+  if (bodyCut() && now - bodyAt > rateMs) {
     bodyAt = now;
     cam.segmentBody(now);
     bodyFrame++;
   }
   if (isCam() && !trackMode() && now - camLast > rateMs) {
     camLast = now;
-    if (settings.camMode === 'body' && !bodyObs()) cam.segmentBody(now);
+    if (settings.camMode === 'body' && !bodyCut()) cam.segmentBody(now);
     camFrameNo++;
     liveShape = true;
     buildShape();
@@ -5040,6 +5519,7 @@ function paramPoint(kind: string, u: number, v: number, t: number, R: number, ou
   }
 }
 function buildParamShape() {
+  simSync();
   const S = settings;
   const kind = S.shape === 'geo' ? 'geo' : S.shape === 'solid' ? 'solid' : S.shapeLive === 'ring' ? 'ring' : 'bars';
   const R = (Math.min(w, h) / 2) * S.shapeSize;
@@ -5075,6 +5555,7 @@ let settingsShapeBefore = '';
 function animateShape(now: number) {
   const S = settings;
   if (S.shape === 'none') return;
+  resHomes();
   // Things that change the traced shapes: the next item in a sequence, the
   // clock's seconds, a new tempo.
   if (S.shape === 'sequence') {
@@ -5273,6 +5754,7 @@ function buildShape() {
   const sz = animBase.shapeSize ?? S.shapeSize;
   const key = [S.shape, S.shapeText, S.shapeFont, S.imageMode, sz, w, h, n, shapeImage?.src ?? '', shapeMedia ? `${shapeMedia.src}#${mediaFrameNo}` : '', S.imageMode === 'person' ? cam.mediaGen : '', S.shape === 'camera' ? `${S.camMode}${S.camMirror}${camFrameNo}` : '', shapeDetail()].join('|');
   if (S.shape === 'none' || key === shapeKey) return;
+  simSync();
   if (S.shape === 'camera' && trackMode()) {
     // Face, hand and body modes: the homes follow the tracking every frame.
     shapeKey = key;
@@ -5416,6 +5898,7 @@ function buildShape() {
 // later than others, so the word builds up instead of swarming in.
 let entrance: { start: number; dur: number } | null = null;
 function playEntrance() {
+  simSync();
   const S = settings;
   if (S.shape === 'none' || S.emitter !== 'none' || S.entrance === 'scatter') return;
   if ((S.shape === 'image' && !shapeImage && !shapeMedia) || S.shape === 'camera') return;
@@ -5494,6 +5977,7 @@ function playEntrance() {
 // fresh random spot ten times a second kept them all travelling: the shape
 // never filled in and swirled.) Returns false to rebuild from scratch.
 function keepOnPicture(): boolean {
+  simSync();
   const M = imgWt!;
   const free: number[] = [];
   // Coverage in cells of 4×4 samples: how many particles stay in each.
@@ -5701,6 +6185,7 @@ function matchCurve(tx: Float32Array, ty: Float32Array, fx: ArrayLike<number> = 
 // rounds of swaps between neighbours undo the worst greedy choices.
 // Returns owner[target] = particle.
 function matchNearest(tx: Float32Array, ty: Float32Array): Int32Array {
+  simSync();
   const m = tx.length;
   const cell = Math.max(4, Math.sqrt((w * h) / Math.max(1, m)) * 1.5);
   const gw = Math.ceil(w / cell) + 1;
@@ -5813,6 +6298,7 @@ function syncKids() {
   const want = spawnOn() ? Math.round(end * S.spawnShare) : 0;
   const from = end - want;
   if (from === kidFrom && end === kidTo) return;
+  simSync();
   // Slots leaving the pool become ordinary particles again, fading in.
   for (let i = kidFrom; i < Math.min(kidTo, n); i++) {
     if (i >= from && i < end) continue;
@@ -5836,6 +6322,7 @@ function syncKids() {
   for (let i = from; i < end; i++) if (dead[i]) kidStack[kidTop++] = i;
 }
 function kidDied(i: number) {
+  simSync();
   if (dead[i]) return;
   dead[i] = 1;
   rest[i] = 0;
@@ -5843,6 +6330,7 @@ function kidDied(i: number) {
 }
 // A child at x, y; false once the pool is busy.
 function kidEmit(x: number, y: number, vX: number, vY: number, tn: number, z: number, gen: number) {
+  simSync();
   let i = -1;
   while (kidTop > 0) {
     const j = kidStack[--kidTop];
@@ -5960,6 +6448,7 @@ let emitNext = 0;
 
 // Put particle i on the emitter shape and give it a starting velocity.
 function emitOne(i: number) {
+  simSync();
   const S = settings;
   const ex = S.emitX * w;
   const ey = S.emitY * h;
@@ -6064,32 +6553,36 @@ function emitMany(k: number) {
   }
 }
 
-function runEmitter(dt: number, beat: boolean) {
+// How many the emitter launches this frame.
+function emitCount(dt: number, beat: boolean) {
   const S = settings;
-  if (S.emitter === 'none') return;
+  if (S.emitter === 'none') return 0;
   if (S.emitMode === 'steady') {
     emitAcc += emitN() * S.emitRate * macro.emit * (dt / 60);
     const k = Math.floor(emitAcc);
     emitAcc -= k;
-    emitMany(k);
+    return k;
   } else if (S.emitMode === 'burst') {
     burstClock += dt / 60;
     if (burstClock >= S.burstEvery) {
       burstClock = 0;
-      emitMany(Math.round(Math.max(1, emitN() * S.burstSize)));
+      return Math.round(Math.max(1, emitN() * S.burstSize));
     }
-  } else if (beat) emitMany(Math.round(Math.max(1, emitN() * S.burstSize)));
+  } else if (beat) return Math.round(Math.max(1, emitN() * S.burstSize));
+  return 0;
 }
 
 // Switching the emitter on empties the screen so it fills from the emitter;
 // switching it off scatters everyone back.
 function emitterChanged() {
+  simSync();
   if (settings.emitter !== 'none') for (let i = 0; i < n; i++) dead[i] = 1;
   else for (let i = 0; i < n; i++) if (dead[i]) spawn(i, Math.random() * w, Math.random() * h), (dead[i] = 0);
   burstClock = settings.burstEvery; // first burst right away
 }
 
 function enterFromEdge(i: number) {
+  simSync();
   for (let tries = 0; tries < 12; tries++) {
     const side = (Math.random() * 4) | 0;
     const x = side === 0 ? 0.5 : side === 1 ? w - 0.5 : Math.random() * w;
@@ -6119,6 +6612,7 @@ function enterFromEdge(i: number) {
 let emitCarry = 0;
 let emitCursor = 0;
 function emit(dt: number) {
+  simSync();
   emitCarry += n * 0.006 * settings.clickForce * dt;
   while (emitCarry >= 1 && n > 0) {
     emitCarry--;
@@ -6143,14 +6637,6 @@ let shades: string[] = [];
 
 let shadeRgb: Rgb[] = [];
 
-function hslToRgb(h: number, s: number, l: number): Rgb {
-  s /= 100;
-  l /= 100;
-  const k = (n2: number) => (n2 + h / 30) % 12;
-  const a = s * Math.min(l, 1 - l);
-  const f = (n2: number) => l - a * Math.max(-1, Math.min(k(n2) - 3, Math.min(9 - k(n2), 1)));
-  return [f(0) * 255, f(8) * 255, f(4) * 255];
-}
 
 function buildShades() {
   spriteCache.clear();
@@ -6456,8 +6942,29 @@ const SPRITES: Record<SpriteStyle, { scale: number; alpha: number }> = {
   stars: { scale: 3.2, alpha: 1 },
   marbles: { scale: 4, alpha: 1 },
 };
+// A bokeh aperture's outline, centred at m, about r across each way.
+function bokehPath(g: CanvasRenderingContext2D, shape: Settings['bokehShape'], m: number, r: number) {
+  g.beginPath();
+  if (shape === 'hex') {
+    for (let i = 0; i < 6; i++) g.lineTo(m + Math.cos((i * Math.PI) / 3 + 0.3) * r, m + Math.sin((i * Math.PI) / 3 + 0.3) * r);
+  } else if (shape === 'star') {
+    for (let i = 0; i < 10; i++) {
+      const a = (i * Math.PI) / 5 - Math.PI / 2;
+      const q = i % 2 ? r * 0.5 : r;
+      g.lineTo(m + Math.cos(a) * q, m + Math.sin(a) * q);
+    }
+  } else {
+    // Heart.
+    g.moveTo(m, m + r * 0.85);
+    g.bezierCurveTo(m - r * 1.25, m + r * 0.05, m - r * 0.7, m - r * 0.95, m, m - r * 0.4);
+    g.bezierCurveTo(m + r * 0.7, m - r * 0.95, m + r * 1.25, m + r * 0.05, m, m + r * 0.85);
+  }
+  g.closePath();
+}
 // Styles that twinkle or flicker per particle (sized one by one).
 const FLICKER = new Set(['stars', 'flare']);
+// Styles that can smear along their motion (Motion blur).
+const MOTION_BLUR = new Set<string>(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'ink', 'mixed']);
 const SPRITE_PX = 48;
 const spriteCache = new Map<string, HTMLCanvasElement>();
 
@@ -6478,7 +6985,8 @@ function scaledSprite(img: HTMLCanvasElement, key: string, d0: number) {
 }
 
 function spriteFor(style: SpriteStyle, k: number) {
-  const key = `${style}:${k}`;
+  const bs = style === 'bokeh' ? settings.bokehShape : 'round';
+  const key = bs === 'round' ? `${style}:${k}` : `${style}:${bs}:${k}`;
   let c = spriteCache.get(key);
   if (c) return c;
   c = document.createElement('canvas');
@@ -6491,6 +6999,16 @@ function spriteFor(style: SpriteStyle, k: number) {
     g.beginPath();
     g.arc(m, m, m - 1, 0, Math.PI * 2);
     g.fill();
+  } else if (style === 'bokeh' && bs !== 'round') {
+    // Bokeh through a shaped aperture: a soft fill with a brighter rim, as a
+    // lens with hexagonal blades (or a cut-out heart or star) blurs a light.
+    bokehPath(g, bs, m, m * 0.9);
+    g.fillStyle = withAlpha(col, 0.55);
+    g.fill();
+    g.lineJoin = 'round';
+    g.lineWidth = m * 0.1;
+    g.strokeStyle = withAlpha(col, 0.95);
+    g.stroke();
   } else if (style === 'glow' || style === 'bokeh') {
     const grad = g.createRadialGradient(m, m, 0, m, m, m);
     if (style === 'glow') {
@@ -6648,6 +7166,7 @@ function buildGlyphs() {
 // Called once per frame: glyph changes over time.
 function updateGlyphs() {
   if (settings.render !== 'glyphs') return;
+  simSync();
   const { glyphChange, glyphRate } = settings;
   if (glyphChange === 'flicker' && glyphRate > 0) {
     // Expected number of changes this frame, without looping over all.
@@ -6776,6 +7295,7 @@ const RENDERER = (() => {
   return r === '2d' || r === 'copy' ? r : 'only';
 })();
 const glr = RENDERER === '2d' ? null : GLSprites.create();
+if (glr) gpuSim.shared = glr.gl;
 let glOnly = false;
 // Something was drawn on the 2D canvas that the GPU picture hasn't taken yet.
 let glDirty2d = false;
@@ -6788,7 +7308,8 @@ function glOnlyWanted() {
 function glWhy() {
   if (!glr) return 'no WebGL';
   if (RENDERER !== 'only') return 'chosen';
-  if (gfxOn()) return 'FX';
+  // FX run on the WebGL picture itself (gpuFxGL); without it they need the 2D canvas.
+  if (gfxOn() && !gpuFxGL?.ok) return 'FX';
   // Glass drops look through the picture, so it has to be on the 2D canvas.
   if (settings.render === 'glass') return 'Glass drops';
   return '';
@@ -6843,7 +7364,8 @@ function glBlend(): Blend {
 function picture(): HTMLCanvasElement {
   if (!gpuFx.canvas.hidden) return gpuFx.canvas;
   if (glOnly && glr) {
-    glShow();
+    if (glFxOn()) gpuFxGL!.present();
+    else glShow();
     return glr.canvas;
   }
   if (!lensCanvas.hidden) return lensCanvas;
@@ -6920,6 +7442,14 @@ function splitFor(img: HTMLCanvasElement) {
   e = { core, halo, f: rOut / m };
   haloSplit.set(img, e);
   return e;
+}
+// Motion blur (GPU): a particle stretched back along where it came from, its
+// light spread over the streak so fast ones don't get brighter.
+function stampMoving(img: HTMLCanvasElement, i: number, d: number) {
+  const len = Math.hypot(vx[i], vy[i]) * 6 * settings.motionBlur;
+  if (!glr || len < d * 0.12) return stamp(img, px[i], py[i], d);
+  const v = Math.hypot(vx[i], vy[i]);
+  glr.pushR(img, px[i] - (vx[i] / v) * len * 0.5, py[i] - (vy[i] / v) * len * 0.5, d + len, d, Math.atan2(vy[i], vx[i]), ctx.globalAlpha * Math.sqrt(d / (d + len)));
 }
 function stamp(img: HTMLCanvasElement, x: number, y: number, d: number) {
   if (glr) {
@@ -7131,9 +7661,13 @@ function glShape(style: Render, list: number[], k: number, s: number) {
   const sz = (i: number) => s * (uniformSize ? 1 : psz[i]);
   if (style === 'dots') {
     const img = glSprite('square', k);
+    const mb = settings.motionBlur * 6;
     for (const i of list) {
       const d = sz(i);
-      G.pushR(img, px[i], py[i], d, d, 0, A);
+      const v = mb > 0 ? Math.hypot(vx[i], vy[i]) : 0;
+      const len = v * mb;
+      if (len > d * 0.12) G.pushR(img, px[i] - (vx[i] / v) * len * 0.5, py[i] - (vy[i] / v) * len * 0.5, d + len, d, Math.atan2(vy[i], vx[i]), A * Math.sqrt(d / (d + len)));
+      else G.pushR(img, px[i], py[i], d, d, 0, A);
     }
   } else if (style === 'arrows') {
     const img = glSprite('tri', k);
@@ -7231,7 +7765,16 @@ function drawStyle(style: Render, list: number[], k: number, s: number) {
     const img = spriteFor(style as SpriteStyle, k);
     const d0 = s * sprite.scale;
     ctx.globalAlpha = sprite.alpha;
-    if (FLICKER.has(style)) {
+    if (style === 'marbles' && glr) {
+      // Real spheres on the GPU: each one shaded from where the light is
+      // (Light & material's light, or the top left), so the shine and the dark
+      // side turn as they move around it.
+      const disc = glSprite('disc', k);
+      for (const i of list) {
+        const d = uniformSize ? d0 : d0 * psz[i];
+        glr.pushR(disc, px[i], py[i], d, d, 0, -ctx.globalAlpha);
+      }
+    } else if (FLICKER.has(style)) {
       // Twinkle: each one swells and dims on its own rhythm.
       for (const i of list) {
         const tw = 0.55 + 0.45 * Math.sin(t * (2 + rnd[i] * 4) + gl[i] * 6.28);
@@ -7255,6 +7798,8 @@ function drawStyle(style: Render, list: number[], k: number, s: number) {
       for (const i of list) ctx.drawImage(pre.c, ((px[i] * dpr) | 0) - hd, ((py[i] * dpr) | 0) - hd);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
+    else if (settings.motionBlur > 0 && glr)
+      for (const i of list) stampMoving(img, i, uniformSize ? d0 : d0 * psz[i]);
     else
       for (const i of list) {
         const d = uniformSize ? d0 : d0 * psz[i];
@@ -7963,6 +8508,8 @@ function updateSizes() {
   const ls = settings.lifespan > 0 ? settings.lifeSize : 'none';
   const dp = settings.depth;
   const soft = dp > 0 ? settings.depthSoft : 0;
+  // With the FX's real depth of field the blur does it, not bigger dots.
+  const realDof = dofOn();
   const bands = reacting() ? settings.audioBands : 0;
   const kids = kidTo > kidFrom;
   const ks = settings.spawnSize;
@@ -7981,7 +8528,7 @@ function updateSizes() {
     }
     if (dp > 0) {
       z *= depthK(0.3 + pz[i] * 1.4, dp);
-      if (soft > 0) z *= 1 + soft * Math.max(0, 0.65 - pz[i]) * 3;
+      if (soft > 0 && !realDof) z *= 1 + soft * Math.max(0, Math.abs(pz[i] - settings.depthFocus) - 0.15) * 3;
     }
     if (bands > 0) z *= bandSize[i % 3];
     // Children shrink away over their short life; grandchildren (smoke) swell.
@@ -8004,7 +8551,15 @@ const ribbonMerge: number[] = [];
 // Styles that draw the whole field at once (see fieldstyles.ts), plus Glass
 // drops (lenses over a haze of the colours) and Sand (pigment that builds up).
 const SUBSTANCES = new Set([...FIELD_STYLES, 'glass', 'sand']);
+const LIGHT_TINTS: Record<string, [number, number, number]> = { white: [1, 1, 1], warm: [1.08, 0.9, 0.7], cool: [0.72, 0.88, 1.12], rose: [1.1, 0.72, 0.86], mint: [0.7, 1.08, 0.88], gold: [1.12, 0.92, 0.5] };
+// Where Light & material's light was last frame (0..1, y up), for the lit spheres and surfaces.
+let lastLightP: [number, number] = [0.12, 0.92];
+// Liquid, Lava, Ferrofluid and Smoke drawn on the GPU light themselves with
+// the chosen material (the FX material pass stands aside for them).
+const FIELD_GPU = new Set(['liquid', 'lava', 'ferro', 'smoke']);
+const fieldLit = () => FIELD_GPU.has(settings.render) && !fieldGL.failed;
 const fieldR = new FieldRender();
+const fieldGL = new FieldGL();
 let substWas = '';
 let substLast = 0;
 function drawSubstance(style: string, s: number, light: boolean) {
@@ -8019,14 +8574,31 @@ function drawSubstance(style: string, s: number, light: boolean) {
   if (style === 'sand') drawSand(dt);
   else {
     fieldR.soft = settings.fieldSoft;
+    fieldR.gpu = fieldGL;
+    fieldR.dpr = dpr;
+    fieldR.causticAmt = settings.causticsAmt;
     fieldR.depth = settings.depth;
     fieldR.fog = Math.min(1, settings.depthFog + macro.fog);
     fieldR.pz = pz;
     fieldR.facing = facingOn ? facing : null;
+    fieldR.touch = (pointer.active || pointer.down) && pointer.x > -1e3 ? [pointer.x, pointer.y] : null;
+    // Liquid, lava and ferrofluid surfaces take Light & material's light.
+    if (settings.partMaterial !== 'off' && gpuFx.ok) {
+      const lc = LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white;
+      fieldR.lamp = [lastLightP[0] * w, (1 - lastLightP[1]) * h, lc[0], lc[1], lc[2]];
+    } else fieldR.lamp = null;
+    {
+      const on = settings.partMaterial !== 'off' && gpuFx.ok;
+      const sp = skyParams();
+      fieldR.look = { mat: on ? Math.max(0, MATERIALS.indexOf(settings.partMaterial)) : 0, relief: settings.lightRelief, rim: on ? settings.rimAmt : 0, rimC: LIGHT_TINTS[settings.rimTint] ?? LIGHT_TINTS.cool, ao: on ? settings.aoAmt : 0, sky: sp.sky === 1 ? 1 : 0, skyA: sp.skyA, skyB: sp.skyB };
+    }
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
-    for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
-    for (let L = 0; L < FADE_LEVELS; L++) for (let k = 0; k < SHADES; k++) fieldR.add(px, py, fadeBuckets[L][k], k, (L + 0.5) / FADE_LEVELS, vx, vy);
+    if (gpuSim.resident) resSplat();
+    else {
+      for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
+      for (let L = 0; L < FADE_LEVELS; L++) for (let k = 0; k < SHADES; k++) fieldR.add(px, py, fadeBuckets[L][k], k, (L + 0.5) / FADE_LEVELS, vx, vy);
+    }
     fieldR.draw(ctx, s, t, dt, light, 1, (style === 'frost' || style === 'colonise') ? penFor() : ctx);
     if (style === 'glass') drawGlass(s);
     if (STEER_STYLES.has(style)) {
@@ -8199,6 +8771,7 @@ let camY = 0;
 let parAmt = 0;
 // Music camera: spin angle (applied to positions while drawing), zoom and
 // shake (a CSS transform on the canvas, so they cost nothing).
+let orbitT = 0;
 let camA = 0;
 let spinX = new Float32Array(0);
 let spinY = new Float32Array(0);
@@ -8272,8 +8845,60 @@ canvas.after(lensCanvas);
 const lensCtx = lensCanvas.getContext('2d')!;
 // FX folder: GPU looks over the finished frame, on their own canvas.
 const gpuFx = new GpuFx();
+// The same FX in the WebGL renderer's own context: in only mode they shade
+// its picture texture directly, so a frame with FX never goes through the
+// 2D canvas (the GPU → CPU → GPU copy that made FX frames stall).
+const gpuFxGL = glr ? new GpuFx(glr.gl) : null;
+const glFxOn = () => glOnly && !!gpuFxGL?.ok && gfxOn();
 lensCanvas.after(gpuFx.canvas);
-const gfxOn = () => gpuFx.ok && (settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
+// Real depth of field (FX blurs by depth) when 3D depth's Out of focus is on.
+const dofOn = () => gpuFx.ok && settings.depth > 0 && settings.depthSoft > 0;
+let cocBuf = new Uint8Array(0);
+let cocZ = new Float32Array(0);
+let cocTmp = new Float32Array(0);
+/** How out of focus each spot is, from the nearest particle around it, for the FX. */
+function buildCoc() {
+  simSync();
+  const C = 14;
+  const gw = Math.max(1, Math.ceil(w / C)), gh = Math.max(1, Math.ceil(h / C));
+  const N = gw * gh;
+  if (cocZ.length !== N) {
+    cocZ = new Float32Array(N);
+    cocTmp = new Float32Array(N);
+    cocBuf = new Uint8Array(N);
+  }
+  // Each spot: the sharpest particle in it sets how soft it is, so anything in
+  // focus stays crisp; empty spots take the softest neighbour's, so an out of
+  // focus particle has room to spread.
+  cocZ.fill(2);
+  const f = settings.depthFocus;
+  for (let i = 0; i < n; i++) {
+    const x = (px[i] / C) | 0, y = (py[i] / C) | 0;
+    if (x < 0 || y < 0 || x >= gw || y >= gh) continue;
+    const o = y * gw + x;
+    const k = Math.min(1, Math.max(0, Math.abs(pz[i] - f) - 0.15) * 1.8);
+    if (k < cocZ[o]) cocZ[o] = k;
+  }
+  const r = 2;
+  for (let y = 0; y < gh; y++)
+    for (let x = 0; x < gw; x++) {
+      const o = y * gw + x;
+      let m = cocZ[o];
+      if (m > 1) {
+        m = 0;
+        for (let yy = Math.max(0, y - r); yy <= Math.min(gh - 1, y + r); yy++)
+          for (let xx = Math.max(0, x - r); xx <= Math.min(gw - 1, x + r); xx++) {
+            const v = cocZ[yy * gw + xx];
+            if (v <= 1 && v > m) m = v;
+          }
+      }
+      cocTmp[o] = m;
+    }
+  for (let i = 0; i < N; i++) cocBuf[i] = Math.round(cocTmp[i] * 255);
+  gpuFx.setCoc(cocBuf, gw, gh);
+  gpuFxGL?.setCoc(cocBuf, gw, gh);
+}
+const gfxOn = () => gpuFx.ok && (dofOn() || settings.skyMode !== 'off' || (settings.audioBurn > 0 && reacting()) || settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0 || settings.maskMode !== 'off' || settings.gfxBurn > 0 || settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxFeedback !== 'off' || settings.gfxLens !== 'off' || settings.gfxSurface !== 'off' || settings.gfxRays > 0 || settings.gfxFlare > 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxDisplace > 0 || settings.gfxHaze > 0 || settings.gfxBlur !== 'off' || settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxEcho > 0 || settings.gfxGlitch > 0);
 // What the field shows right now: the GPU looks, the lens pass or the plain canvas.
 const shownCanvas = () => (!gpuFx.canvas.hidden ? gpuFx.canvas : glOnly && glr ? glr.canvas : lensCanvas.hidden ? canvas : lensCanvas);
 let gfxWave: [number, number, number] = [0.5, 0.5, -10];
@@ -8328,6 +8953,229 @@ let baseCycle: number | null = null;
 let gfxLastT = 0;
 const GFX_TINTS: Record<Settings['gfxTint'], [number, number, number]> = { white: [1, 1, 1], warm: [1.15, 0.78, 0.45], cool: [0.55, 0.85, 1.25], pink: [1.25, 0.5, 0.95], green: [0.5, 1.2, 0.6], gold: [1.2, 0.95, 0.4], amber: [1.25, 0.65, 0.25], red: [1.3, 0.4, 0.35], rose: [1.2, 0.7, 0.8], violet: [0.85, 0.5, 1.3], blue: [0.45, 0.6, 1.35], ice: [0.75, 1.0, 1.2], teal: [0.4, 1.1, 1.05], mint: [0.65, 1.2, 0.85], lime: [0.85, 1.25, 0.35] };
 // The scene's own palette as two grade colours: its background (lifted a touch) and its brightest colour.
+// Sky: the world behind the particles (drawn by the FX pass). [top, bottom].
+const SKIES: Record<string, [[number, number, number], [number, number, number]]> = {
+  dusk: [[0.08, 0.05, 0.22], [0.72, 0.3, 0.2]], dawn: [[0.22, 0.3, 0.55], [0.85, 0.62, 0.5]], night: [[0, 0.01, 0.05], [0.05, 0.1, 0.25]],
+  ocean: [[0, 0.22, 0.32], [0, 0.04, 0.1]], forest: [[0.1, 0.2, 0.13], [0.02, 0.05, 0.03]],
+};
+function skyParams(): Pick<GpuFxParams, 'sky' | 'skyA' | 'skyB' | 'bgC' | 'horizon'> {
+  const m = settings.skyMode;
+  const [r, g, b] = bgNow();
+  const bgC: [number, number, number] = seeThrough ? [0, 0, 0] : [r / 255, g / 255, b / 255];
+  if (m === 'off') return { sky: 0, skyA: [0, 0, 0], skyB: [0, 0, 0], bgC, horizon: 0 };
+  let [A, B] = SKIES[m] ?? SKIES.night;
+  if (m === 'palette') {
+    const [lo, hi] = gfxSceneGrade();
+    A = lo;
+    B = hi.map((v) => v * 0.45) as [number, number, number];
+  }
+  return { sky: m === 'image' ? 2 : 1, skyA: A, skyB: B, bgC, horizon: settings.skyHaze };
+}
+// Light and material (Look › Light & material): FX shading over the particles.
+const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap', 'pearl', 'velvet', 'ceramic', 'ice', 'mix'];
+// Light colours (Light colour and the second light's colour).
+let maskSig = '';
+let lightNoteT = 0;
+// The kick's burn holds for a moment (the kick level itself is gone in a frame or two).
+let burnEnv = 0;
+let burnAt = 0;
+let lightNoteX = 0;
+function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lit' | 'lightP' | 'relief' | 'lightC' | 'rimC' | 'rim' | 'ao' | 'shadow' | 'floor' | 'mask'> {
+  const S = settings;
+  let lp: [number, number] = S.lightFrom === 'finger' ? [fx, fy] : S.lightFrom === 'top' ? [0.5, 1.15] : S.lightFrom === 'circle' ? [0.5 + Math.cos(t * 0.4) * 0.6, 0.5 + Math.sin(t * 0.4) * 0.6] : [0.1, 1.05];
+  // Your hand (index fingertip) or face (nose) holds the light; until the camera finds it, your finger does.
+  const hd = S.lightFrom === 'hand' ? cam.hands[0] : null;
+  const fc = S.lightFrom === 'face' ? cam.faces[0] : null;
+  const k = hd ? 8 : 1;
+  const src = hd ?? fc;
+  if (src && src.x.length > k) lp = [toSx(src.x[k]) / w, 1 - toSy(src.y[k]) / h];
+  else if (S.lightFrom === 'hand' || S.lightFrom === 'face') lp = [fx, fy];
+  // The melody carries the light: low notes from the left, high ones from the right.
+  const now = performance.now();
+  const dts = Math.min(0.1, (now - burnAt) / 1000);
+  burnAt = now;
+  burnEnv = Math.max(gfxDrive.kick, burnEnv * Math.exp(-dts * 5));
+  lightNoteX += ((S.audioLight > 0 && reacting() ? lightNoteT : 0) - lightNoteX) * Math.min(1, dts * 8);
+  lp = [lp[0] + lightNoteX * S.audioLight * 0.8, lp[1]];
+  if (S.maskMode !== 'off') maskSync();
+  lastLightP = lp;
+  // Marbles on the GPU are real spheres, already shaded from this light; the
+  // material pass would emboss them a second time, so it stands aside.
+  const ownLight = (S.render === 'marbles' && !!glr) || fieldLit();
+  return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lit: S.partMaterial !== 'off', lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: fieldLit() ? 0 : S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+}
+// The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
+function maskSync() {
+  const S = settings;
+  const sig = `${S.maskShape}|${S.maskShape === 'scene' ? S.shapeText : S.maskText}|${Math.round(w)}|${Math.round(h)}|${S.maskShape === 'body' ? bodyFrame : 0}|${S.maskShape === 'image' ? maskImgGen : 0}`;
+  if (sig === maskSig) return;
+  maskSig = sig;
+  const k = Math.min(1, 1024 / Math.max(w, h, 1));
+  const c = document.createElement('canvas');
+  c.width = Math.max(2, Math.round(w * k));
+  c.height = Math.max(2, Math.round(h * k));
+  const g = c.getContext('2d')!;
+  const W = c.width;
+  const H = c.height;
+  g.fillStyle = '#fff';
+  g.filter = `blur(${Math.max(1, W / 300)}px)`;
+  if (S.maskShape === 'circle') {
+    g.beginPath();
+    g.arc(W / 2, H / 2, Math.min(W, H) * 0.36, 0, Math.PI * 2);
+    g.fill();
+  } else if (S.maskShape === 'band') g.fillRect(0, H * 0.36, W, H * 0.28);
+  else if (S.maskShape === 'body') {
+    // Your outline from the camera, where the camera shows you on screen.
+    const m = cam.body;
+    if (m && cam.ready) {
+      g.save();
+      g.scale(k, k);
+      g.translate(toSx(0), toSy(0));
+      g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+      g.drawImage(bodyMask('#fff'), 0, 0);
+      g.restore();
+    }
+  } else if (S.maskShape === 'image') {
+    // Your picture, fitted in the middle: its see-through parts, or for a
+    // solid picture its dark parts (a dark logo on white), are the mask.
+    if (maskImg) {
+      const f = Math.min((W * 0.8) / maskImg.width, (H * 0.8) / maskImg.height);
+      g.drawImage(maskImg, (W - maskImg.width * f) / 2, (H - maskImg.height * f) / 2, maskImg.width * f, maskImg.height * f);
+    }
+  }
+  else if (S.maskShape === 'heart') {
+    const r = Math.min(W, H) * 0.42;
+    g.beginPath();
+    for (let i = 0; i <= 64; i++) {
+      const a = (i / 64) * Math.PI * 2;
+      const x = 16 * Math.sin(a) ** 3;
+      const y = 13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a);
+      g.lineTo(W / 2 + (x / 17) * r, H / 2 - (y / 17) * r - r * 0.05);
+    }
+    g.fill();
+  } else {
+    const text = ((S.maskShape === 'scene' ? S.shapeText : S.maskText) || 'LIGHT').slice(0, 24);
+    let fs = H * 0.5;
+    g.font = `900 ${fs}px system-ui, sans-serif`;
+    fs *= Math.min(1, (W * 0.9) / Math.max(1, g.measureText(text).width));
+    g.font = `900 ${fs}px system-ui, sans-serif`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, W / 2, H / 2);
+  }
+  gpuFx.setMask(c);
+  gpuFxGL?.setMask(c);
+}
+// The mask picture (Mask › Your picture): kept on this device like the backdrop.
+const MASK_IMG_KEY = 'particle-field:mask-image';
+let maskImg: HTMLCanvasElement | null = null;
+let maskImgGen = 0;
+// White where it shows: the picture's own see-through parts, or its dark parts if it has none.
+function setMaskImage(im: HTMLImageElement) {
+  simSync();
+  const k = Math.min(1, 1024 / Math.max(im.width, im.height));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(im.width * k));
+  c.height = Math.max(1, Math.round(im.height * k));
+  const g = c.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(im, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height);
+  const px = d.data;
+  let clear = 0;
+  for (let i = 3; i < px.length; i += 4) if (px[i] < 200) clear++;
+  const useAlpha = clear > px.length / 4 / 50;
+  for (let i = 0; i < px.length; i += 4) {
+    const a = useAlpha ? px[i + 3] : 255 - (px[i] * 0.3 + px[i + 1] * 0.55 + px[i + 2] * 0.15);
+    px[i] = px[i + 1] = px[i + 2] = 255;
+    px[i + 3] = a;
+  }
+  g.putImageData(d, 0, 0);
+  maskImg = c;
+  maskImgGen++;
+}
+try {
+  const url = localStorage.getItem(MASK_IMG_KEY);
+  if (url) {
+    const im = new Image();
+    im.onload = () => setMaskImage(im);
+    im.src = url;
+  }
+} catch {}
+function pickMaskImage() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.onchange = () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    const im = new Image();
+    im.onload = () => {
+      const k = Math.min(1, 1024 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k);
+      c.height = Math.round(im.height * k);
+      c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height);
+      // PNG keeps a logo's see-through parts.
+      const url = c.toDataURL('image/png');
+      try {
+        localStorage.setItem(MASK_IMG_KEY, url);
+      } catch {}
+      setMaskImage(im);
+      URL.revokeObjectURL(im.src);
+      settings.maskShape = 'image';
+      if (settings.maskMode === 'off') settings.maskMode = 'inside';
+      changed(new Set(['maskShape', 'maskMode']));
+    };
+    im.src = URL.createObjectURL(f);
+  };
+  inp.click();
+}
+// The backdrop image (Sky: Image): kept on this device, not in shared scenes.
+const BACKDROP_KEY = 'particle-field:backdrop';
+function setBackdrop(img: HTMLImageElement | null) {
+  gpuFx.setBackdrop(img);
+  gpuFxGL?.setBackdrop(img);
+}
+try {
+  const url = localStorage.getItem(BACKDROP_KEY);
+  if (url) {
+    const im = new Image();
+    im.onload = () => setBackdrop(im);
+    im.src = url;
+  }
+} catch {}
+function pickBackdrop() {
+  const inp = document.createElement('input');
+  inp.type = 'file';
+  inp.accept = 'image/*';
+  inp.onchange = () => {
+    const f = inp.files?.[0];
+    if (!f) return;
+    const im = new Image();
+    im.onload = () => {
+      // Kept small (1600 px across) so it fits in the browser's storage.
+      const k = Math.min(1, 1600 / Math.max(im.width, im.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * k);
+      c.height = Math.round(im.height * k);
+      c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height);
+      const url = c.toDataURL('image/jpeg', 0.85);
+      try {
+        localStorage.setItem(BACKDROP_KEY, url);
+      } catch {}
+      const small = new Image();
+      small.onload = () => {
+        setBackdrop(small);
+        settings.skyMode = 'image';
+        changed(new Set(['skyMode']));
+      };
+      small.src = url;
+      URL.revokeObjectURL(im.src);
+    };
+    im.src = URL.createObjectURL(f);
+  };
+  inp.click();
+}
 function gfxSceneGrade(): [[number, number, number], [number, number, number]] {
   const P = pal();
   const bg = P.bg.map((v) => Math.min(1, v / 255 + 0.02)) as [number, number, number];
@@ -8364,26 +9212,38 @@ function fxMoved(src: HTMLCanvasElement, tf: string) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   return fxMove;
 }
+let gpuFxGLWas = false;
 function gpuFrame(now: number) {
   const on = gfxOn();
+  // Only mode: the FX shade the WebGL picture in place (no canvas of their own).
+  const inGL = on && glFxOn();
+  const sep = on && !inGL;
   const under = lensCanvas.hidden ? canvas : lensCanvas;
-  if (gpuFx.canvas.hidden === on) {
-    gpuFx.canvas.hidden = !on;
-    if (!on) {
+  if (gpuFx.canvas.hidden === sep) {
+    gpuFx.canvas.hidden = !sep;
+    if (!sep) {
       canvas.style.opacity = lensCanvas.hidden ? '' : '0';
       lensCanvas.style.opacity = '';
       gpuFx.reset();
     }
   }
+  if (inGL !== gpuFxGLWas) {
+    gpuFxGLWas = inGL;
+    gpuFxGL?.reset();
+    if (!inGL && !glOnly) gpuFxGL?.drop();
+  }
   if (!on) return fxDrivers(reacting());
-  if (under.style.opacity !== '0') under.style.opacity = '0';
-  if (under === lensCanvas && canvas.style.opacity !== '0') canvas.style.opacity = '0';
-  const g = gpuFx.canvas;
-  if (g.style.filter !== canvas.style.filter) g.style.filter = canvas.style.filter;
-  // Moved, turned or zoomed (Position, the music camera): the effects stay on the whole
-  // screen and the picture moves under them, so no edge of the effect shows.
-  if (g.style.transform) g.style.transform = '';
-  const src = canvas.style.transform ? fxMoved(under, canvas.style.transform) : under;
+  let src: HTMLCanvasElement = under;
+  if (sep) {
+    if (under.style.opacity !== '0') under.style.opacity = '0';
+    if (under === lensCanvas && canvas.style.opacity !== '0') canvas.style.opacity = '0';
+    const g = gpuFx.canvas;
+    if (g.style.filter !== canvas.style.filter) g.style.filter = canvas.style.filter;
+    // Moved, turned or zoomed (Position, the music camera): the effects stay on the whole
+    // screen and the picture moves under them, so no edge of the effect shows.
+    if (g.style.transform) g.style.transform = '';
+    src = canvas.style.transform ? fxMoved(under, canvas.style.transform) : under;
+  }
   const S = settings;
   const t = now / 1000;
   const L = audio.levels;
@@ -8426,19 +9286,51 @@ function gpuFrame(now: number) {
     } else if (i === 0 && S.gfxFollow === 'finger') ptrs.push(px, py);
     else ptrs.push(0.5 + Math.sin(t * (0.5 + i * 0.07) + ph) * 0.3, 0.5 + Math.sin(t * (0.37 + i * 0.05) + ph * 1.3) * 0.25);
   }
-  gpuFx.render(src, {
+  const fxP: GpuFxParams = {
     bloom: S.gfxBloom * macro.bloom * (S.gfxBloomKick ? (music ? Math.min(1, gfxDrive[S.gfxLightBy === 'off' ? 'kick' : S.gfxLightBy] * 1.4 * S.gfxLightAmt) : 0.5 + 0.5 * Math.sin(t * 4)) : 1),
-    spread: S.gfxSpread, split: S.gfxSplit, rays: S.gfxRays, flare: S.gfxFlare, tint: GFX_TINTS[S.gfxTint] ?? GFX_TINTS.white,
-    feedback: S.gfxFeedback, zoom: S.gfxZoom, spin: S.gfxSpin, flow: S.gfxFlow, length: S.gfxLength,
+    spread: S.gfxSpread, split: S.gfxSplit, rays: S.gfxRays, raySmooth: S.gfxRaySmooth, flare: S.gfxFlare, tint: GFX_TINTS[S.gfxTint] ?? GFX_TINTS.white,
+    feedback: S.gfxFeedback, zoom: S.gfxZoom, spin: S.gfxSpin, flow: S.gfxFlow, length: S.gfxLength, warp: S.gfxWarp, warpBy: S.gfxWarpBy,
     lens: S.gfxLens, lensSize: S.gfxLensSize, bend: S.gfxBend, shock: S.gfxShock, slices: S.gfxSlices, lensMix: S.gfxLensMix, count: S.gfxCount,
     surface: S.gfxSurface, cell: S.gfxCell * (under.width / Math.max(1, w)), surfMix: S.gfxSurfMix,
     grade: S.gfxGrade, gradeAmt: S.gfxGradeAmt, gradeA: gA, gradeB: gB, grain: S.gfxGrain, vignette: S.gfxVignette,
     poster: S.gfxPoster, hue: gfxHue, invert: gfxInvertEnv,
     blur: S.gfxBlur, blurAmt: S.gfxBlurAmt, blurAt: S.gfxBlurAt === 'finger' ? [px, py] : [0.5, 0.5], blurAngle: S.gfxBlurAngle,
     exposure: S.gfxExposure, contrast: S.gfxContrast, saturation: S.gfxSat,
+    ...skyParams(), ...lightParams(px, py, t), burn: Math.min(1, S.gfxBurn + S.audioBurn * burnEnv),
     displace: S.gfxDisplace, haze: S.gfxHaze, echo: S.gfxEcho, echoDelay: S.gfxEchoDelay, echoSpread: S.gfxEchoSpread,
     glitch: S.gfxGlitch * gfxGlitchEnv, glitchBlock: S.gfxGlitchBlock, glitchSeed: gfxGlitchSeed,
-  }, { t, kick: by(S.gfxLightBy, S.gfxLightAmt), kickF: by(S.gfxFeedBy, S.gfxFeedAmt), kickL: by(S.gfxLensBy, S.gfxLensAmt), kickS: by(S.gfxSurfBy, S.gfxSurfAmt), ptr: [px, py], ptrs, wave: gfxWave });
+    dof: dofOn() ? S.depthSoft : 0,
+  };
+  if (dofOn()) buildCoc();
+  const fxF: GpuFxFrame = { t, kick: by(S.gfxLightBy, S.gfxLightAmt), kickF: by(S.gfxFeedBy, S.gfxFeedAmt), kickL: by(S.gfxLensBy, S.gfxLensAmt), kickS: by(S.gfxSurfBy, S.gfxSurfAmt), ptr: [px, py], ptrs, wave: gfxWave };
+  if (!inGL) return gpuFx.render(src, fxP, fxF);
+  const pic = glFxSource();
+  gpuFxGL!.renderTex(pic.tex, pic.w, pic.h, fxP, fxF);
+}
+// What the FX read in only mode: the picture as shown (lenses applied), and
+// when the view is moved, turned or zoomed, moved first onto the background
+// so the effects stay on the whole screen (as fxMoved does in 2D).
+function glFxSource(): Target {
+  const pic = glPic();
+  const base = glShown && glShown.w === pic.w && glShown.h === pic.h ? glShown : pic;
+  const tf = canvas.style.transform;
+  if (!tf || !glfx) return base;
+  let m: DOMMatrix;
+  const kx = pic.w / Math.max(1, w);
+  const ky = pic.h / Math.max(1, h);
+  try {
+    m = new DOMMatrix().scale(kx, ky).translate(w / 2, h / 2).multiply(new DOMMatrix(tf)).translate(-w / 2, -h / 2).scale(1 / kx, 1 / ky);
+  } catch {
+    return base;
+  }
+  const t = glfx.target('fxmove', pic.w, pic.h);
+  if (seeThrough) glfx.clear(t);
+  else {
+    const [r, g, b] = bgNow();
+    glfx.fill(t, r, g, b, 1, 'copy');
+  }
+  glfx.draw(base, t, [m.a, m.b, m.c, m.d, m.e, m.f], { blend: 'copy' });
+  return t;
 }
 canvas.addEventListener('pointerdown', (e) => {
   if (!gfxOn() || settings.gfxLens !== 'shock') return;
@@ -9299,18 +10191,27 @@ function draw() {
   for (const bk of buckets) bk.length = 0;
   for (const lv of fadeBuckets) for (const bk of lv) bk.length = 0;
   fadeClock = performance.now() / 1000;
-  updateSizes();
-  for (let i = 0; i < n; i++) {
-    const a = fadeOf(i);
-    if (a >= 0.99) buckets[shadeIndex(i)].push(i);
-    else if (a > 0) fadeBuckets[Math.min(FADE_LEVELS - 1, (a * FADE_LEVELS) | 0)][shadeIndex(i)].push(i);
+  lastLight = light;
+  if (gpuSim.resident && !(glOnly && resLook())) simSync();
+  const res = gpuSim.resident;
+  if (!res) {
+    updateSizes();
+    for (let i = 0; i < n; i++) {
+      const a = fadeOf(i);
+      if (a >= 0.99) buckets[shadeIndex(i)].push(i);
+      else if (a > 0) fadeBuckets[Math.min(FADE_LEVELS - 1, (a * FADE_LEVELS) | 0)][shadeIndex(i)].push(i);
+    }
   }
 
   const s = settings.size * audioSizeBoost() * handDial.size * linkRun.out.amounts.size * macro.size;
   // Parallax: shift each depth layer a little with the camera, drawn by
   // offsetting positions just for this draw and putting them back after.
   const par = settings.depth > 0 && settings.depthParallax > 0;
-  const spin = camA !== 0;
+  // Orbit: the camera swings round the cloud, near particles sweeping across
+  // the far ones (with 3D depth); drawn from moved copies, put back after.
+  const orbit = settings.depth > 0 && settings.depthOrbit > 0;
+  if (orbit) orbitT += (1 / 60) * settings.depthOrbit;
+  const spin = (camA !== 0 || orbit) && !res;
   if (spin) {
     // Camera spin: rotate positions about the centre just for drawing.
     if (spinX.length < n) {
@@ -9327,13 +10228,24 @@ function draw() {
     camX += (tx - camX) * 0.05;
     camY += (ty - camY) * 0.05;
     parAmt = 40 * settings.depthParallax * macro.parallax * settings.depth;
-    for (let i = 0; i < n; i++) {
+    if (!res) for (let i = 0; i < n; i++) {
       const k = (pz[i] - 0.5) * parAmt;
       px[i] -= camX * k;
       py[i] -= camY * k;
     }
   } else parAmt = 0;
-  if (spin) {
+  if (orbit && !res) {
+    const a = Math.sin(orbitT * 0.5) * 0.75;
+    const c = Math.cos(a);
+    const sn = Math.sin(a);
+    const cx = w / 2;
+    const D = w * 0.7 * Math.min(1.5, settings.depth);
+    for (let i = 0; i < n; i++) {
+      const dx = px[i] - cx;
+      px[i] = cx + dx * c + (pz[i] - 0.5) * D * sn;
+    }
+  }
+  if (camA !== 0 && !res) {
     const c = Math.cos(camA);
     const sn = Math.sin(camA);
     const cx = w / 2;
@@ -9345,8 +10257,11 @@ function draw() {
       py[i] = cy + dx * sn + dy * c;
     }
   }
-  if (settings.render === 'links') drawLinks();
-  if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
+  if (res && !resSurface()) resDraw(s);
+  else if (settings.render === 'links') drawLinks();
+  if (res && !resSurface()) {
+    // Drawn from the GPU's copy (queued above).
+  } else if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
   else if (SCENE_STYLES.has(settings.render)) drawScene(settings.render, s, light);
   else {
     drawBuckets(buckets, s);
@@ -9359,13 +10274,24 @@ function draw() {
   ctx.globalAlpha = 1;
   if (glr?.pending) {
     glr.blend = glBlend();
+    // Lit spheres take Light & material's light when it's on, else a lamp at the top left.
+    const lit = settings.partMaterial !== 'off';
+    const lp = lit ? lastLightP : [0.12, 0.92];
+    const lc = lit ? LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white : LIGHT_TINTS.white;
+    glr.setLight(lp[0] * w, (1 - lp[1]) * h, lc[0], lc[1], lc[2]);
+    // Chrome and glass marbles reflect the sky when one is on, else a pale studio sky over a dark floor.
+    const sm = !lit ? 0 : settings.partMaterial === 'metal' ? 1 : settings.partMaterial === 'glass' || settings.partMaterial === 'ice' ? 2 : 0;
+    if (sm) {
+      const sp = skyParams();
+      glr.setSphere(sm, sp.sky === 1 ? sp.skyA : [0.85, 0.88, 0.95], sp.sky === 1 ? sp.skyB : [0.12, 0.11, 0.1]);
+    } else glr.setSphere(0, [1, 1, 1], [0, 0, 0]);
     glr.flush(ctx, w, h);
   }
   glTake2d(glBlend());
   if (spin) {
     px.set(spinX.subarray(0, n));
     py.set(spinY.subarray(0, n));
-  } else if (par) {
+  } else if (par && !res) {
     for (let i = 0; i < n; i++) {
       const k = (pz[i] - 0.5) * parAmt;
       px[i] += camX * k;
@@ -10047,8 +10973,12 @@ function frame(now: number) {
     const held = now < stutterUntil;
     const t0 = performance.now();
     const bare = arranging && outlineOnly && settings.shape !== 'none';
-    if (!held && !bare && !linkRun.out.freeze) step(dt);
+    const stepped = !held && !bare && !linkRun.out.freeze;
+    if (stepped) step(dt);
+    else simLand();
     const t1 = performance.now();
+    if (stepped) simNote(t1 - t0);
+    resNote(rawMs);
     if (bare) {
       glSetOnly(false);
       drawOutline();
@@ -10066,10 +10996,14 @@ function frame(now: number) {
         }
         if (settings.mirrorWorld) glFeedback('mirrorWorld', { half_: Math.floor(canvas.width / 2), hue: hueMatrix(150) });
         glShown = lensFrameGL(now, glPic());
-        glShow();
+        // With FX the picture is shown through them (gpuFrame), and the
+        // move/turn is applied under them there, not to the canvas.
+        const fxGL = glFxOn();
+        if (!fxGL) glShow();
         const st = glr.canvas.style;
         if (st.filter !== canvas.style.filter) st.filter = canvas.style.filter;
-        if (st.transform !== canvas.style.transform) st.transform = canvas.style.transform;
+        const tf = fxGL ? '' : canvas.style.transform;
+        if (st.transform !== tf) st.transform = tf;
       } else {
         if (kaleidoNow >= 2) kaleidoscope(seg);
         if (settings.mirrorWorld) mirrorHalf();
@@ -10094,6 +11028,47 @@ function frame(now: number) {
 // lines and, if that isn't enough, a lower canvas resolution. Fast ones
 // climb back up.
 let renderScale = 1;
+// Save as print: the field drawn again at poster resolution for a moment.
+let printDpr = 0;
+async function savePrint() {
+  if (printDpr) return;
+  // About 4000 px on the long side (3000 on a phone, to stay within its memory).
+  const long = PHONE ? 3000 : 4000;
+  printDpr = Math.max(1, long / Math.max(w, h, 1));
+  showToast('Making a print…');
+  // Paused: draw it anyway for those frames (the sound stays paused).
+  const wasPaused = paused;
+  paused = false;
+  resize();
+  // A few frames at full size, so trails and FX build up again.
+  const frames = (n: number) => new Promise<void>((done) => {
+    const step = () => (--n <= 0 ? done() : requestAnimationFrame(step));
+    requestAnimationFrame(step);
+  });
+  await frames(settings.trail > 0.5 ? 24 : 8);
+  const W = Math.round(w * printDpr);
+  const H = Math.round(h * printDpr);
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  paintField(c.getContext('2d')!, W, H, {
+    source: shownCanvas, size: () => [w, h], filter: () => canvas.style.filter, transform: () => canvas.style.transform,
+    bg: () => `rgb(${bgNow().join(' ')})`, overlay: () => (fxCanvas.hidden ? null : fxCanvas),
+  });
+  printDpr = 0;
+  resize();
+  await frames(3);
+  paused = wasPaused;
+  c.toBlob((b) => {
+    if (!b) return showToast('Couldn’t make the print on this device');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = `${(lastSceneName || 'particle field').toLowerCase()} print ${W}x${H}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    showToast(`Saved a ${W} × ${H} print`);
+  }, 'image/png');
+}
 // Counted in time, not frames: a slow phone at 8 fps steps down in about a
 // second, not the 8 seconds sixty slow frames would take.
 let slowMs = 0;
@@ -10113,7 +11088,7 @@ function qualityRetry() {
 }
 
 function adaptQuality(dt: number, ms: number) {
-  if (!autoQuality) return;
+  if (!autoQuality || printDpr) return;
   if (settings.render === 'links') {
     if (dt > 1.3) linkBudget = Math.max(400, linkBudget * 0.92);
     else if (dt < 1.1) linkBudget = Math.min(6000, linkBudget * 1.02);
@@ -10256,76 +11231,8 @@ type ControlBody =
   | { kind: 'swatch' }
   | { kind: 'audio' };
 
-// How the top layer mixes into the base (CSS mix-blend-mode on its frame).
-const TOP_BLENDS: [Settings['topBlend'], string][] = [
-  ['normal', 'Normal'],
-  ['screen', 'Screen (light adds)'],
-  ['plus-lighter', 'Add (brighter)'],
-  ['lighten', 'Lighten'],
-  ['color-dodge', 'Dodge (hot glow)'],
-  ['overlay', 'Overlay (more contrast)'],
-  ['soft-light', 'Soft light'],
-  ['hard-light', 'Hard light'],
-  ['multiply', 'Multiply (only where both are)'],
-  ['darken', 'Darken'],
-  ['color-burn', 'Burn'],
-  ['difference', 'Difference'],
-  ['exclusion', 'Exclusion (softer difference)'],
-  ['hue', 'Hue (tints the base)'],
-  ['color', 'Colour (recolours the base)'],
-  ['saturation', 'Saturation'],
-  ['luminosity', 'Brightness only'],
-];
 const OB_FONT_OPTS = FONT_OPTS;
-const OB_LOOKS: [string, string][] = [['faint', 'Faint'], ['solid', 'Solid'], ['outline', 'Outline'], ['glow', 'Glow'], ['neon', 'Neon'], ['glass', 'Glass'], ['shadow', 'Lifted (shadow)'], ['stripes', 'Stripes'], ['dots', 'Dots']];
-const OB_COLOURS: [string, string][] = [['white', 'White'], ['scene', 'Scene colour'], ['palette', 'Scene palette (gradient)'], ['dark', 'Dark (a cut-out)'], ['gold', 'Gold'], ['amber', 'Amber'], ['red', 'Red'], ['pink', 'Pink'], ['violet', 'Violet'], ['blue', 'Blue'], ['ice', 'Ice'], ['mint', 'Mint']];
-const OB_PIECE_KINDS: [string, string][] = [['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['circle', 'A circle']];
-const GRAIN_SOUNDS: [string, string][] = [['dust', 'Dust'], ['notes', 'Glitter notes'], ['rain', 'Rain'], ['bubbles', 'Bubbles'], ['vinyl', 'Vinyl crackle'], ['wood', 'Wood knocks'], ['sand', 'Sand'], ['crickets', 'Crickets'], ['sparks', 'Sparks'], ['glass', 'Glass'], ['keys', 'Typewriter keys'], ['static', 'Radio static'], ['geiger', 'Geiger counter'], ['fire', 'Fire crackle'], ['ice', 'Ice cracking'], ['cicadas', 'Cicadas'], ['data', 'Data bleeps'], ['hum', 'Machine hum']];
-const GRAIN_FROM: [string, string][] = [['any', 'Anywhere'], ['fast', 'Fast movers'], ['bounce', 'Bounces']];
-const TICK_SOUNDS: [string, string][] = [['off', 'Off'], ['soft', 'Soft'], ['click', 'Click'], ['metro', 'Metronome'], ['wood', 'Wood block'], ['rim', 'Rim'], ['snap', 'Finger snap'], ['clap', 'Clap'], ['shaker', 'Shaker'], ['shuffle', 'Brushed shaker'], ['tamb', 'Tambourine'], ['cowbell', 'Cowbell'], ['hat', 'Hi-hat'], ['blip', 'Blip (in key)'], ['glass', 'Glass (in key)'], ['ride', 'Ride'], ['rimshot', 'Rimshot'], ['clank', 'Industrial clank'], ['zap', 'Psy zap (in key)'], ['conga', 'Conga'], ['agogo', 'Agogo bells']];
-const TICK_PATTERNS: [string, string][] = [['eighths', 'Eighths'], ['quarters', 'On the beat'], ['offbeat', 'Off the beat'], ['sixteenths', 'Sixteenths'], ['gallop', 'Gallop'], ['clave', 'Clave'], ['tresillo', 'Tresillo'], ['bossa', 'Bossa'], ['field', 'Where particles crowd']];
-const STEP_SOUNDS: [string, string][] = [['same', 'Main'], ['marimba', 'Marimba'], ['bell', 'Bell'], ['glass', 'Glass'], ['pluck', 'Pluck'], ['harp', 'Harp'], ['koto', 'Koto'], ['kalimba', 'Kalimba'], ['steel', 'Steel drum'], ['epiano', 'Electric piano'], ['vibes', 'Vibraphone'], ['musicbox', 'Music box'], ['flute', 'Flute'], ['synth', 'Synth'], ['guitar', 'Acoustic guitar'], ['nylon', 'Nylon guitar'], ['sitar', 'Sitar'], ['mandolin', 'Mandolin'], ['banjo', 'Banjo'], ['pizz', 'Pizzicato strings'], ['violin', 'Violin'], ['cello', 'Cello'], ['piano', 'Piano'], ['clav', 'Clavinet'], ['xylo', 'Xylophone'], ['chip', 'Chip (8-bit)'], ['acid', 'Acid pluck'], ['organ', 'Organ stab'], ['bubble', 'Bubbles'], ['celesta', 'Celesta'], ['crystal', 'Crystal'], ['wood', 'Wood block'], ['drop', 'Water drops'], ['bird', 'Birdsong'], ['frog', 'Frogs'], ['talkdrum', 'Talking drum'], ['bowl', 'Singing bowl'], ['rave', 'Rave stab'], ['trance', 'Trance supersaw'], ['hoover', 'Hoover'], ['square', 'Square lead'], ['vox', 'Vocal chop'], ['synbrass', 'Synth brass'], ['darkpiano', 'Dark piano'], ['eguitar', 'Electric guitar'], ['sax', 'Sax'], ['trumpet', 'Trumpet'], ['harpsi', 'Harpsichord'], ['accordion', 'Accordion'], ['oud', 'Oud'], ['shaku', 'Shakuhachi'], ['hang', 'Hang drum'], ['duduk', 'Duduk']];
-const SCAN_DIRS: [string, string][] = [['across', 'Left to right'], ['down', 'Top to bottom'], ['bounce', 'Back and forth'], ['radar', 'Radar']];
-const STEP_RATES: [string, string][] = [['1', '1/16'], ['2', '1/8'], ['4', '1/4']];
-const CHIME_SOUNDS: [string, string][] = [['same', 'Like the strings'], ['wind', 'Wind chimes'], ['celesta', 'Celesta'], ['tubular', 'Tubular bells'], ['crystal', 'Crystal'], ['tri', 'Triangle'], ['gong', 'Gong'], ['drop', 'Water drops'], ['wood', 'Wood block'], ['bell', 'Bell'], ['glass', 'Glass'], ['vibes', 'Vibraphone'], ['musicbox', 'Music box'], ['kalimba', 'Kalimba'], ['marimba', 'Marimba'], ['steel', 'Steel drum'], ['glock', 'Glockenspiel'], ['church', 'Church bell'], ['belltree', 'Bell tree'], ['laser', 'Laser zap'], ['revcym', 'Reverse cymbal']];
-const PAD_SOUNDS: [string, string][] = [['soft', 'Soft'], ['warm', 'Warm analog'], ['strings', 'Strings'], ['bowed', 'Bowed'], ['tape', 'Tape (wobbly)'], ['glass', 'Glass'], ['shimmer', 'Shimmer'], ['air', 'Air'], ['choir', 'Choir'], ['organ', 'Organ'], ['dark', 'Dark drone'], ['brass', 'Brass'], ['reed', 'Reed (accordion)'], ['hollow', 'Hollow (resonant)'], ['ooh', 'Ooh (low voices)'], ['cello', 'Cello section'], ['ice', 'Ice (high, sparkling)'], ['pwm', 'Wide synth'], ['velvet', 'Velvet (soft and dark)'], ['analog', 'Analog (bright, wide)'], ['vox', 'Aah (high voices)'], ['drone', 'Tanpura drone'], ['mist', 'Mist (soft, breathy)'], ['supersaw', 'Supersaw'], ['harmonium', 'Harmonium'], ['cosmic', 'Cosmic (resonant, high)'], ['gated', 'Gated (chopped in time)'], ['reverse', 'Reverse swell'], ['sweep', 'Resonant sweep'], ['bells', 'FM bells'], ['whisper', 'Whisper choir'], ['throat', 'Throat drone'], ['frozen', 'Frozen (glittering)'], ['ocean', 'Ocean waves'], ['wind', 'Wind'], ['rain', 'Rain'], ['whale', 'Whale song'], ['crickets', 'Crickets at night'], ['storm', 'Distant storm'], ['horror', 'Horror strings'], ['chant', 'Monk chant'], ['factory', 'Factory drone'], ['juno', 'Juno chorus'], ['epic', 'Cinematic strings'], ['vocoder', 'Vocoder'], ['shepard', 'Endless rise'], ['granular', 'Granular cloud']];
-const ENGINES: [Engine, string][] = [['classic', 'Classic'], ['analog', 'Analog'], ['fm', 'FM'], ['wavetable', 'Wavetable'], ['acoustic', 'Acoustic'], ['chip', 'Chip'], ['granular', 'Granular']];
-const BASS_SOUNDS: [string, string][] = [
-  ['synth', 'Synth (two saws)'], ['moog', 'Analog (fat)'], ['pulse', 'Pulse (hollow)'], ['sub', 'Sub (deep)'], ['808', '808 (long, slides)'],
-  ['round', 'Round (warm)'], ['house', 'Organ (house)'], ['fm', 'FM (80s punch)'], ['slap', 'Slap (funk)'],
-  ['upright', 'Upright (woody)'], ['fingered', 'Fingered (vintage)'], ['picked', 'Picked (electric)'],
-  ['acid', 'Acid (squelchy)'], ['reese', 'Reese (DnB)'], ['wobble', 'Wobble (dubstep)'], ['fuzz', 'Fuzz (distorted)'],
-  ['dist808', '808 (distorted)'], ['growl', 'Growl (neuro FM)'], ['rubber', 'Rubber (bouncy)'], ['deep', 'Deep (dark, filtered)'], ['fretless', 'Fretless (singing)'], ['brass', 'Brass (tuba)'], ['psy', 'Psy (tight, clicky)'], ['chip', 'Chip (8-bit)'],
-  ['hoover', 'Hoover (rave)'], ['donk', 'Donk (hard house)'], ['neuro', 'Neuro reese (moving)'], ['square', 'Square (grime)'], ['juno', 'Juno (80s poly)'], ['ebm', 'EBM (tight saw)'], ['metal', 'Metallic (FM)'], ['siren', 'Dub siren'],
-];
-const pct = (v: number) => `${Math.round(v * 100)}%`;
-const GFX_LENSES: [string, string][] = [['off', 'Off'], ['glass', 'Glass'], ['shock', 'Shockwave'], ['kaleido', 'Kaleido'], ['liquid', 'Liquid'], ['fisheye', 'Fisheye'], ['sort', 'Pixel sort'], ['twirl', 'Whirlpool'], ['pinch', 'Pinch'], ['bulge', 'Bulge'], ['tilt', 'Tilt-shift'], ['mirrorx', 'Mirror ←→'], ['mirrory', 'Mirror ↑↓'], ['quad', 'Mirror four ways']];
-const GFX_BLURS: [string, string][] = [['off', 'Off'], ['zoom', 'Zoom'], ['spin', 'Spin'], ['motion', 'Motion']];
-const GFX_SURFACES: [string, string][] = [['off', 'Off'], ['led', 'LED wall'], ['halftone', 'Halftone'], ['ascii', 'ASCII'], ['crt', 'CRT'], ['thermal', 'Thermal'], ['mosaic', 'Mosaic'], ['stitch', 'Cross-stitch'], ['lego', 'Toy bricks'], ['vhs', 'VHS'], ['oil', 'Oil paint'], ['neon', 'Neon outline']];
-const FLOW_TYPES: [string, string][] = [
-  ['waves', 'Currents (streams)'], ['curl', 'Smoke (stays spread)'], ['vortex', 'Vortex (orbits the centre)'], ['wind', 'Wind (gusts one way)'],
-  ['cells', 'Cells (spinning eddies)'], ['rise', 'Rise (like heat)'], ['tide', 'Tide (breathes in and out)'], ['spiral', 'Spiral arms (galaxy)'],
-];
-const label = (options: [string, string][], v: unknown) => options.find(([k]) => k === v)?.[1] ?? '';
 
-const POINTER_MODES: [string, string][] = [['repel', 'Repel'], ['attract', 'Attract'], ['vortex', 'Vortex'], ['none', 'Off']];
-const CLICK_MODES: [string, string][] = [['implodeHold', 'Implode & burst (hold)'], ['thumb', 'Thumb in the stream (hold)'], ['gather', 'Gather (hold)'], ['emit', 'Fountain (hold)'], ['ripple', 'Ripple'], ['implode', 'Implode'], ['shockwave', 'Shockwave'], ['none', 'Nothing']];
-const RENDERS: [string, string][] = [
-  ['dots', 'Pixels'], ['circles', 'Circles'], ['glow', 'Glow orbs'], ['bokeh', 'Bokeh'], ['rings', 'Rings'],
-  ['sparkles', 'Sparkles'], ['arrows', 'Arrows'], ['streaks', 'Streaks'], ['comets', 'Comets'], ['ribbons', 'Ribbons'], ['glyphs', 'Glyphs'],
-  ['links', 'Constellation'],
-  ['squares', 'Confetti squares'], ['shards', 'Shards'], ['stars', 'Stars'], ['petals', 'Petals'], ['crosses', 'Crosses'],
-  ['neon', 'Neon'], ['flare', 'Lens flare'], ['embers', 'Embers'],
-  ['hair', 'Hair'], ['threads', 'Threads'], ['ink', 'Ink'], ['lightning', 'Lightning'],
-  ['halftone', 'Halftone'], ['bigpixels', 'Big pixels'], ['bubbles', 'Bubbles'], ['marbles', 'Marbles'],
-  ['liquid', 'Liquid'], ['cells', 'Cells'], ['contours', 'Contours'], ['smoke', 'Smoke'], ['glass', 'Glass drops'], ['sand', 'Sand'],
-  ['lava', 'Lava'], ['terrain', 'Terrain'], ['caustics', 'Caustics'], ['aurora', 'Aurora'], ['marbling', 'Marbling'], ['rain', 'Rain on water'], ['slime', 'Slime mould'], ['rivals', 'Rival slimes'], ['mycelium', 'Mycelium'], ['ants', 'Ant trails'], ['termites', 'Termites'], ['colonise', 'Space colonisation'], ['lenia', 'Lenia'],
-  ['turing', 'Coral (reaction-diffusion)'], ['ferro', 'Ferrofluid'], ['frost', 'Frost'], ['flames', 'Flames'], ['stained', 'Stained glass'],
-  ['lowpoly', 'Low-poly'], ['fieldlines', 'Field lines'], ['sketch', 'Pencil sketch'], ['fireflies', 'Fireflies'], ['brush', 'Brush strokes'],
-  ['sprite', 'Your sprite (image or sheet)'],
-  ['mixed', 'Mixed'],
-];
-const PAL_BGS: [string, string][] = [['own', 'Its own'], ['black', 'Black'], ['tinted', 'Tinted'], ['light', 'Light']];
 // Palettes in vibe order (Warm, Cool, Neon …), each vibe in its listed order.
 // Grouped (warm, cool …), A–Z inside each group.
 const palKeys = () => (Object.keys(PALETTES) as (keyof typeof PALETTES)[]).sort((a, b) => PAL_GROUPS.indexOf((PALETTES[a] as PaletteDef).group ?? 'Warm') - PAL_GROUPS.indexOf((PALETTES[b] as PaletteDef).group ?? 'Warm') || PALETTES[a].label.localeCompare(PALETTES[b].label));
@@ -10374,10 +11281,7 @@ function dropPalette(m: MyPal) {
 }
 const myPalSwatch = (m: MyPal) => `linear-gradient(90deg, ${m.colors.split(',').join(', ')})`;
 const isSpectrum = () => settings.shape === 'live' && (settings.shapeLive === 'bars' || settings.shapeLive === 'ring');
-const SPEC_LAYOUTS: [string, string][] = [['centre', 'Centre out'], ['floor', 'Floor'], ['mirror', 'Mirrored'], ['line', 'Line']];
-const COLOR_BY: [string, string][] = [['palette', 'Random'], ['face', 'Face features (camera)'], ['camera', 'Picture colours (camera or image)'], ['image', 'Image colours (with an image)'], ['speed', 'Speed'], ['direction', 'Heading'], ['pointer', 'Pointer heat'], ['cycle', 'Colour waves'], ['horizontal', 'Left → right'], ['vertical', 'Bottom → top'], ['radial', 'Centre glow'], ['age', 'Age (with a lifespan)'], ['depth', 'Depth (with 3D depth)'], ['audio', 'Music energy'], ['band', 'Frequency group (with groups on)'], ['spectrum', 'Spectrum band (music spectrum)']];
 
-const BEAT_ACTIONS: [string, string][] = [['ripple', 'Ripple'], ['twist', 'Twist'], ['shockwave', 'Shockwave'], ['star', 'Star burst'], ['sweep', 'Sweep line'], ['implode', 'Implode'], ['mix', 'Mix (cycle)'], ['random', 'Mix (random)']];
 const VIBE_FAMILY_KEY = 'particle-field:vibe-family';
 // What a vibe moves with is now a line on each vibe, not a filter.
 const vibeLead: VibeLead | 'any' = 'any';
@@ -11403,7 +12307,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Hold 1–8 and scroll, swipe or move the mouse to turn knob A–H. Tap the key alone to open its slider.', show: () => settings.numberKeys === 'knobs' },
 
   { kind: 'section', id: 'look', label: 'Style', tab: 'look',
-    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
     summary: () => `${label(RENDERS, settings.render)}, ${settings.count.toLocaleString()}` },
   { kind: 'select', key: 'render', label: 'Style', options: RENDERS },
   { kind: 'multi', key: 'mixStyles', label: 'Mix of', options: MIXABLE, show: () => settings.render === 'mixed' },
@@ -11426,6 +12330,9 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'adaptSize', label: 'Fit size and reach', min: 0, max: 2, step: 0.05, format: pct, show: () => settings.adaptScreen },
   { kind: 'note', text: 'Scenes you save or share remember the screen they were made on. Opened on a smaller or bigger one, count, size and pixel distances are fitted to it. 100% fits as measured, 0% keeps the scene as saved; drag to fine-tune the scene that’s open.', show: () => settings.adaptScreen },
   { kind: 'range', key: 'trail', label: 'Trails', min: 0, max: 1, step: 0.01, format: pct },
+  { kind: 'range', key: 'motionBlur', label: 'Motion blur', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !!glr && MOTION_BLUR.has(settings.render) },
+  { kind: 'range', key: 'causticsAmt', label: 'Caustics', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.render === 'liquid' && !fieldGL.failed },
+  { kind: 'select', key: 'bokehShape', label: 'Bokeh shape', options: [['round', 'Round'], ['hex', 'Hexagon'], ['heart', 'Heart'], ['star', 'Star']], show: () => settings.render === 'bokeh' || (settings.render === 'mixed' && settings.mixStyles.includes('bokeh')) },
   { kind: 'toggle', key: 'glow', label: 'Additive glow' },
   { kind: 'range', key: 'linkDist', label: 'Link distance', min: 20, max: 160, step: 5, format: (v) => `${v}px`, show: () => settings.render === 'links' },
   { kind: 'range', key: 'ribbonLen', label: 'Ribbon length', min: 4, max: 40, step: 1, format: (v) => `${v} steps`, show: () => usesRibbons() },
@@ -11441,7 +12348,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'glyphScale', label: 'Glyph size', min: 0.5, max: 4, step: 0.1, format: (v) => `${v.toFixed(1)}×`, show: isGlyphs },
   { kind: 'select', key: 'glyphRotate', label: 'Rotation', options: [['none', 'Upright'], ['heading', 'Follow direction'], ['spin', 'Spin']], show: isGlyphs },
 
-  { kind: 'section', id: 'colour', label: 'Colour', tab: 'look', lock: ['palette', 'colorBy', 'customColors', 'customBg', 'palSat', 'palLight', 'palBg'],
+  { kind: 'section', id: 'colour', label: 'Colour', tab: 'look', lock: ['palette', 'colorBy', 'customColors', 'customBg', 'palSat', 'palLight', 'palBg', 'skyMode', 'skyHaze'],
     summary: () => `${pal().label}, ${label(COLOR_BY, settings.colorBy)}` },
   { kind: 'select', key: 'palette', label: 'Palette', options: [...palKeysAZ().map((k) => [k, PALETTES[k].label] as [string, string]), ['custom', 'Custom…']] },
   { kind: 'mypals' },
@@ -11451,33 +12358,12 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'palSat', label: 'Saturation', min: 0, max: 2, step: 0.05, format: (v) => (v === 1 ? 'as is' : `${Math.round(v * 100)}%`) },
   { kind: 'range', key: 'palLight', label: 'Brightness', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
   { kind: 'choice', key: 'palBg', label: 'Background', options: PAL_BGS },
+  { kind: 'select', key: 'skyMode', label: 'Sky', options: [['off', 'Off'], ['dusk', 'Dusk'], ['dawn', 'Dawn'], ['night', 'Night'], ['ocean', 'Ocean'], ['forest', 'Forest'], ['palette', 'The palette'], ['image', 'An image']], show: () => gpuFx.ok },
+  { kind: 'buttons', buttons: [['Choose image…', () => pickBackdrop()]], show: () => gpuFx.ok && settings.skyMode === 'image' },
+  { kind: 'range', key: 'skyHaze', label: 'Horizon haze', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.skyMode !== 'off' },
   { kind: 'range', key: 'hueShift', label: 'Hue shift', min: -180, max: 180, step: 1, format: (v) => (v ? `${v > 0 ? '+' : ''}${Math.round(v)}°` : 'off') },
   { kind: 'select', key: 'colorBy', label: 'Colour by', options: COLOR_BY },
 
-  { kind: 'section', id: 'lens', label: 'Lens', tab: 'look', about: 'Reshape the whole picture: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more.',
-    lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
-    power: { on: () => settings.audioKaleido > 0 || settings.audioKaleidoDrop || lensOn(),
-      off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
-    summary: () => [settings.audioKaleido > 0 ? `kaleidoscope ×${settings.audioKaleido}` : settings.audioKaleidoDrop ? 'kaleidoscope on drops' : '', settings.lensMirror !== 'off' ? 'mirror' : '', settings.lensTiles >= 2 ? `tiles ${settings.lensTiles}×${settings.lensTiles}` : '', settings.lensZoom > 0 ? 'infinite zoom' : '', settings.lensSplit > 0 ? 'colour split' : '', settings.lensGlitch > 0 ? 'glitch' : '', settings.lensDots > 0 ? 'LED dots' : '', ...LENS_MORE.filter(([k]) => settings[k] > 0).map(([, n]) => n.toLowerCase())].filter(Boolean).join(' · ') || 'off' },
-  { kind: 'mixgrid', which: 'lens' },
-  { kind: 'note', text: 'Kaleidoscope, mirror, colour split, glitch, LED dots and twirl are in FX (Kaleido and Mirror in Lenses, Colour split in Light, Glitch, LED wall in Surface, Whirlpool in Lenses). The older versions show here only when a scene uses them.', show: () => gpuFx.ok },
-  { kind: 'range', key: 'audioKaleido', label: 'Kaleidoscope', min: 0, max: 8, step: 2, format: (v) => (v === 0 ? 'off' : `${v} sides`), show: () => !gpuFx.ok || settings.audioKaleido > 0 },
-  { kind: 'toggle', key: 'audioKaleidoDrop', label: 'Kaleidoscope for 2 bars at each drop (music)', show: () => settings.audioKaleido === 0 },
-  { kind: 'select', key: 'lensMirror', label: 'Mirror', options: [['off', 'Off'], ['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']], show: () => !gpuFx.ok || settings.lensMirror !== 'off' },
-  { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`) },
-  { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
-  { kind: 'range', key: 'lensSplit', label: 'Colour split', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensSplit > 0 },
-  { kind: 'range', key: 'lensGlitch', label: 'Glitch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensGlitch > 0 },
-  { kind: 'range', key: 'lensDots', label: 'LED dots', min: 0, max: 24, step: 1, format: (v) => (v === 0 ? 'off' : `${v}px`), show: () => !gpuFx.ok || settings.lensDots > 0 },
-  { kind: 'sub', label: 'Twists and warps' },
-  ...LENS_MORE.slice(0, 4).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: key === 'lensTwirl' ? () => !gpuFx.ok || settings.lensTwirl > 0 : undefined })),
-  { kind: 'sub', label: 'Breaking it up' },
-  ...LENS_MORE.slice(4, 6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) })),
-  { kind: 'sub', label: 'Light' },
-  ...LENS_MORE.slice(6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) })),
-  { kind: 'sub', label: 'Music' },
-  { kind: 'range', key: 'lensMusic', label: 'Music drives', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
-  { kind: 'note', text: 'They stack, in this order. With music (Music drives): the zoom surges on kicks, the kaleidoscope turns with the bass and reverses at a drop (two extra sides for two bars), tiles step 2 → 3 → 4 every few bars, the mirror swaps at each drop, dots swell and colours split on the kick, the glitch fires on beats. The twirl spins and winds tighter on kicks, waves swell with the bass, a ripple goes out on each kick, shards burst at a drop, echoes flash and the glow breathes. Without music they drift by themselves. Every one can go on a knob (Field knobs & gestures).' },
 
   // FX: GPU looks over the finished frame (gpufx.ts).
   { kind: 'section', id: 'gfxlooks', label: 'FX looks', tab: 'fx',
@@ -11486,7 +12372,7 @@ const CONTROLS: Control[] = [
   { kind: 'fxlooks' },
   { kind: 'section', id: 'gfxlight', label: 'Light', tab: 'fx',
     about: 'Bloom lets bright particles glow into their neighbours and add up to light instead of flat white. Colour split pulls red, green and blue apart toward the edges. Light rays stream out of bright spots, away from where you touch (or a drifting point). Film flare stretches bright spots into long sideways streaks, like an anamorphic lens. Runs on the graphics chip.',
-    lock: ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxRays', 'gfxFlare', 'gfxTint', 'gfxBloomKick'],
+    lock: ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxRays', 'gfxRaySmooth', 'gfxFlare', 'gfxTint', 'gfxBloomKick'],
     power: { on: () => settings.gfxBloom > 0 || settings.gfxSplit > 0 || settings.gfxRays > 0 || settings.gfxFlare > 0, off: { gfxBloom: 0, gfxSplit: 0, gfxRays: 0, gfxFlare: 0 }, start: { gfxBloom: 1.1 } },
     summary: () => [settings.gfxBloom > 0 ? 'bloom' : '', settings.gfxSplit > 0 ? 'colour split' : '', settings.gfxRays > 0 ? 'rays' : '', settings.gfxFlare > 0 ? 'flare' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'note', text: 'FX need WebGL 2, which this browser has turned off.', show: () => !gpuFx.ok },
@@ -11495,17 +12381,20 @@ const CONTROLS: Control[] = [
   { kind: 'toggle', key: 'gfxBloomKick', label: 'Bloom only on the beat', show: () => settings.gfxBloom > 0 },
   { kind: 'range', key: 'gfxSplit', label: 'Colour split', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v / 2)) },
   { kind: 'range', key: 'gfxRays', label: 'Light rays', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'range', key: 'gfxRaySmooth', label: 'Ray smoothing', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'rings' : v === 1 ? 'smooth' : pct(v)), show: () => settings.gfxRays > 0 },
   { kind: 'range', key: 'gfxFlare', label: 'Film flare', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'gfxTint', label: 'Glow colour', options: [['white', 'As it is'], ['warm', 'Warm'], ['cool', 'Cool'], ['gold', 'Gold'], ['amber', 'Amber'], ['red', 'Red'], ['rose', 'Rose'], ['pink', 'Pink'], ['violet', 'Violet'], ['blue', 'Deep blue'], ['ice', 'Ice'], ['teal', 'Teal'], ['mint', 'Mint'], ['green', 'Green'], ['lime', 'Lime']], show: () => settings.gfxBloom > 0 || settings.gfxFlare > 0 },
   { kind: 'section', id: 'gfxfeed', label: 'Feedback', tab: 'fx',
     about: 'The last frame is drawn back into the next one. Tunnel zooms and turns it into an endless spiral; Mirror does the same, reflected left to right; Spiral colours drifts the colour on every pass; Smear pushes trails along a slow current; Melt lets them drip down; Spread lets every glow ripple outward.',
-    lock: ['gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength'],
+    lock: ['gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxWarp', 'gfxWarpBy'],
     power: { on: () => settings.gfxFeedback !== 'off', off: { gfxFeedback: 'off' }, start: { gfxFeedback: 'tunnel' } },
     summary: () => (settings.gfxFeedback === 'off' ? 'off' : settings.gfxFeedback) },
-  { kind: 'select', key: 'gfxFeedback', label: 'Feedback', options: [['off', 'Off'], ['tunnel', 'Tunnel'], ['mirror', 'Mirror'], ['spiral', 'Spiral colours'], ['smear', 'Smear'], ['melt', 'Melt'], ['spread', 'Spread']] },
+  { kind: 'select', key: 'gfxFeedback', label: 'Feedback', options: [['off', 'Off'], ['tunnel', 'Tunnel'], ['mirror', 'Mirror'], ['spiral', 'Spiral colours'], ['smear', 'Smear'], ['melt', 'Melt'], ['spread', 'Spread'], ['expose', 'Long exposure']] },
   { kind: 'range', key: 'gfxZoom', label: 'Zoom', min: 0, max: 1, step: 0.05, format: pct, show: () => ['tunnel', 'mirror', 'spiral'].includes(settings.gfxFeedback) },
   { kind: 'range', key: 'gfxSpin', label: 'Spin', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'none' : `${v > 0 ? '↻' : '↺'} ${pct(Math.abs(v))}`), show: () => ['tunnel', 'mirror', 'spiral'].includes(settings.gfxFeedback) },
   { kind: 'range', key: 'gfxFlow', label: 'Flow', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['smear', 'melt', 'spread'].includes(settings.gfxFeedback) },
+  { kind: 'range', key: 'gfxWarp', label: 'Warp', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.gfxFeedback !== 'off' },
+  { kind: 'select', key: 'gfxWarpBy', label: 'Warped by', options: [['noise', 'Drifting noise'], ['field', 'The particles']], show: () => settings.gfxFeedback !== 'off' && settings.gfxWarp > 0 },
   { kind: 'range', key: 'gfxLength', label: 'Trail length', min: 0.5, max: 0.99, step: 0.01, format: (v) => pct((v - 0.5) / 0.49), show: () => settings.gfxFeedback !== 'off' },
   { kind: 'section', id: 'gfxecho', label: 'Echo frames', tab: 'fx',
     about: 'Copies of the picture from a moment ago, each a little further back in time, tinted round the colour wheel and spread outward.',
@@ -11516,7 +12405,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxEchoDelay', label: 'Time between', min: 2, max: 20, step: 1, format: (v) => `${v} frames`, show: () => settings.gfxEcho > 0 },
   { kind: 'range', key: 'gfxEchoSpread', label: 'Spread', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxEcho > 0 },
   { kind: 'section', id: 'gfxlens', label: 'Lenses', tab: 'fx',
-    about: 'Bend the finished picture: glass lenses, a shockwave ring on each kick, kaleidoscope slices, a liquid wobble, a fisheye bulge, pixel sort (bright pixels drip down), a whirlpool, pinch or bulge under your finger, tilt-shift (a sharp band, the rest soft, like a miniature), or clean mirrors.',
+    about: 'Bend the finished picture: glass lenses, a shockwave ring on each kick, kaleidoscope slices, a liquid wobble, a fisheye bulge, pixel sort (bright pixels drip down), a whirlpool, pinch or bulge under your finger, tilt-shift (a sharp band, the rest soft, like a miniature), or clean mirrors, repeated copies, an infinite zoom, a wave, a fan of turning wedges, or shattered shards.',
     lock: ['gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxLensMix', 'gfxFollow', 'gfxCount'],
     power: { on: () => settings.gfxLens !== 'off', off: { gfxLens: 'off' }, start: { gfxLens: 'glass' } },
     summary: () => GFX_LENSES.find(([k]) => k === settings.gfxLens)?.[1].toLowerCase() ?? 'off' },
@@ -11526,11 +12415,35 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'gfxFollow', label: 'Follows', options: [['finger', 'Your finger'], ['wander', 'Wanders'], ['centre', 'Centre']], show: () => settings.gfxLens === 'glass' },
   { kind: 'range', key: 'gfxCount', label: 'Lenses', min: 1, max: 4, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'glass' },
   { kind: 'note', text: 'With Your finger, the first lens follows your finger or mouse and drifts on its own when you’re not touching; the others always drift. With Centre they circle the middle.', show: () => settings.gfxLens === 'glass' },
-  { kind: 'range', key: 'gfxShock', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['shock', 'liquid', 'fisheye', 'sort', 'twirl', 'pinch', 'bulge', 'tilt'].includes(settings.gfxLens) },
+  { kind: 'range', key: 'gfxShock', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['shock', 'liquid', 'fisheye', 'sort', 'twirl', 'pinch', 'bulge', 'tilt', 'wave', 'fan', 'shatter', 'zoom'].includes(settings.gfxLens) },
   { kind: 'note', text: 'A ring fires on each kick with music on, every two seconds without, and wherever you tap.', show: () => settings.gfxLens === 'shock' },
   { kind: 'note', text: 'Follows your finger or mouse, and drifts on its own when you’re not touching. Tilt-shift keeps the band at your finger’s height sharp.', show: () => ['twirl', 'pinch', 'bulge', 'tilt'].includes(settings.gfxLens) },
   { kind: 'range', key: 'gfxSlices', label: 'Slices', min: 3, max: 12, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'kaleido' },
+  { kind: 'range', key: 'gfxSlices', label: 'Copies', min: 4, max: 12, step: 2, format: (v) => `${v / 2} × ${v / 2}`, show: () => settings.gfxLens === 'repeat' },
   { kind: 'range', key: 'gfxLensMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxLens === 'kaleido' },
+  { kind: 'section', id: 'lens', label: 'More lenses', tab: 'fx', about: 'Reshape the whole picture: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more.',
+    lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
+    power: { on: () => settings.audioKaleido > 0 || settings.audioKaleidoDrop || lensOn(),
+      off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
+    summary: () => [settings.audioKaleido > 0 ? `kaleidoscope ×${settings.audioKaleido}` : settings.audioKaleidoDrop ? 'kaleidoscope on drops' : '', settings.lensMirror !== 'off' ? 'mirror' : '', settings.lensTiles >= 2 ? `tiles ${settings.lensTiles}×${settings.lensTiles}` : '', settings.lensZoom > 0 ? 'infinite zoom' : '', settings.lensSplit > 0 ? 'colour split' : '', settings.lensGlitch > 0 ? 'glitch' : '', settings.lensDots > 0 ? 'LED dots' : '', ...LENS_MORE.filter(([k]) => settings[k] > 0).map(([, n]) => n.toLowerCase())].filter(Boolean).join(' · ') || 'off' },
+  { kind: 'mixgrid', which: 'lens', show: () => !gpuFx.ok || lensOn() },
+  { kind: 'range', key: 'audioKaleido', label: 'Kaleidoscope', min: 0, max: 8, step: 2, format: (v) => (v === 0 ? 'off' : `${v} sides`), show: () => !gpuFx.ok || settings.audioKaleido > 0 },
+  { kind: 'toggle', key: 'audioKaleidoDrop', label: 'Kaleidoscope for 2 bars at each drop (music)', show: () => settings.audioKaleido === 0 },
+  { kind: 'select', key: 'lensMirror', label: 'Mirror', options: [['off', 'Off'], ['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']], show: () => !gpuFx.ok || settings.lensMirror !== 'off' },
+  { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`), show: () => !gpuFx.ok || settings.lensTiles >= 2 },
+  { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensZoom > 0 },
+  { kind: 'range', key: 'lensSplit', label: 'Colour split', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensSplit > 0 },
+  { kind: 'range', key: 'lensGlitch', label: 'Glitch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensGlitch > 0 },
+  { kind: 'range', key: 'lensDots', label: 'LED dots', min: 0, max: 24, step: 1, format: (v) => (v === 0 ? 'off' : `${v}px`), show: () => !gpuFx.ok || settings.lensDots > 0 },
+  { kind: 'sub', label: 'Twists and warps', show: () => !gpuFx.ok || LENS_MORE.slice(0, 4).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(0, 4).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Breaking it up', show: () => !gpuFx.ok || LENS_MORE.slice(4, 6).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(4, 6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Light', show: () => !gpuFx.ok || LENS_MORE.slice(6).some(([k]) => settings[k] > 0) },
+  ...LENS_MORE.slice(6).map(([key, label]): Control => ({ kind: 'range', key, label, min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings[key] > 0 })),
+  { kind: 'sub', label: 'Music' },
+  { kind: 'range', key: 'lensMusic', label: 'Music drives', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'note', text: 'They stack, in this order. With music (Music drives): the zoom surges on kicks, the kaleidoscope turns with the bass and reverses at a drop (two extra sides for two bars), tiles step 2 → 3 → 4 every few bars, the mirror swaps at each drop, dots swell and colours split on the kick, the glitch fires on beats. The twirl spins and winds tighter on kicks, waves swell with the bass, a ripple goes out on each kick, shards burst at a drop, echoes flash and the glow breathes. Without music they drift by themselves. Every one can go on a knob (Field knobs & gestures).' },
   { kind: 'section', id: 'gfxdisplace', label: 'Displace', tab: 'fx',
     about: 'Bright particles bend the picture around them like glass or water (Refract), and the air shimmers like heat haze.',
     lock: ['gfxDisplace', 'gfxHaze'],
@@ -11557,7 +12470,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxGlitchBlock', label: 'Block size', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxGlitch > 0 },
   { kind: 'note', text: 'Without music, On the snare and On the kick glitch now and then instead.', show: () => settings.gfxGlitch > 0 && (settings.gfxGlitchOn === 'snare' || settings.gfxGlitchOn === 'kick') && audio.source === 'off' },
   { kind: 'section', id: 'gfxsurface', label: 'Surface', tab: 'fx',
-    about: 'Show the picture as something else: round LEDs, printed halftone dots, ASCII letters, an old CRT, a heat camera, mosaic tiles, cross-stitch, toy bricks, a worn VHS tape, oil paint, or glowing neon outlines.',
+    about: 'Show the picture as something else: round LEDs, printed halftone dots, ASCII letters, an old CRT, a heat camera, mosaic tiles, cross-stitch, toy bricks, a worn VHS tape, oil paint, glowing neon outlines, a two-ink risograph print, ink soaked into paper, or a linocut.',
     lock: ['gfxSurface', 'gfxCell', 'gfxSurfMix'],
     power: { on: () => settings.gfxSurface !== 'off', off: { gfxSurface: 'off' }, start: { gfxSurface: 'led' } },
     summary: () => GFX_SURFACES.find(([k]) => k === settings.gfxSurface)?.[1] ?? 'off' },
@@ -11566,8 +12479,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSurfMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxSurface !== 'off' },
   { kind: 'section', id: 'gfxgrade', label: 'Grade', tab: 'fx',
     about: 'The last touch: tint the whole picture in two colours (or black and white, or the scene’s own palette), cut it into flat poster bands, turn the colours round the wheel, flash it inverted on the drop, add film grain and darken the corners.',
-    lock: ['gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxExposure', 'gfxContrast', 'gfxSat'],
-    power: { on: () => settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop, off: { gfxGrade: 'off', gfxGrain: 0, gfxVignette: 0, gfxPoster: 0, gfxHueCycle: 0, gfxInvertDrop: false, gfxExposure: 0, gfxContrast: 0, gfxSat: 0 }, start: { gfxGrade: 'sunset' } },
+    lock: ['gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxBurn', 'gfxExposure', 'gfxContrast', 'gfxSat'],
+    power: { on: () => settings.gfxExposure !== 0 || settings.gfxContrast !== 0 || settings.gfxSat !== 0 || settings.gfxGrade !== 'off' || settings.gfxGrain > 0 || settings.gfxVignette > 0 || settings.gfxPoster > 1 || settings.gfxHueCycle > 0 || settings.gfxInvertDrop || settings.gfxBurn > 0, off: { gfxBurn: 0, gfxGrade: 'off', gfxGrain: 0, gfxVignette: 0, gfxPoster: 0, gfxHueCycle: 0, gfxInvertDrop: false, gfxExposure: 0, gfxContrast: 0, gfxSat: 0 }, start: { gfxGrade: 'sunset' } },
     summary: () => [settings.gfxExposure || settings.gfxContrast || settings.gfxSat ? 'adjusted' : '', settings.gfxGrade !== 'off' ? settings.gfxGrade : '', settings.gfxPoster > 1 ? 'poster' : '', settings.gfxHueCycle > 0 ? 'hue cycle' : '', settings.gfxInvertDrop ? 'invert on drop' : '', settings.gfxGrain > 0 ? 'grain' : '', settings.gfxVignette > 0 ? 'vignette' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'range', key: 'gfxExposure', label: 'Exposure', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
   { kind: 'range', key: 'gfxContrast', label: 'Contrast', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as is' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}`) },
@@ -11576,6 +12489,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxGradeAmt', label: 'Amount', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxGrade !== 'off' },
   { kind: 'range', key: 'gfxPoster', label: 'Poster bands', min: 0, max: 8, step: 1, format: (v) => (v < 2 ? 'off' : `${v} steps`) },
   { kind: 'range', key: 'gfxHueCycle', label: 'Hue cycle', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'range', key: 'gfxBurn', label: 'Highlights burn', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'toggle', key: 'gfxInvertDrop', label: 'Flash inverted on the drop' },
   { kind: 'range', key: 'gfxGrain', label: 'Film grain', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'gfxVignette', label: 'Vignette', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
@@ -11594,15 +12508,35 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSurfAmt', label: 'Surface amount', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxKick > 0 && settings.gfxSurfBy !== 'off' },
   { kind: 'note', text: 'Needs music (Music › Listening), or the Sound playing the reactions (Sound › Reactions). With the Sound, Voice follows the pad.', show: () => audio.source === 'off' && !drumsDrive() },
 
-  { kind: 'section', about: 'Near and far layers with parallax and fog.', id: 'depth', label: 'Depth & light', tab: 'look', lock: ['depth', 'depthParallax'],
+  { kind: 'section', about: 'Near and far layers with parallax and fog.', id: 'depth', label: 'Depth & light', tab: 'look', lock: ['depth', 'depthParallax', 'depthFog', 'depthSoft', 'depthFocus', 'depthOrbit'],
     power: { on: () => settings.depth > 0, off: { depth: 0 }, start: { depth: 0.7, depthParallax: 0.5 } },
     summary: () => (settings.depth > 0 ? `${pct(settings.depth)}${settings.depthParallax > 0 ? ', parallax' : ''}` : 'off') },
   { kind: 'range', key: 'depth', label: '3D depth', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'flat' : pct(v)) },
   { kind: 'range', key: 'depthParallax', label: 'Parallax', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
   { kind: 'range', key: 'depthFog', label: 'Fog', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
-  { kind: 'range', key: 'depthSoft', label: 'Soft far away', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
+  { kind: 'range', key: 'depthSoft', label: 'Out of focus', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
+  { kind: 'range', key: 'depthFocus', label: 'Focus', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.1 ? 'far' : v > 0.9 ? 'near' : v > 0.4 && v < 0.6 ? 'middle' : pct(v)), show: () => settings.depth > 0 && settings.depthSoft > 0 },
+  { kind: 'range', key: 'depthOrbit', label: 'Orbit', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
   { kind: 'toggle', key: 'tiltLook', label: 'Tilt the phone to look around', show: () => tiltSupported },
   { kind: 'note', text: 'Far particles are smaller, dimmer and slower; near ones react more to the pointer. Past 100% it exaggerates: tiny faint far layers, big bright near ones. Parallax shifts the layers as the pointer moves (or slowly by itself).', show: () => settings.depth > 0 },
+
+  { kind: 'section', about: 'Light the particles as solid things (matte, gloss, metal, glass, soap film, pearl, velvet, ceramic, ice), colour the light, add a second one behind, let them cast shadows, or stand them on a mirror floor.', id: 'light', label: 'Light & material', tab: 'look',
+    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'lightTint', 'rimAmt', 'rimTint', 'aoAmt', 'shadowAmt', 'floorAmt'],
+    power: { on: () => settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0, off: { partMaterial: 'off', shadowAmt: 0, floorAmt: 0 }, start: { partMaterial: 'gloss' } },
+    summary: () => [settings.partMaterial !== 'off' ? settings.partMaterial : '', settings.shadowAmt > 0 ? 'shadows' : '', settings.floorAmt > 0 ? 'mirror floor' : ''].filter(Boolean).join(' · ') || 'off' },
+  { kind: 'note', text: 'Light & material needs FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
+  { kind: 'select', key: 'partMaterial', label: 'Material', options: [['off', 'Off'], ['matte', 'Matte'], ['gloss', 'Gloss'], ['metal', 'Metal'], ['glass', 'Glass'], ['soap', 'Soap film'], ['pearl', 'Pearl'], ['velvet', 'Velvet'], ['ceramic', 'Ceramic'], ['ice', 'Ice'], ['mix', 'Mixed']], show: () => gpuFx.ok },
+  { kind: 'select', key: 'lightFrom', label: 'Light from', options: [['topleft', 'Top left'], ['top', 'Above'], ['finger', 'Your finger'], ['circle', 'Circling'], ['hand', 'Your hand (camera)'], ['face', 'Your face (camera)']], show: () => gpuFx.ok && (settings.partMaterial !== 'off' || settings.shadowAmt > 0) },
+  { kind: 'range', key: 'lightRelief', label: 'Relief', min: 0, max: 1, step: 0.05, format: pct, show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'select', key: 'lightTint', label: 'Light colour', options: [['white', 'White'], ['warm', 'Warm'], ['cool', 'Cool'], ['rose', 'Rose'], ['mint', 'Mint'], ['gold', 'Gold']], show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'range', key: 'rimAmt', label: 'Second light', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'select', key: 'rimTint', label: 'Its colour', options: [['cool', 'Cool'], ['warm', 'Warm'], ['rose', 'Rose'], ['mint', 'Mint'], ['white', 'White'], ['gold', 'Gold']], show: () => gpuFx.ok && settings.partMaterial !== 'off' && settings.rimAmt > 0 },
+  { kind: 'range', key: 'aoAmt', label: 'Contact shade', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.partMaterial !== 'off' },
+  { kind: 'range', key: 'shadowAmt', label: 'Shadows', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
+  { kind: 'range', key: 'floorAmt', label: 'Mirror floor', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
+  { kind: 'note', text: 'Shadows fall on the background, so they show best over a light one or a sky.', show: () => gpuFx.ok && settings.shadowAmt > 0 },
+  // Music moving the light lives in the Reactions list; this says where, and what's on.
+  { kind: 'note', text: 'Music can move the light too: Burn on the kick, Shine with the bass and Light follows the melody, in the Reactions list (Music or Sound › Reactions).', show: () => gpuFx.ok },
 
   { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
     power: { on: hasShape, off: { shape: 'none' }, start: { shape: 'text' } },
@@ -11655,6 +12589,16 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'imageJump', label: 'Travel ↔ Jump', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'travel' : v === 1 ? 'jump' : `jump past ${Math.round((0.02 + 0.5 * (1 - v) ** 2) * 100)}%`), show: () => settings.shape === 'image' && !!shapeMedia },
   { kind: 'select', key: 'imageMode', label: 'Use', options: [['auto', 'Auto'], ['subject', 'Subject (logo on a plain background)'], ['person', 'Person'], ['bright', 'Bright parts'], ['dark', 'Dark parts'], ['edges', 'Outlines']], show: () => settings.shape === 'image' },
   { kind: 'note', text: 'Photos work best with Bright parts, Dark parts or Outlines: particles gather more densely where the image is brighter, darker or has edges. The image is used for this session only.', show: () => settings.shape === 'image' },
+
+  { kind: 'section', about: 'Show particles only inside a word or shape, or cut that shape out of them.', id: 'vismask', label: 'Mask', tab: 'shape',
+    lock: ['maskMode', 'maskShape', 'maskText'],
+    power: { on: () => settings.maskMode !== 'off', off: { maskMode: 'off' }, start: { maskMode: 'inside' } },
+    summary: () => (settings.maskMode === 'off' ? 'off' : `${settings.maskMode} ${settings.maskShape === 'word' ? `“${settings.maskText}”` : settings.maskShape === 'scene' ? 'the word' : settings.maskShape === 'body' ? 'you' : settings.maskShape === 'image' ? 'your picture' : settings.maskShape}`) },
+  { kind: 'note', text: 'Masks need FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
+  { kind: 'select', key: 'maskMode', label: 'Show', options: [['off', 'Everywhere'], ['inside', 'Only inside'], ['outside', 'Only outside']], show: () => gpuFx.ok },
+  { kind: 'select', key: 'maskShape', label: 'Shape', options: [['word', 'A word'], ['scene', 'The scene’s word'], ['circle', 'Circle'], ['heart', 'Heart'], ['band', 'Band'], ['body', 'You (camera)'], ['image', 'Your picture']], show: () => gpuFx.ok && settings.maskMode !== 'off' },
+  { kind: 'text', key: 'maskText', label: 'Word', placeholder: 'Type a word', show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'word' },
+  { kind: 'buttons', buttons: [['Choose picture…', () => pickMaskImage()]], show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'image' },
 
   { kind: 'section', about: 'Where the shape sits, how tightly the particles hold it, and how it forms.', id: 'place', label: 'Place', tab: 'shape', lock: ['shapeSize', 'homeStrength', 'shapeX', 'shapeY', 'shapeAngle', 'entrance', 'entranceTime', 'shapeCycle'],
     summary: () => (hasShape() ? `${pct(settings.shapeSize)}${settings.shapeX || settings.shapeY || settings.shapeAngle ? ', moved' : ''}` : 'no shape') },
@@ -12211,7 +13155,7 @@ const CONTROLS: Control[] = [
   { kind: 'section', about: 'Your hands, seen by the camera, push, pull or swirl the particles. Pinch to grab.', id: 'hands', label: 'Hands', tab: 'camera', lock: ['camHands', 'camHandReach', 'camHandForce'],
     power: { on: handsOn, off: { camHands: 'off' }, start: { camHands: 'repel' } },
     summary: () => (handsOn() ? `${settings.camHands}${cam.hands.length ? ` · ${cam.hands.length} hand${cam.hands.length > 1 ? 's' : ''}` : ''}` : 'off') },
-  { kind: 'select', key: 'camHands', label: 'Hands', options: [['repel', 'Push away'], ['attract', 'Pull in'], ['vortex', 'Swirl'], ['draw', 'Draw (pinch is the pen)'], ['spray', 'Spray from your index fingers']] },
+  { kind: 'select', key: 'camHands', label: 'Hands', options: [['repel', 'Push away'], ['attract', 'Pull in'], ['vortex', 'Swirl'], ['draw', 'Draw (pinch is the pen)'], ['spray', 'Spray from your index fingers'], ['stir', 'Stir the fluid (Flow: Fluid)']] },
   { kind: 'range', key: 'camHandReach', label: 'Reach', min: 40, max: 400, step: 10, format: (v) => `${v}px`, show: () => !isPaint() },
   { kind: 'range', key: 'camHandForce', label: 'Strength', min: 0.1, max: 3, step: 0.05, format: pct, show: () => !isPaint() },
   { kind: 'select', key: 'drawColour', label: 'Colour', options: [['flow', 'Rainbow along the stroke'], ['finger', 'A colour per finger']], show: () => settings.camHands === 'draw' },
@@ -12279,7 +13223,9 @@ let lastPresetFamily: Family | null = null;
 function playPreset(name: string, p: Partial<Settings>) {
   noteRecent(name);
   lastPresetFamily = FAMILY_OF[name] ?? null;
-  apply(p);
+  // A scene made with its own Sound (Lit by the beat) brings it and its
+  // reactions along, like your own scenes do; the rest leave yours alone.
+  apply(p, !SND_KEYS.some((k) => k in p));
   lastSceneName = name;
   // The image pattern needs a picture: ask for one (this runs in the click).
   if (p.shape === 'image' && !shapeImage && !shapeMedia) {
@@ -12336,7 +13282,7 @@ const MUSIC_KEYS = [
   'audioPalEvery', 'audioMonoBuild', 'audioBgFlash', 'audioInvert', 'audioStutter', 'audioGravFlip', 'audioTrailEnergy', 'audioSway',
   'audioWordsOn', 'audioWords', 'audioWordsEvery', 'audioWordPulse', 'audioLetterHop',
   'audioSnareFlash', 'audioSnareHop', 'audioHatTwinkle', 'audioHatShake', 'audioBassThrob', 'audioBassZoom', 'audioBassGlow', 'audioBuildScatter', 'audioEnergyShake', 'audioEnergyWords',
-  'audioNoteRipple', 'audioNoteHue', 'audioNoteHop', 'audioNoteGlide', 'audioNoteFollow', 'audioNoteTrails', 'audioHatJitter', 'audioVoxGlow', 'audioVoxZoom', 'audioVoxSwell',
+  'audioNoteRipple', 'audioNoteHue', 'audioNoteHop', 'audioNoteGlide', 'audioNoteFollow', 'audioNoteTrails', 'audioBurn', 'audioLight', 'audioShine', 'audioHatJitter', 'audioVoxGlow', 'audioVoxZoom', 'audioVoxSwell',
   'audioSylPush', 'audioSylFlash', 'audioSylHop', 'audioPauseDim', 'audioPauseFreeze', 'audioFlowSpeed', 'audioFlowHue', 'audioAccentBurst', 'audioCrash', 'audioAccentPunch', 'audioPitchLift', 'audioPitchTilt', 'audioRhymeRipple', 'audioRhymeHue',
 ] as const;
 const playSettings = (): Partial<Settings> => ({
@@ -12495,7 +13441,6 @@ function sceneTarget(p: Partial<Settings>, keepAudio: boolean, prev: Partial<Set
 // palette crossfades; everything else (style, modes) switches at once. The
 // particles keep their positions, so they move into the new behaviour.
 
-type Rgb = [number, number, number];
 let morphState: { from: Record<string, number>; to: Record<string, number>; start: number; dur: number } | null = null;
 // `fixed`: held at that mix (the crossfader) instead of running over time.
 let palMix: { from: Rgb[]; fromBg: Rgb; start: number; dur: number; tick: number; fixed?: number } | null = null;
@@ -12795,6 +13740,7 @@ function musicVisuals(now: number) {
   }
   // Follow: the view drifts toward each note's side, low notes left and high
   // ones right (where the melody ripples start), and settles back slowly.
+  if (on && S.audioLight > 0 && L.note) lightNoteT = ((L.notePc ?? 0) / 11 - 0.5) * 2;
   if (on && S.audioNoteFollow > 0) {
     if (L.note) noteFollowT = ((L.notePc ?? 0) / 11 - 0.5) * 2;
     noteFollowT *= Math.exp(-dt * 0.6);
@@ -13016,7 +13962,8 @@ function vjNext() {
 // clock is the music's (once a tempo is found) or a tempo you set or tap.
 // Kept apart from Settings so scenes never overwrite the set.
 type TlHow = 'xfade' | 'cut' | 'morph' | 'slow' | 'vslow' | 'drop' | 'gather' | 'implode' | 'fade' | 'flash' | 'whirl' | 'grow' | 'wipe' | 'freeze' | 'shatter';
-type TlClip = { name: string; mine?: boolean; bars: number; how: TlHow; word?: string };
+// edits: look changes kept on this one clip (a material, a light…), over its scene.
+type TlClip = { name: string; mine?: boolean; bars: number; how: TlHow; word?: string; edits?: Partial<Settings> };
 type Timeline = { words?: string; set?: string; on: boolean; clips: TlClip[]; clock: 'music' | 'tempo'; bpm: number; knobs: 'keep' | 'reset'; dropJump: boolean; ring: 'always' | 'changes' | 'hidden'; hold: boolean; held: Record<string, unknown> };
 const TL_KEY = 'particle-field:timeline';
 const TL_HOW: [TlHow, string][] = [
@@ -13628,7 +14575,26 @@ const TL_SETS: [string, TlClip[]][] = [
   ['Shapeshifter', [clip('Heartbeat', 8, 'gather'), clip('DNA', 8, 'morph'), clip('Globe', 8, 'whirl'), clip('Spirograph', 8, 'morph'), clip('Equalizer', 8, 'cut')]],
   ['Countdown', [clip('Midnight clock', 16, 'fade'), clip('Singularity', 4, 'implode'), clip('Big bang', 4, 'flash'), clip('Fireworks', 16, 'drop')]],
   ['Lullaby', [clip('Bokeh', 16, 'vslow'), clip('Fireflies', 16, 'vslow'), clip('Pond', 16, 'vslow'), clip('Starry night', 16, 'vslow'), clip('Deep space', 16, 'vslow')]],
+  // Built on the GPU surfaces, materials and lights.
+  ['Molten metal', [clip('Obsidian flow', 8, 'fade'), clip('Ferro under a lamp', 8, 'gather'), clip('Chrome ferro', 8, 'slow'), clip('Mercury pool', 8, 'morph'), clip('Chrome at dusk', 8, 'slow'), clip('Chrome beads', 4, 'shatter')]],
+  ['Glasshouse', [clip('Water glass', 8, 'fade'), clip('Caustic pool', 8, 'slow'), clip('Glass marbles', 8, 'gather'), clip('Prism glass', 8, 'whirl'), clip('Soap film', 8, 'slow'), clip('Milk swirl', 8, 'vslow')]],
+  ['Smoke and light', [clip('Backlit smoke', 8, 'fade'), clip('Sunbeams', 8, 'slow'), clip('Forest light', 8, 'morph'), clip('Lamp-lit spheres', 8, 'gather'), clip('Lit by the beat', 4, 'flash'), clip('Long exposure', 8, 'vslow')]],
+  ['Sea and shore', [clip('Beach at dusk', 8, 'fade'), clip('Undersea', 8, 'slow'), clip('Reef', 8, 'morph'), clip('Caustic pool', 8, 'wipe'), clip('Water glass', 8, 'slow'), clip('Open ocean', 16, 'vslow')]],
+  ['Print shop', [clip('Ink sketchbook', 8, 'fade'), clip('Woodblock', 8, 'wipe'), clip('Riso poster', 8, 'wipe'), clip('Cut-out heart', 4, 'gather'), clip('Clay figures', 8, 'morph'), clip('Light through words', 8, 'slow')]],
+  ['City night', [clip('Hexagon city lights', 8, 'fade'), clip('Speed blur', 4, 'cut'), clip('Miniature city', 8, 'morph'), clip('Neon sign', 4, 'flash'), clip('Long exposure', 8, 'slow'), clip('Chrome at dusk', 8, 'vslow')]],
 ];
+// The Sets tab's families. Stories tell one thing from start to end; the
+// rest are mixes to play under music.
+const TL_FAMS: [string, string][] = [['stories', 'Stories'], ['light', 'Light & material'], ['chill', 'Chill'], ['club', 'Club'], ['nature', 'Nature'], ['signs', 'Shapes & signs']];
+const TL_FAM_OF: Record<string, string> = {};
+for (const [fam, names] of [
+  ['stories', 'Seed to tree, Big bang, Day to night, Storm, Rain to ocean, Life of a star, Murmuration, Sea and shore'],
+  ['light', 'Molten metal, Glasshouse, Smoke and light, Print shop, City night'],
+  ['chill', 'Chill, Lullaby, Garden, Journey'],
+  ['club', 'Club, Hip hop, Countdown, Every transition'],
+  ['nature', 'Four elements, Fire and ice, Swarms'],
+  ['signs', 'Signal, Sacred geometry, Shapeshifter, Ink and paper'],
+]) for (const n of names.split(', ')) TL_FAM_OF[n] = fam;
 // Word story: your words one at a time, each in its own lettering, with a
 // short abstract scene between them.
 const WORD_SCENES = ['Neon sign', 'Marquee', 'Glyph word', 'Breathing word', 'Dot matrix', 'Smoke writing'];
@@ -13736,6 +14702,7 @@ function tlQueue(i: number) {
   tlRedraw?.();
 }
 function tlGo(i: number) {
+  simSync();
   const n = tl.clips.length;
   // Skip clips whose scene is gone (a deleted My scene).
   for (let k = 0; k < n; k++) {
@@ -13743,7 +14710,8 @@ function tlGo(i: number) {
     const c = tl.clips[j];
     const base = tlScene(c);
     if (!base) continue;
-    const p: Partial<Settings> = c.word ? { ...base, shape: 'text', shapeText: c.word, shapeCycle: 0 } : base;
+    const look = c.edits ? { ...base, ...c.edits } : base;
+    const p: Partial<Settings> = c.word ? { ...look, shape: 'text', shapeText: c.word, shapeCycle: 0 } : look;
     tlIdx = j;
     tlQueued = -1;
     tlBarsIn = 0;
@@ -14100,7 +15068,7 @@ function renderQuality(): HTMLElement {
     if (!box.isConnected) return clearInterval(timer);
     if (!box.offsetParent) return;
     const { real, frameMs, cpu } = perfNow;
-    out.innerHTML = `<b>${real.toFixed(0)} fps</b> · ${frameMs.toFixed(1)} ms a frame · ${canvas.width}×${canvas.height} px${renderScale < 1 ? ` · lowered to ${+dpr.toFixed(2)}×` : ''}<br>script ${cpu.toFixed(1)} ms (sim ${stepMs.toFixed(1)}, draw ${drawMs.toFixed(1)}) · painting and waiting ${Math.max(0, frameMs - cpu).toFixed(1)} ms`;
+    out.innerHTML = `<b>${real.toFixed(0)} fps</b> · ${frameMs.toFixed(1)} ms a frame · ${canvas.width}×${canvas.height} px${renderScale < 1 ? ` · lowered to ${+dpr.toFixed(2)}×` : ''}<br>script ${cpu.toFixed(1)} ms (sim ${stepMs.toFixed(1)} on ${gpuSim.resident ? 'the GPU, kept there' : simElig && simWantGpu() ? 'the GPU' : 'the CPU'}, draw ${drawMs.toFixed(1)}) · painting and waiting ${Math.max(0, frameMs - cpu).toFixed(1)} ms`;
   }, 1000);
   return box;
 }
@@ -14186,7 +15154,38 @@ let tlView: TlView = readJson<TlView>(TL_VIEW_KEY, 'play');
 let tlOpen = -1; // the row open in Edit
 let tlHolding = false; // Hold: stay on this scene until you let go
 const tlShort = (h: TlHow) => (TL_HOW.find(([k]) => k === h)?.[1] ?? h).replace(/ \(.*\)$/, '').replace(' through black', '').replace(' & burst', '');
-const TL_STORIES = new Set(['Seed to tree', 'Big bang', 'Day to night', 'Storm', 'Rain to ocean', 'Life of a star', 'Murmuration']);
+const TL_STORIES = new Set(['Seed to tree', 'Big bang', 'Day to night', 'Storm', 'Rain to ocean', 'Life of a star', 'Murmuration', 'Sea and shore', 'Molten metal', 'Smoke and light']);
+// Your own sets (saved from Edit) and the ★ Saved ones.
+type TlSet = { name: string; clips: TlClip[] };
+const TL_MINE_KEY = 'particle-field:tl-mysets';
+const TL_FAV_KEY = 'particle-field:tl-favsets';
+let tlMine = readJson<TlSet[]>(TL_MINE_KEY, []);
+let tlFavs = new Set(readJson<string[]>(TL_FAV_KEY, []));
+let tlRail = '';
+let tlLookCheck: (() => void) | null = null;
+refreshers.push(() => tlLookCheck?.());
+// A set's length in minutes at the tempo it plays to now.
+const tlMinutes = (clips: TlClip[]) => {
+  const bpm = tl.clock === 'music' && reacting() && audio.levels.bpm > 0 ? audio.levels.bpm : tl.bpm;
+  const m = (clips.reduce((a, c) => a + c.bars, 0) * 240) / bpm / 60;
+  return m < 1 ? '<1 min' : `${Math.round(m)} min`;
+};
+// What you changed on the scene playing (it set something else): the
+// settings a clip can keep as its own look.
+function tlSceneEdits(): Partial<Settings> {
+  if (!sceneBase) return {};
+  const S = withBases(settings) as unknown as Record<string, unknown>;
+  const B = sceneBase as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(DEFAULTS)) {
+    if (SCENE_IGNORE.has(k) || TL_NO_HOLD.has(k) || k.startsWith('lens') || k === 'knobsScene') continue;
+    const a = S[k];
+    const b = B[k];
+    if (a === b || (typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) < 1e-6) || (typeof a === 'object' && JSON.stringify(a) === JSON.stringify(b))) continue;
+    out[k] = a;
+  }
+  return out as Partial<Settings>;
+}
 
 function renderTimeline() {
   const box = document.createElement('div');
@@ -14330,7 +15329,7 @@ function renderTimeline() {
         draw();
       });
       name.setAttribute('aria-expanded', String(k === tlOpen));
-      name.append(mk('span', 'nm', clipName(c)), mk('i', 'tag', tlShort(c.how)), mk('i', 'tag n', String(c.bars)));
+      name.append(mk('span', 'nm', clipName(c)), ...(c.edits ? [mk('i', 'tag look', 'own look')] : []), mk('i', 'tag', tlShort(c.how)), mk('i', 'tag n', String(c.bars)));
       top.append(grip, name);
       row.append(top);
       grip.addEventListener('pointerdown', (e) => dragRow(e, k, row));
@@ -14362,8 +15361,39 @@ function renderTimeline() {
           r.append(w);
           return r;
         };
+        // Its own look: what you changed while it plays (a material, a
+        // light…) stays on this clip only.
+        const lookRow = mk('div', 'tl-look');
+        const mine = tl.on && k === tlIdx ? tlSceneEdits() : {};
+        const nMine = Object.keys(mine).length;
+        const nKept = Object.keys(c.edits ?? {}).length;
+        if (nMine) {
+          const keep = btn(`Keep my changes here (${nMine})`, '', () => {
+            const now = tlSceneEdits();
+            c.edits = { ...(c.edits ?? {}), ...now };
+            // Kept on this clip, not held over the rest of the set.
+            for (const key of Object.keys(now)) delete tl.held[key];
+            // It is this clip's look now, not a change to it.
+            if (sceneBase) Object.assign(sceneBase, now);
+            tlChips?.();
+            tlSave();
+            showToast(`${c.name} keeps this look in the set`);
+          });
+          keep.title = Object.entries(mine).map(([key, v]) => heldLabel(key, v)).join(', ');
+          lookRow.append(keep);
+        }
+        if (nKept) {
+          const clear = btn('Back to the scene’s look', '', () => {
+            delete c.edits;
+            tlSave();
+          });
+          clear.title = Object.entries(c.edits!).map(([key, v]) => heldLabel(key, v)).join(', ');
+          lookRow.append(clear);
+        }
+        lookRow.append(mk('span', 'tl-hint', nKept ? `Own look: ${Object.entries(c.edits!).slice(0, 3).map(([key, v]) => heldLabel(key, v)).join(', ')}${nKept > 3 ? ` and ${nKept - 3} more` : ''}` : tl.on && k === tlIdx ? (nMine ? '' : 'Change its look (material, light, colour…) and keep it here.') : 'Play it to give it its own look.'));
         body.append(
           acts,
+          lookRow,
           chipRow('Bars', TL_BARS.map((b) => [String(b), String(b)]), String(c.bars), (v) => {
             c.bars = Number(v);
             tlSave();
@@ -14446,6 +15476,56 @@ function renderTimeline() {
   });
   add.append(addThis, pick);
 
+  // Save the set to My sets under a name (the same name saves over it).
+  const saveRow = mk('div', 'tl-saverow');
+  const setName = mk('input', 'tl-words');
+  setName.type = 'text';
+  setName.maxLength = 40;
+  setName.placeholder = 'Name this set';
+  setName.setAttribute('aria-label', 'Set name');
+  setName.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') saveSet();
+  });
+  const delSet = btn('Delete', 'rm', () => {
+    const name = tl.set ?? '';
+    const i = tlMine.findIndex((m) => m.name === name);
+    if (i < 0) return;
+    const gone = tlMine.splice(i, 1)[0];
+    writeJson(TL_MINE_KEY, tlMine);
+    tl.set = undefined;
+    tlSave();
+    showToast(`Deleted ${gone.name} from My sets`, ['Undo', () => {
+      tlMine.splice(i, 0, gone);
+      writeJson(TL_MINE_KEY, tlMine);
+      tl.set = gone.name;
+      tlSave();
+    }]);
+  });
+  const saveSet = () => {
+    if (!tl.clips.length) return showToast('Add some scenes first');
+    let name = setName.value.trim() || tl.set || `My set ${tlMine.length + 1}`;
+    // A built-in set's name: saved as your own version of it.
+    if (TL_SETS.some(([n]) => n === name)) name = `${name} (mine)`;
+    const clips = tl.clips.map((c) => ({ ...c }));
+    const had = tlMine.find((m) => m.name === name);
+    if (had) had.clips = clips;
+    else tlMine.push({ name, clips });
+    writeJson(TL_MINE_KEY, tlMine);
+    tl.set = name;
+    tlRail = 'mine';
+    tlSave();
+    showToast(had ? `Saved over ${name}` : `Saved to My sets as ${name}`);
+  };
+  saveRow.append(setName, btn('Save set', '', saveSet), delSet);
+  const drawSave = () => {
+    const mineSet = tlMine.some((m) => m.name === tl.set);
+    if (document.activeElement !== setName) setName.value = mineSet ? tl.set! : '';
+    setName.placeholder = tl.set && !mineSet ? `${tl.set} (mine)` : 'Name this set';
+    delSet.hidden = !mineSet;
+    saveRow.hidden = !tl.clips.length;
+  };
+
   // Tempo and options fold away under the list.
   const fold = (title: string, summary: () => string) => {
     const d = mk('details', 'tl-fold');
@@ -14470,25 +15550,23 @@ function renderTimeline() {
     tlSave(false);
     tempoF.sync();
   }));
-  const tempo = mk('div', 'tl-tempo');
-  const bpmIn = mk('input');
-  bpmIn.type = 'number';
-  bpmIn.min = '50';
-  bpmIn.max = '200';
-  bpmIn.value = String(tl.bpm);
-  bpmIn.setAttribute('aria-label', 'Tempo in BPM');
-  bpmIn.addEventListener('change', () => {
-    tl.bpm = Math.max(50, Math.min(200, Number(bpmIn.value) || 120));
+  // The tempo: the standard slider, with Tap beside it.
+  const tempo = mk('div', 'tl-tempo std-fill');
+  const bpmCtl = { kind: 'range', key: 'tlBpm', label: 'Tempo', min: 50, max: 200, step: 1, format: (v: number) => `${Math.round(v)} BPM` } as unknown as Extract<Control, { kind: 'range' }>;
+  const bpmRow = stdRange(bpmCtl, valSrc(() => tl.bpm, (v) => {
+    tl.bpm = Math.max(50, Math.min(200, Math.round(Number(v)) || 120));
     tlSave(false);
     tempoF.sync();
-  });
-  const tap = btn('Tap', '', tapTempo);
+    bpmRow.update();
+  }), () => 120);
+  bpmRow.update();
+  const tap = btn('Tap', 'tl-tap', tapTempo);
   tap.title = 'Tap along with the beat, starting on beat 1 (T)';
   tapSyncs.push(() => {
-    bpmIn.value = String(tl.bpm);
+    bpmRow.update();
     tempoF.sync();
   });
-  tempo.append(mk('span', 'name', 'Tempo'), bpmIn, mk('span', '', 'BPM'), tap);
+  tempo.append(bpmRow.el, tap);
   tempoF.d.append(tempo);
 
   const optF = fold('Options', () => [tl.hold ? 'hold tweaks' : '', tl.ring === 'hidden' ? 'no ring' : tl.ring === 'always' ? 'ring always' : 'ring at changes', tl.dropJump ? 'jump on drops' : ''].filter(Boolean).join(' · '));
@@ -14551,7 +15629,7 @@ function renderTimeline() {
   });
   drop.append(cb, mk('span', 'name', 'Jump to the next scene on a drop'));
   opts.append(drop);
-  editPane.append(list, add, tempoF.d, optF.d);
+  editPane.append(list, add, saveRow, tempoF.d, optF.d);
 
   // --- Sets ---
   const loadSet = (name: string, clips: TlClip[]) => {
@@ -14567,17 +15645,43 @@ function renderTimeline() {
     changed(new Set());
     setView('play');
   };
-  const grid = mk('div', 'tl-setgrid');
-  const drawSets = () => {
-    grid.innerHTML = '';
-    for (const [n, clips] of TL_SETS) {
-      if (n === 'Word story') continue;
-      const b = btn('', 'tl-set', () => loadSet(n, clips.map((c) => ({ ...c }))));
-      b.classList.toggle('on', tl.set === n && tl.clips.length > 0);
-      b.append(mk('b', '', n), mk('span', '', `${tl.set === n && tl.on ? 'playing · ' : ''}${TL_STORIES.has(n) ? 'Story' : 'Mix'} · ${clips.length} scenes`));
-      grid.append(b);
-    }
+  // The two-layer picker the Scenes and Music pages use: families on the
+  // left, the sets in one on the right, ★ to keep a set in Saved.
+  const allSets = (): [string, TlClip[], boolean][] => [...TL_SETS.filter(([n]) => n !== 'Word story').map(([n, c]): [string, TlClip[], boolean] => [n, c, false]), ...tlMine.map((m): [string, TlClip[], boolean] => [m.name, m.clips, true])];
+  const findSet = (name: string) => allSets().find(([n]) => n === name);
+  if (!tlRail) tlRail = tlMine.some((m) => m.name === tl.set) ? 'mine' : (tl.set && TL_FAM_OF[tl.set]) || (tlFavs.size ? 'saved' : 'stories');
+  const setItem = ([n, clips, mine]: [string, TlClip[], boolean]): RailItem => {
+    const first = clips[0] ? tlScene(clips[0]) : null;
+    const kind = mine ? 'Yours' : TL_STORIES.has(n) ? 'Story' : 'Mix';
+    return { name: n, sub: `${tl.set === n && tl.on ? 'playing · ' : ''}${kind} · ${clips.length} scenes · ${tlMinutes(clips)}`, on: tl.set === n && tl.clips.length > 0, fav: tlFavs.has(n), dot: first ? sceneDot(first) : undefined };
   };
+  const picker = railPicker({
+    rail: () => [
+      ['saved', '★ Saved', allSets().filter(([n]) => tlFavs.has(n)).length],
+      ...(tlMine.length ? [['mine', 'My sets', tlMine.length] as [string, string, number]] : []),
+      ['all', 'All', allSets().length],
+      ...TL_FAMS.map(([f, l]): [string, string, number] => [f, l, TL_SETS.filter(([n]) => TL_FAM_OF[n] === f).length]),
+    ],
+    now: () => tlRail,
+    setRail: (id) => (tlRail = id),
+    items: () => {
+      const sets = allSets();
+      if (tlRail === 'saved') return sets.filter(([n]) => tlFavs.has(n)).map(setItem);
+      if (tlRail === 'mine') return sets.filter(([, , m]) => m).map(setItem);
+      return sets.filter(([n, , m]) => tlRail === 'all' || (!m && TL_FAM_OF[n] === tlRail)).map(setItem);
+    },
+    random: { skip: [] },
+    pick: (name) => {
+      const hit = findSet(name);
+      if (hit) loadSet(name, hit[1].map((c) => ({ ...c, edits: c.edits ? { ...c.edits } : undefined })));
+    },
+    fav: (name) => {
+      if (tlFavs.has(name)) tlFavs.delete(name);
+      else tlFavs.add(name);
+      writeJson(TL_FAV_KEY, [...tlFavs]);
+    },
+  });
+  const drawSets = () => picker.draw();
   const words = mk('input', 'tl-words');
   words.type = 'text';
   words.maxLength = 120;
@@ -14603,12 +15707,23 @@ function renderTimeline() {
     tlSave();
     setView('edit');
   });
-  setsPane.append(grid, mk('div', 'tl-lbl', 'Tell a word story'), wrow, empty);
+  setsPane.append(picker.el, mk('div', 'tl-lbl', 'Tell a word story'), wrow, empty);
 
   tlRedraw = () => {
     draw();
     drawPlay();
     drawSets();
+    drawSave();
+  };
+  // The open row's "Keep my changes" follows what you change elsewhere.
+  let lookSig = '';
+  tlLookCheck = () => {
+    if (!box.isConnected || tlView !== 'edit' || tlOpen < 0 || tlOpen !== tlIdx || !tl.on) return;
+    const sig = JSON.stringify(tlSceneEdits());
+    if (sig !== lookSig) {
+      lookSig = sig;
+      draw();
+    }
   };
   tlProgress = (frac) => {
     const c = tl.clips[tlIdx];
@@ -14634,6 +15749,7 @@ function tickMorph(now: number, beat: boolean) {
       buildShades();
     } else if (palMix.tick++ % 4 === 0) buildShades();
   }
+  if (homeGlide) resHomes();
   if (homeGlide) {
     const hg = homeGlide;
     const u = Math.min(1, (now - hg.start) / hg.dur);
@@ -14825,6 +15941,7 @@ function toggleDockMore(open = !dockMoreEl?.classList.contains('open')) {
     const items: [string, string, () => void][] = [
       ['Pause (Space)', ICONS.pause, togglePause],
       ['Record a clip (V)', ICONS.record, recFromMenu],
+      ['Save as print', svg('<rect x="5" y="3" width="14" height="18" rx="1.5"/><path d="m7 17 4-5 3 3 3-4"/><circle cx="9" cy="8" r="1.4"/>'), () => void savePrint()],
       ['Gather to the centre (A)', ICONS.gather, toggleGather],
       ['Explode from the centre (E)', ICONS.explode, () => explode()],
       ['Scatter (S)', ICONS.scatter, scatter],
@@ -15546,7 +16663,7 @@ const MUSIC_GRID: MgGrid = {
           mgKick('pulse', 'Pulse', 'audioPulse', 2),
           mgKick('wave', 'Wave', 'audioWaveForce', 3, { fine: ['audioBeat', 'audioWaveAt', 'audioWaveEvery', 'audioWaveSpeed', 'audioWaveReach', 'audioWaveWidth', 'audioWaveFeel', 'audioWaveRings', 'audioWaveAccent'] }),
         ],
-        [mgRange('Flash', 'audioBgFlash', 1), hueAmt('beat', 'Shift'), mgMode('FX light', 'gfxLightBy', 'kick', 'off', 'gfxLightAmt', 1, { home: 'FX and music', note: 'With an FX look on, its bloom, grade and exposure pulse on the kick. Also in FX › FX and music, where All FX scales it.' })],
+        [mgRange('Flash', 'audioBgFlash', 1), hueAmt('beat', 'Shift'), mgRange('Burn', 'audioBurn', 1, { note: 'The picture burns out toward white on each kick, like overexposed film. Needs FX (WebGL 2).' }), mgMode('FX light', 'gfxLightBy', 'kick', 'off', 'gfxLightAmt', 1, { home: 'FX and music', note: 'With an FX look on, its bloom, grade and exposure pulse on the kick. Also in FX › FX and music, where All FX scales it.' })],
         [mgRange('Punch', 'audioCam', 1.5), mgRange('Echo', 'audioEcho', 1), mgMode('FX lenses', 'gfxLensBy', 'kick', 'off', 'gfxLensAmt', 1, { home: 'FX and music', note: 'With a lens on, it kicks on the beat. Also in FX › FX and music.' })],
         null,
         [mgRange('Pulse', 'audioWordPulse', 1), mgRange('Hop', 'audioLetterHop', 1)],
@@ -15587,7 +16704,7 @@ const MUSIC_GRID: MgGrid = {
       hi: 0.55,
       cells: [
         [mgRange('Throb', 'audioBassThrob', 2)],
-        [mgRange('Glow', 'audioBassGlow', 1)],
+        [mgRange('Glow', 'audioBassGlow', 1), mgRange('Shine', 'audioShine', 1, { note: 'With a material on (Look › Light & material), the particles look more raised and shiny as the bass swells.' })],
         [mgRange('Breathe', 'audioBassZoom', 1)],
         [mgPick('Swell', 'audioSub', [['size', 'Size'], ['flow', 'Flow'], ['speed', 'Speed']], 'none', 'audioSubAmt', 2), mgRange('Sway', 'audioSway', 1)],
         null,
@@ -15602,7 +16719,7 @@ const MUSIC_GRID: MgGrid = {
       cells: [
         [mgRange('Ripple', 'audioNoteRipple', 1, { note: 'Each new note sends a ring: low notes on the left, high ones on the right. Melody is read from the clearest tone in the mids, so busy mixes give rougher notes.' })],
         [mgRange('Note hue', 'audioNoteHue', 1, { note: 'Each pitch has its own colour, so a riff repeats its colours.' })],
-        [mgRange('Follow', 'audioNoteFollow', 1, { note: 'The view drifts toward each note: low notes left, high ones right, like the ripples.' })],
+        [mgRange('Follow', 'audioNoteFollow', 1, { note: 'The view drifts toward each note: low notes left, high ones right, like the ripples.' }), mgRange('Light', 'audioLight', 1, { note: 'With a material or shadows on (Look › Light & material), the light swings to each note: low notes from the left, high ones from the right.' })],
         [mgRange('Glide', 'audioNoteGlide', 1, { note: 'A rising melody lifts the field, a falling one lets it sink.' }), mgRange('Trails', 'audioNoteTrails', 1, { note: 'Held notes leave long trails, short notes short ones. Most exact with the particle instruments (Sound › Reactions › Notes colour the picture).' })],
         [mgRange('Hop', 'audioNoteHop', 1, { note: 'The letter that hops follows the note: higher notes, letters further right.' })],
         null,
@@ -15851,7 +16968,7 @@ const CAMERA_GRID: MgGrid = {
       group: 'Your hands',
       when: 'Move your hands',
       level: () => (handsSeen() ? 1 : 0),
-      cells: [[mgPick('push or swirl', 'camHands', [['repel', 'push'], ['attract', 'pull'], ['vortex', 'swirl'], ['spray', 'spray']], 'off', 'camHandForce', 3, { fine: ['camHandReach'] })], null, null, null, null, null],
+      cells: [[mgPick('push or swirl', 'camHands', [['repel', 'push'], ['attract', 'pull'], ['vortex', 'swirl'], ['spray', 'spray'], ['stir', 'stir']], 'off', 'camHandForce', 3, { fine: ['camHandReach'] })], null, null, null, null, null],
     },
     {
       name: 'Pinch',
@@ -16893,15 +18010,15 @@ const FOLDER_TABS: Record<string, FTab[]> = {
     { id: 'layers', label: 'Layers', secs: ['toplayer', 'botlayer'] },
   ],
   shape: [
-    { id: 'form', label: 'Form', secs: ['shape'] },
+    { id: 'form', label: 'Form', secs: ['shape', 'vismask'] },
     { id: 'place', label: 'Place', secs: ['place'] },
     { id: 'birth', label: 'Birth', secs: ['life', 'spawning'] },
   ],
   look: [
     { id: 'style', label: 'Style', secs: ['look'] },
     { id: 'colour', label: 'Colour', secs: ['colour'] },
+    { id: 'light', label: 'Light', secs: ['light'] },
     { id: 'depth', label: 'Depth', secs: ['depth'] },
-    { id: 'lens', label: 'Lens', secs: ['lens'] },
   ],
   motion: [
     { id: 'particles', label: 'Particles', secs: ['particles'] },
@@ -19160,55 +20277,6 @@ function styleVars(st: Style): string[] {
   // Each beat, then the genre's other takes on it (see Version).
   return g ? g.beats.flatMap((b) => [b.name, ...(g.versions ?? []).filter((x) => x.from === b.name).map((x) => x.name)]) : st.vars;
 }
-// Each genre's signature on top of its songs: a Pulse that suits it and one or
-// two touches of character. Kept light, so a song is easy to build on.
-type Flavor = Partial<Pick<Settings, 'sndTick' | 'sndTickPattern' | 'sndSeqTickSound' | 'sndSeqStyle' | 'sndSeqRate' | 'sndSeqVary' | 'sndPadPump' | 'sndPadBreath' | 'sndBassGlide' | 'sndBassGhost' | 'sndShimmer' | 'sndSub' | 'sndKickPunch' | 'sndHumanAmt' | 'sndBassSnap' | 'sndBassRes' | 'sndBassGrit' | 'sndBassDecay' | 'sndBassWidth' | 'sndWaveAmt' | 'sndCrunch' | 'sndRoom' | 'sndKickLen'>>;
-const GENRE_FLAVOR: Record<string, Flavor> = {
-  ambient: { sndTick: 0, sndShimmer: 0.35, sndPadBreath: 0.6 },
-  world: { sndTick: 0.25, sndTickPattern: 'eighths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.3, sndBassSnap: -0.2 },
-  band: { sndTick: 0, sndSeqStyle: 'strum', sndHumanAmt: 0.4, sndBassDecay: 0.2 },
-  synth: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'hat', sndSeqStyle: 'up', sndWaveAmt: 0.4, sndBassWidth: 0.2 },
-  lofi: { sndTick: 0.2, sndTickPattern: 'eighths', sndSeqTickSound: 'shuffle', sndHumanAmt: 0.5, sndBassSnap: -0.4, sndBassDecay: -0.2, sndBassGrit: 0.2, sndCrunch: 0.4 },
-  house: { sndTick: 0.3, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.5, sndBassSnap: 0.2, sndHumanAmt: 0.15 },
-  techno: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'rim', sndKickPunch: 0.4, sndBassSnap: 0.3, sndBassRes: 0.2, sndHumanAmt: 0.1, sndCrunch: 0.15 },
-  dub: { sndTick: 0.2, sndTickPattern: 'offbeat', sndSeqTickSound: 'rim', sndSeqRate: '2', sndBassSnap: -0.5, sndBassDecay: 0.3, sndBassRes: -0.3, sndHumanAmt: 0.3, sndRoom: 0.4 },
-  dubstep: { sndTick: 0, sndSub: 0.5, sndBassGlide: 0.3, sndBassGrit: 0.4, sndBassRes: 0.3, sndBassWidth: 0.3 },
-  rap: { sndTick: 0, sndHumanAmt: 0.4, sndBassSnap: -0.2, sndCrunch: 0.3 },
-  trap: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'hat', sndBassGlide: 0.5, sndSub: 0.4, sndBassDecay: 0.4, sndBassGrit: 0.2, sndKickLen: 0.2 },
-  drill: { sndTick: 0.25, sndTickPattern: 'gallop', sndSeqTickSound: 'hat', sndBassGlide: 0.6, sndSub: 0.4, sndBassDecay: 0.3, sndBassGrit: 0.3 },
-  dnb: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndSub: 0.3, sndBassWidth: 0.4, sndBassGrit: 0.3, sndWaveAmt: 0.4 },
-  dancehall: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'rim', sndBassDecay: 0.2, sndHumanAmt: 0.2 },
-  afro: { sndTick: 0.3, sndTickPattern: 'clave', sndSeqTickSound: 'wood', sndHumanAmt: 0.3, sndBassSnap: 0.1 },
-  breaks: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'tamb', sndBassGhost: 0.4, sndBassSnap: 0.3, sndHumanAmt: 0.3, sndCrunch: 0.25 },
-  idm: { sndTick: 0.2, sndTickPattern: 'field', sndSeqTickSound: 'glass', sndSeqStyle: 'random', sndSeqVary: 0.5, sndWaveAmt: 0.4, sndBassRes: 0.2 },
-  trance: { sndTick: 0.2, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.6, sndSeqStyle: 'up', sndBassSnap: 0.3, sndWaveAmt: 0.3 },
-  triphop: { sndTick: 0, sndHumanAmt: 0.4, sndPadBreath: 0.5, sndBassGrit: 0.3, sndBassSnap: -0.3, sndCrunch: 0.3, sndRoom: 0.2 },
-  phonk: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'cowbell', sndBassGlide: 0.4, sndBassGrit: 0.5, sndBassDecay: 0.3, sndCrunch: 0.4 },
-  jersey: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'clap', sndBassDecay: 0.2 },
-  synthwave: { sndTick: 0.2, sndTickPattern: 'eighths', sndSeqTickSound: 'hat', sndPadPump: 0.3, sndSeqStyle: 'up', sndWaveAmt: 0.5, sndBassWidth: 0.3 },
-  jazz: { sndTick: 0.25, sndTickPattern: 'quarters', sndSeqTickSound: 'shuffle', sndHumanAmt: 0.5, sndBassDecay: 0.2, sndRoom: 0.2 },
-  garage: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndBassGhost: 0.3, sndBassWidth: 0.2, sndBassGrit: 0.2, sndHumanAmt: 0.2 },
-  disco: { sndTick: 0.3, sndTickPattern: 'offbeat', sndSeqTickSound: 'tamb', sndPadPump: 0.2, sndBassSnap: 0.2, sndHumanAmt: 0.3 },
-  hyperpop: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'blip', sndSeqStyle: 'bounce', sndBassGrit: 0.5, sndCrunch: 0.3 },
-  baile: { sndTick: 0.3, sndTickPattern: 'tresillo', sndSeqTickSound: 'tamb', sndBassGrit: 0.4, sndBassDecay: 0.2 },
-  gqom: { sndTick: 0.2, sndTickPattern: 'tresillo', sndSeqTickSound: 'wood', sndSub: 0.4, sndBassSnap: -0.3, sndBassDecay: 0.3 },
-  psy: { sndTick: 0.25, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndPadPump: 0.4, sndBassSnap: 0.6, sndBassDecay: -0.4 },
-  folktronica: { sndTick: 0.25, sndTickPattern: 'eighths', sndSeqTickSound: 'shaker', sndSeqStyle: 'up', sndHumanAmt: 0.3 },
-  amapiano: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndBassSnap: 0.4, sndBassDecay: 0.3, sndBassGlide: 0.3, sndHumanAmt: 0.3, sndRoom: 0.2 },
-  reggaeton: { sndTick: 0.25, sndTickPattern: 'tresillo', sndSeqTickSound: 'rim', sndBassDecay: 0.2, sndSub: 0.3, sndHumanAmt: 0.1 },
-  afrobeats: { sndTick: 0.3, sndTickPattern: 'clave', sndSeqTickSound: 'wood', sndHumanAmt: 0.35, sndBassSnap: 0.2 },
-  rnb: { sndTick: 0, sndHumanAmt: 0.5, sndBassDecay: 0.2, sndBassSnap: -0.2, sndRoom: 0.15 },
-  rock: { sndTick: 0, sndSeqStyle: 'strum', sndHumanAmt: 0.3, sndCrunch: 0.25, sndRoom: 0.3, sndBassGrit: 0.2 },
-  chiptune: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'blip', sndSeqStyle: 'up', sndCrunch: 0.5, sndBassSnap: 0.3, sndBassDecay: -0.3 },
-  citypop: { sndTick: 0.2, sndTickPattern: 'eighths', sndSeqTickSound: 'tamb', sndHumanAmt: 0.3, sndBassSnap: 0.4, sndBassWidth: 0.2, sndWaveAmt: 0.3 },
-  footwork: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'hat', sndBassGlide: 0.4, sndBassDecay: -0.3, sndKickLen: -0.5, sndCrunch: 0.15 },
-  hardstyle: { sndTick: 0.2, sndTickPattern: 'offbeat', sndSeqTickSound: 'hat', sndKickPunch: 0.5, sndCrunch: 0.25, sndPadPump: 0.5, sndKickLen: -0.1 },
-  cinematic: { sndTick: 0, sndPadBreath: 0.5, sndHumanAmt: 0.2, sndRoom: 0.4, sndKickLen: 0.5 },
-  electro: { sndTick: 0.25, sndTickPattern: 'sixteenths', sndSeqTickSound: 'blip', sndSeqStyle: 'up', sndBassSnap: 0.3, sndBassRes: 0.3, sndCrunch: 0.1 },
-  samba: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.35 },
-  cumbia: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.3, sndBassSnap: 0.1 },
-  downtempo: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.35, sndPadBreath: 0.4, sndBassSnap: -0.2 },
-};
 // A rolled song ('~' and its seed): the genre's recipe, from one of its written beats.
 const isRoll = (v: string) => v.startsWith('~');
 function styleLook(st: Style | null, v: string): Partial<Settings> {
@@ -20165,99 +21233,6 @@ function patternFold(): HTMLElement {
 const SND_LIVE_KEYS: string[] = ['sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'];
 const SND_LOOK_KEYS = SND_KEYS.filter((k) => k !== 'sndVol' && k !== 'sndMusic' && k !== 'sndShow' && k !== 'sndEngine' && !SND_LIVE_KEYS.includes(k));
 const SND_OFF: Partial<Settings> = { sndStrings: 0, sndDrone: 0, sndSeq: 0, sndHits: 0, sndGrain: 0, sndScan: 0, sndTouch: 0.6, sndAccents: 0.6 };
-// A beat grid from four 16-step rows (kick, snare, hat, bass): '+' forces a hit, '.' leaves it to the field.
-const beat = (...rows: string[]) => rows.join('');
-// A fully written groove: every step not marked '+' is silenced, so the field can't add hits.
-const groove = (...rows: string[]) => rows.join('').replace(/\./g, '-');
-const SOUND_PRESETS: [string, Partial<Settings>][] = [
-  ['Lounge', { sndBassSound: 'round', sndBass: 0.45, sndSwing: 0.35, sndChorus: 0.35, sndEcho: 0.15, sndTimbre: 'lounge', sndScale: 'dorian', sndProg: 'pop', sndTempo: 92, sndStrings: 0.6, sndStringCount: 6, sndDrone: 0.4, sndSeq: 0.3, sndReverb: 0.5 }],
-  ['Music box night', { sndTimbre: 'musicbox', sndScale: 'pentatonic', sndProg: 'calm', sndTempo: 70, sndStrings: 0.6, sndStringCount: 7, sndDrone: 0.3, sndReverb: 0.7 }],
-  ['Gamelan', { sndKit: 'hand', sndDrums: 0.35, sndTimbre: 'world', sndScale: 'japanese', sndProg: 'still', sndTempo: 108, sndStrings: 0.4, sndSeq: 0.6, sndReverb: 0.45 }],
-  ['Rain on glass', { sndEcho: 0.3, sndChorus: 0.4, sndBend: 0.4, sndTimbre: 'glass', sndScale: 'whole', sndProg: 'drift', sndTempo: 60, sndStrings: 0.35, sndGrain: 0.5, sndDrone: 0.3, sndReverb: 0.85 }],
-  ['Arcade', { sndKit: 'punchy', sndDrive: 0.3, sndBright: 0.3, sndDrums: 0.6, sndBass: 0.5, sndSweep: 0.5, sndLength: 0.6, sndTimbre: 'synth', sndScale: 'major', sndProg: 'pop', sndTempo: 128, sndSeq: 0.8, sndHits: 0.6, sndStrings: 0.3, sndReverb: 0.2 }],
-  ['Deep space', { sndPadSound: 'choir', sndAttack: 0.6, sndEcho: 0.45, sndSweep: 0.4, sndLength: 1.8, sndChordBars: 4, sndTimbre: 'bell', sndScale: 'minor', sndProg: 'mystic', sndTempo: 60, sndOctave: -1, sndRange: 3, sndDrone: 0.8, sndStrings: 0.3, sndReverb: 1 }],
-  ['Harp garden', { sndArp: 0.5, sndDyn: 0.5, sndTimbre: 'harp', sndScale: 'major', sndProg: 'drift', sndTempo: 80, sndStrings: 0.9, sndStringCount: 9, sndRange: 3, sndDrone: 0.2, sndReverb: 0.55 }],
-  ['Blues bar', { sndKit: 'brush', sndPadSound: 'organ', sndBassSound: 'upright', sndSwing: 0.6, sndBass: 0.5, sndDrums: 0.3, sndDyn: 0.6, sndTimbre: 'epiano', sndScale: 'blues', sndProg: 'calm', sndTempo: 84, sndStrings: 0.5, sndSeq: 0.4, sndDrone: 0.25, sndReverb: 0.35 }],
-  ['Steel band', { sndBassSound: 'picked', sndDrums: 0.45, sndBass: 0.4, sndSwing: 0.2, sndTimbre: 'steel', sndScale: 'major', sndProg: 'pop', sndTempo: 116, sndSeq: 0.6, sndStrings: 0.4, sndReverb: 0.3 }],
-  ['Night drive', { sndKit: '808', sndPadSound: 'strings', sndBassSound: 'acid', sndTimbre: 'synth', sndScale: 'minor', sndProg: 'drift', sndChordMove: 'energy', sndTempo: 104, sndStrings: 0.4, sndArp: 0.6, sndBass: 0.6, sndDrums: 0.5, sndEcho: 0.35, sndSweep: 0.7, sndChorus: 0.4, sndDrone: 0.3, sndReverb: 0.4 }],
-  ['Dub echoes', { sndKit: '808', sndLofi: 0.25, sndLofiMode: 'vinyl', sndBassSound: 'sub', sndTimbre: 'epiano', sndScale: 'minor', sndProg: 'calm', sndTempo: 76, sndSeq: 0.4, sndStrings: 0.3, sndBass: 0.7, sndDrums: 0.35, sndSwing: 0.25, sndEcho: 0.7, sndSweep: 0.3, sndReverb: 0.5 }],
-  ['Wind chimes', { sndTimbre: 'glass', sndScale: 'pentatonic', sndProg: 'still', sndTempo: 70, sndStrings: 0.6, sndStringCount: 10, sndDyn: 0.8, sndBend: 0.5, sndLength: 2, sndChorus: 0.5, sndReverb: 0.8 }],
-  ['Lo-fi study', { sndTimbre: 'epiano', sndScale: 'dorian', sndProg: 'drift', sndTempo: 78, sndStrings: 0.5, sndDrone: 0.3, sndPadSound: 'strings', sndBass: 0.5, sndBassSound: 'round', sndBassTone: -0.4, sndDrums: 0.45, sndKit: 'brush', sndSwing: 0.45, sndLofi: 0.4, sndBright: -0.35, sndChorus: 0.3, sndReverb: 0.35 }],
-  ['Cathedral', { sndTimbre: 'bell', sndScale: 'minor', sndProg: 'mystic', sndChordBars: 4, sndTempo: 60, sndDrone: 0.7, sndPadSound: 'choir', sndStrings: 0.35, sndAttack: 0.8, sndLength: 2.2, sndReverb: 1 }],
-  ['Fuzz garage', { sndTimbre: 'synth', sndScale: 'blues', sndProg: 'pop', sndTempo: 122, sndStrings: 0.4, sndSeq: 0.5, sndBass: 0.6, sndBassSound: 'picked', sndDrums: 0.6, sndKit: 'punchy', sndDrive: 0.7, sndBright: 0.2, sndReverb: 0.25 }],
-  ['Scanner', { sndTimbre: 'marimba', sndScale: 'pentatonic', sndProg: 'drift', sndTempo: 96, sndScan: 0.7, sndScanSecs: 3, sndStrings: 0.2, sndReverb: 0.4 }],
-  ['Trap haze', { sndTimbre: 'bell', sndScale: 'minor', sndProg: 'mystic', sndTempo: 70, sndStrings: 0.35, sndDrone: 0.35, sndPadSound: 'strings', sndBass: 0.7, sndBassSound: 'sub', sndDrums: 0.55, sndKit: '808', sndDrive: 0.2, sndEcho: 0.25, sndReverb: 0.4,
-    sndGrid: beat('+.....+...+.....', '........+.......', '+.+.+.+.+.++++.+', '+.....+...+.....') }],
-  ['Dub techno', { sndTimbre: 'epiano', sndScale: 'minor', sndProg: 'still', sndChordBars: 4, sndTempo: 124, sndStrings: 0.45, sndLength: 0.5, sndDrone: 0.3, sndPadSound: 'soft', sndBass: 0.75, sndBassSound: 'sub', sndDrums: 0.6, sndKit: '808', sndEcho: 0.6, sndChorus: 0.3, sndSweep: 0.4, sndReverb: 0.5,
-    sndGrid: beat('+...+...+...+...', '----------------', '..+...+...+...+.', '..+...+...+...+.') }],
-  ['Minimal', { sndTimbre: 'pluck', sndScale: 'minor', sndProg: 'still', sndChordBars: 8, sndTempo: 126, sndStrings: 0.35, sndLength: 0.35, sndDyn: 0.4, sndBass: 0.9, sndBassSound: 'sub', sndDrums: 0.75, sndKit: 'punchy', sndEcho: 0.45, sndChorus: 0.2, sndReverb: 0.35,
-    sndGrid: groove('+...+...+...+...', '.......+.......+', '..+...+...+.+.+.', '..+...+..+...+..') }],
-  ['Dub chords', { sndTimbre: 'epiano', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 1 6 6', sndChordBars: 4, sndTempo: 118, sndStrings: 0.55, sndLength: 0.3, sndArp: 0.2, sndPadSound: 'soft', sndDrone: 0.2, sndBass: 0.7, sndBassSound: 'sub', sndDrums: 0.5, sndKit: '808', sndEcho: 0.8, sndSweep: 0.5, sndChorus: 0.4, sndReverb: 0.55,
-    sndGrid: groove('+...+...+...+...', '........+.......', '..+...+...+...+.', '+..+..+...+..+..') }],
-  ['Broken dub', { sndTimbre: 'bell', sndScale: 'dorian', sndProg: 'still', sndChordBars: 4, sndTempo: 120, sndStrings: 0.35, sndLength: 0.4, sndDrone: 0.3, sndPadSound: 'shimmer', sndBass: 0.85, sndBassSound: 'round', sndBassTone: -0.3, sndDrums: 0.65, sndKit: '808', sndSwing: 0.2, sndEcho: 0.55, sndReverb: 0.45,
-    sndGrid: groove('+.....+...+.....', '....+.......+..+', '+.++.+.++.++.+.+', '+.....+...+..+..') }],
-  ['Half-time dub', { sndTimbre: 'glass', sndScale: 'minor', sndProg: 'mystic', sndChordBars: 4, sndTempo: 70, sndStrings: 0.35, sndLength: 0.5, sndDrone: 0.45, sndPadSound: 'strings', sndAttack: 0.4, sndBass: 0.9, sndBassSound: 'sub', sndDrums: 0.65, sndKit: '808', sndSweep: 0.7, sndEcho: 0.5, sndReverb: 0.5,
-    sndGrid: groove('+.........+.....', '........+.......', '+.+.+.+.+.+.+.+.', '+..+......+.+...') }],
-  ['Steppers', { sndTimbre: 'pluck', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 7', sndChordBars: 2, sndTempo: 74, sndStrings: 0.45, sndLength: 0.3, sndPadSound: 'organ', sndDrone: 0.3, sndBass: 0.95, sndBassSound: 'round', sndBassTone: -0.4, sndDrums: 0.7, sndKit: 'soft', sndEcho: 0.6, sndSweep: 0.3, sndReverb: 0.45,
-    sndGrid: groove('+...+...+...+...', '........+.......', '..+...+...+...+.', '+.+.+..++.+.+...') }],
-  ['Fog machine', { sndTimbre: 'epiano', sndScale: 'minor', sndProg: 'still', sndChordBars: 8, sndTempo: 112, sndStrings: 0.3, sndLength: 0.6, sndAttack: 0.3, sndDrone: 0.6, sndPadSound: 'shimmer', sndBass: 0.6, sndBassSound: 'sub', sndDrums: 0.4, sndKit: 'soft', sndLofi: 0.2, sndLofiMode: 'muffle', sndBright: -0.3, sndEcho: 0.7, sndChorus: 0.4, sndSweep: 0.4, sndReverb: 0.8,
-    sndGrid: groove('+...+...+...+...', '................', '..+...+...+...+.', '..+...+...+...+.') }],
-  ['Rolling sub', { sndTimbre: 'synth', sndScale: 'minor', sndProg: 'still', sndChordBars: 8, sndTempo: 128, sndStrings: 0.25, sndLength: 0.3, sndBass: 0.75, sndBassSound: 'sub', sndBassTone: 0.2, sndDrums: 0.6, sndKit: 'punchy', sndDrive: 0.2, sndEcho: 0.35, sndSweep: 0.6, sndReverb: 0.3,
-    sndGrid: groove('+...+...+...+...', '....+.......+...', '+.+++.+++.+++.++', '.+++.+++.+++.+++') }],
-  ['Acid techno', { sndTimbre: 'synth', sndScale: 'minor', sndProg: 'still', sndChordBars: 4, sndTempo: 132, sndStrings: 0.25, sndLength: 0.4, sndBass: 0.75, sndBassSound: 'acid', sndBassTone: 0.4, sndDrums: 0.65, sndKit: 'punchy', sndDrive: 0.45, sndSweep: 0.8, sndEcho: 0.2, sndReverb: 0.25,
-    sndGrid: beat('+...+...+...+...', '....+.......+...', '..+...+...+...+.', '+.++.++.+.++.+++') }],
-  ['House', { sndTimbre: 'epiano', sndScale: 'minor', sndProg: 'custom', sndProgText: '6 4 1 5', sndTempo: 122, sndStrings: 0.45, sndLength: 0.6, sndPadSound: 'organ', sndDrone: 0.25, sndBass: 0.7, sndBassSound: 'round', sndDrums: 0.6, sndKit: 'punchy', sndSwing: 0.15, sndChorus: 0.2, sndSweep: 0.3, sndReverb: 0.3,
-    sndGrid: beat('+...+...+...+...', '....+.......+...', '..+...+...+...+.', '+..+..+...+..+..') }],
-  ['Drum and bass', { sndTimbre: 'bell', sndScale: 'minor', sndProg: 'mystic', sndChordBars: 4, sndTempo: 160, sndStrings: 0.3, sndDrone: 0.45, sndPadSound: 'strings', sndAttack: 0.5, sndBass: 0.8, sndBassSound: 'sub', sndDrums: 0.65, sndKit: 'punchy', sndDrive: 0.15, sndEcho: 0.25, sndReverb: 0.45,
-    sndGrid: beat('+.........+.....', '....+.......+...', '+.+.+.+.+.+.+.+.', '+.........+..+..') }],
-  ['Reggae one drop', { sndTimbre: 'pluck', sndScale: 'major', sndProg: 'custom', sndProgText: '1 4 5 4', sndTempo: 76, sndStrings: 0.5, sndLength: 0.4, sndPadSound: 'organ', sndDrone: 0.3, sndBass: 0.8, sndBassSound: 'round', sndBassTone: -0.3, sndDrums: 0.5, sndKit: 'soft', sndSwing: 0.35, sndEcho: 0.3, sndReverb: 0.4,
-    sndGrid: beat('--------+-------', '--------+-------', '..+...+...+...+.', '+..+.+....+.+...') }],
-  ['Dancehall', { sndTimbre: 'steel', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 6 4 5', sndTempo: 96, sndStrings: 0.4, sndLength: 0.5, sndBass: 0.8, sndBassSound: 'sub', sndDrums: 0.6, sndKit: '808', sndDrive: 0.15, sndEcho: 0.2, sndReverb: 0.3,
-    sndGrid: beat('+.......+.......', '...+..+....+..+.', '+.+.+.+.+.+.+.+.', '+..+..+.+..+..+.') }],
-  ['Lo-fi rap', { sndTimbre: 'epiano', sndScale: 'dorian', sndProg: 'custom', sndProgText: '2 5 1 6', sndTempo: 80, sndStrings: 0.45, sndLength: 1.1, sndDrone: 0.25, sndPadSound: 'tape', sndBass: 0.7, sndBassSound: 'round', sndBassTone: -0.35, sndDrums: 0.6, sndKit: 'lofi', sndSwing: 0.5, sndLofi: 0.3, sndLofiMode: 'vinyl', sndBright: -0.3, sndChorus: 0.2, sndReverb: 0.3 }],
-  ['Boom bap', { sndTimbre: 'epiano', sndScale: 'dorian', sndProg: 'custom', sndProgText: '1 4', sndTempo: 88, sndStrings: 0.45, sndDrone: 0.2, sndPadSound: 'strings', sndBass: 0.75, sndBassSound: 'round', sndBassTone: -0.2, sndDrums: 0.65, sndKit: 'punchy', sndSwing: 0.45, sndLofi: 0.15, sndLofiMode: 'vinyl', sndBright: -0.2, sndReverb: 0.25,
-    sndGrid: beat('+......+.+......', '....+.......+...', '+.+.+.+.+.+.+.+.', '+......+.+......') }],
-  ['Synthwave', { sndTimbre: 'synth', sndScale: 'minor', sndProg: 'custom', sndProgText: '6 4 1 5', sndTempo: 100, sndStrings: 0.5, sndArp: 0.8, sndDrone: 0.4, sndPadSound: 'strings', sndBass: 0.55, sndBassSound: 'synth', sndDrums: 0.5, sndKit: '808', sndChorus: 0.6, sndEcho: 0.3, sndSweep: 0.5, sndReverb: 0.45,
-    sndGrid: beat('+.......+.......', '....+.......+...', '+.+.+.+.+.+.+.+.', '+.+.+.+.+.+.+.+.') }],
-  ['Chiptune', { sndTimbre: 'synth', sndScale: 'major', sndProg: 'pop', sndTempo: 140, sndStrings: 0.8, sndArp: 1, sndLength: 0.5, sndSeq: 0.7, sndBass: 0.5, sndBassSound: 'acid', sndDrums: 0.5, sndKit: 'punchy', sndLofi: 0.6, sndLofiMode: 'crush', sndBright: 0.4, sndReverb: 0.1 }],
-  ['Bossa nova', { sndTimbre: 'pluck', sndScale: 'major', sndProg: 'custom', sndProgText: '2 5 1 6', sndTempo: 104, sndStrings: 0.6, sndDyn: 0.5, sndPadSound: 'soft', sndDrone: 0.2, sndBass: 0.45, sndBassSound: 'upright', sndDrums: 0.35, sndKit: 'brush', sndSwing: 0.25, sndChorus: 0.2, sndReverb: 0.35,
-    sndGrid: beat('+..+....+..+....', '...+..+...+..+..', '+.+.+.+.+.+.+.+.', '+..+....+..+....') }],
-  ['Vibes café', { sndTimbre: 'vibes', sndScale: 'dorian', sndProg: 'custom', sndProgText: '2 5 1 4', sndTempo: 96, sndStrings: 0.55, sndDyn: 0.5, sndDrone: 0.2, sndPadSound: 'organ', sndBass: 0.45, sndBassSound: 'upright', sndDrums: 0.3, sndKit: 'brush', sndSwing: 0.5, sndChorus: 0.25, sndReverb: 0.4 }],
-  ['Gospel organ', { sndTimbre: 'epiano', sndScale: 'major', sndProg: 'custom', sndProgText: '1 4 1 5 6 4 1 5', sndTempo: 76, sndStrings: 0.5, sndDyn: 0.5, sndDrone: 0.5, sndPadSound: 'organ', sndBass: 0.5, sndBassSound: 'round', sndDrums: 0.35, sndKit: 'soft', sndSwing: 0.4, sndReverb: 0.5 }],
-  ['Kalimba campfire', { sndTimbre: 'kalimba', sndScale: 'pentatonic', sndProg: 'calm', sndTempo: 88, sndStrings: 0.65, sndStringCount: 8, sndDyn: 0.4, sndBass: 0.35, sndBassSound: 'round', sndDrums: 0.35, sndKit: 'hand', sndSwing: 0.3, sndReverb: 0.3 }],
-  ['Koto temple', { sndTimbre: 'koto', sndScale: 'japanese', sndProg: 'still', sndTempo: 66, sndStrings: 1, sndStringCount: 7, sndBend: 0.35, sndDyn: 0.5, sndDrone: 0.4, sndPadSound: 'choir', sndDrums: 0.2, sndKit: 'hand', sndReverb: 0.7 }],
-  ['Flute forest', { sndTimbre: 'flute', sndScale: 'dorian', sndProg: 'drift', sndTempo: 72, sndStrings: 0.9, sndAttack: 0.4, sndBend: 0.3, sndDrone: 0.3, sndPadSound: 'strings', sndGrain: 0.3, sndDrums: 0.2, sndKit: 'hand', sndEcho: 0.2, sndReverb: 0.6 }],
-  ['Northern lights', { sndTimbre: 'glass', sndScale: 'pentatonic', sndProg: 'still', sndChordBars: 8, sndTempo: 56, sndStrings: 0.35, sndLength: 2.5, sndAttack: 1, sndDrone: 0.9, sndPadSound: 'shimmer', sndEcho: 0.4, sndChorus: 0.4, sndSweep: 0.3, sndReverb: 0.9 }],
-  ['Marimba party', { sndTimbre: 'marimba', sndScale: 'major', sndProg: 'pop', sndChordMove: 'burst', sndTempo: 118, sndStrings: 0.5, sndSeq: 0.5, sndHits: 0.7, sndBass: 0.5, sndBassSound: 'round', sndDrums: 0.5, sndKit: 'punchy', sndSwing: 0.15, sndReverb: 0.25 }],
-  ['Trance', { sndTimbre: 'retro', sndScale: 'minor', sndProg: 'custom', sndProgText: '6 4 1 5', sndChordBars: 2, sndTempo: 138, sndStrings: 0.45, sndLength: 0.5, sndArp: 0.75, sndDrone: 0.6, sndPadSound: 'pwm', sndAttack: 0.4, sndBass: 0.7, sndBassSound: 'synth', sndDrums: 0.6, sndChorus: 0.4, sndEcho: 0.35, sndPing: true, sndSweep: 0.5, sndReverb: 0.6 }],
-  ['Folktronica', { sndTimbre: 'nylon', sndScale: 'dorian', sndProg: 'drift', sndChordBars: 2, sndTempo: 112, sndSwing: 0.15, sndStrings: 0.55, sndSeq: 0.45, sndArp: 0.3, sndDrone: 0.3, sndPadSound: 'warm', sndBass: 0.55, sndBassSound: 'round', sndDrums: 0.55, sndKit: 'hand', sndLofi: 0.2, sndLofiMode: 'vinyl', sndBright: -0.1, sndEcho: 0.3, sndReverb: 0.4 }],
-  ['Trip-hop', { sndTimbre: 'epiano', sndScale: 'minor', sndProg: 'mystic', sndChordBars: 2, sndTempo: 84, sndStrings: 0.4, sndLength: 1.2, sndDrone: 0.5, sndPadSound: 'dark', sndBass: 0.75, sndBassSound: 'round', sndBassTone: -0.3, sndDrums: 0.65, sndLofi: 0.35, sndLofiMode: 'muffle', sndDrive: 0.2, sndBright: -0.3, sndEcho: 0.3, sndReverb: 0.5 }],
-  ['Phonk', { sndTimbre: 'bell', sndScale: 'minor', sndProg: 'still', sndTempo: 130, sndOctave: 1, sndStrings: 0.4, sndLength: 0.4, sndSeq: 0.35, sndDrone: 0.2, sndPadSound: 'dark', sndBass: 0.8, sndBassSound: '808', sndDrums: 0.7, sndDrive: 0.45, sndLofi: 0.4, sndLofiMode: 'radio', sndBright: -0.15, sndReverb: 0.3 }],
-  ['Jersey club', { sndTimbre: 'vibes', sndScale: 'minor', sndProg: 'pop', sndTempo: 140, sndStrings: 0.45, sndLength: 0.5, sndArp: 0.4, sndDrone: 0.3, sndPadSound: 'soft', sndBass: 0.7, sndBassSound: '808', sndDrums: 0.7, sndChorus: 0.25, sndEcho: 0.2, sndReverb: 0.3 }],
-  ['Jazz club', { sndTimbre: 'vibes', sndScale: 'dorian', sndProg: 'custom', sndProgText: '2 5 1 6', sndChordBars: 1, sndTempo: 120, sndStrings: 0.5, sndDyn: 0.6, sndDrone: 0.25, sndPadSound: 'organ', sndBass: 0.6, sndBassSound: 'upright', sndDrums: 0.4, sndSwing: 0.6, sndChorus: 0.15, sndReverb: 0.35 }],
-  ['UK garage', { sndTimbre: 'epiano', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 6 4 5', sndTempo: 132, sndStrings: 0.45, sndLength: 0.5, sndDrone: 0.35, sndPadSound: 'velvet', sndBass: 0.75, sndBassSound: 'synth', sndDrums: 0.65, sndSwing: 0.3, sndChorus: 0.3, sndEcho: 0.2, sndReverb: 0.3 }],
-  ['Disco', { sndTimbre: 'epiano', sndScale: 'major', sndProg: 'custom', sndProgText: '2 5 1 4', sndTempo: 118, sndStrings: 0.5, sndLength: 0.5, sndDrone: 0.5, sndPadSound: 'strings', sndBass: 0.75, sndBassSound: 'fingered', sndDrums: 0.65, sndChorus: 0.35, sndPhaser: 0.3, sndReverb: 0.4 }],
-  ['Hyperpop', { sndTimbre: 'fairy', sndScale: 'major', sndProg: 'pop', sndTempo: 160, sndOctave: 1, sndStrings: 0.5, sndLength: 0.4, sndArp: 0.6, sndDrone: 0.4, sndPadSound: 'ice', sndBass: 0.75, sndBassSound: '808', sndDrums: 0.65, sndDrive: 0.35, sndChorus: 0.4, sndBright: 0.35, sndBend: 0.4, sndReverb: 0.35 }],
-  ['Baile funk', { sndTimbre: 'marimba', sndScale: 'minor', sndProg: 'still', sndTempo: 130, sndStrings: 0.4, sndLength: 0.4, sndSeq: 0.3, sndBass: 0.8, sndBassSound: '808', sndDrums: 0.75, sndDrive: 0.35, sndEcho: 0.2, sndReverb: 0.25 }],
-  ['Psytrance', { sndTimbre: 'synth', sndScale: 'minor', sndProg: 'still', sndChordBars: 8, sndTempo: 145, sndStrings: 0.3, sndLength: 0.35, sndArp: 0.8, sndPadSound: 'dark', sndDrone: 0.3, sndBass: 0.8, sndBassSound: 'pulse', sndDrums: 0.65, sndKit: 'techno', sndDrive: 0.2, sndSweep: 0.85, sndEcho: 0.45, sndPing: true, sndReverb: 0.45 }],
-  ['Suomisaundi', { sndTimbre: 'retro', sndScale: 'dorian', sndProg: 'custom', sndProgText: '1 2 1 7', sndChordBars: 4, sndTempo: 148, sndStrings: 0.2, sndLength: 0.3, sndArp: 0.6, sndPadSound: 'hollow', sndBass: 0.8, sndBassSound: 'acid', sndBassTone: 0.5, sndDrums: 0.65, sndKit: 'glitch', sndSwing: 0.06, sndDrive: 0.35, sndSweep: 0.9, sndChorus: 0.3, sndEcho: 0.5, sndPing: true, sndReverb: 0.35 }],
-  ['Gqom', { sndTimbre: 'kalimba', sndScale: 'minor', sndProg: 'still', sndTempo: 126, sndStrings: 0.3, sndLength: 0.8, sndDrone: 0.55, sndPadSound: 'ooh', sndBass: 0.8, sndBassSound: 'sub', sndDrums: 0.7, sndEcho: 0.45, sndReverb: 0.6, sndBright: -0.2 }],
-  ['Amapiano', { sndTimbre: 'piano', sndScale: 'dorian', sndProg: 'custom', sndProgText: '1 4 6 5', sndTempo: 113, sndStrings: 0.5, sndLength: 0.5, sndPadSound: 'velvet', sndDrone: 0.3, sndBass: 0.85, sndBassSound: 'fm', sndDrums: 0.6, sndKit: 'afroperc', sndSwing: 0.15, sndEcho: 0.2, sndReverb: 0.35 }],
-  ['Reggaeton', { sndTimbre: 'nylon', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 6 3 7', sndTempo: 94, sndStrings: 0.45, sndLength: 0.4, sndPadSound: 'warm', sndDrone: 0.3, sndBass: 0.85, sndBassSound: '808', sndDrums: 0.7, sndKit: '808', sndEcho: 0.2, sndReverb: 0.3 }],
-  ['Afrobeats', { sndTimbre: 'guitar', sndScale: 'major', sndProg: 'custom', sndProgText: '1 4 6 5', sndTempo: 104, sndStrings: 0.5, sndLength: 0.3, sndPadSound: 'warm', sndDrone: 0.3, sndBass: 0.75, sndBassSound: 'round', sndDrums: 0.65, sndKit: 'afroperc', sndSwing: 0.2, sndChorus: 0.2, sndReverb: 0.3 }],
-  ['R&B', { sndTimbre: 'epiano', sndScale: 'dorian', sndProg: 'custom', sndProgText: '2 5 1 6', sndTempo: 76, sndStrings: 0.55, sndLength: 1, sndPadSound: 'velvet', sndDrone: 0.35, sndBass: 0.7, sndBassSound: 'fingered', sndDrums: 0.55, sndKit: 'studio', sndSwing: 0.4, sndChorus: 0.3, sndBright: -0.15, sndReverb: 0.35, sndVerb: 'plate' }],
-  ['Rock', { sndTimbre: 'eguitar', sndScale: 'major', sndProg: 'custom', sndProgText: '1 5 6 4', sndTempo: 120, sndStrings: 0.55, sndLength: 0.4, sndPadSound: 'organ', sndDrone: 0.2, sndBass: 0.7, sndBassSound: 'picked', sndDrums: 0.65, sndKit: 'rock', sndDrive: 0.35, sndReverb: 0.25, sndVerb: 'room' }],
-  ['City pop', { sndTimbre: 'epiano', sndScale: 'major', sndProg: 'custom', sndProgText: '4 3 6 1', sndTempo: 108, sndStrings: 0.5, sndLength: 0.5, sndPadSound: 'strings', sndDrone: 0.3, sndBass: 0.75, sndBassSound: 'slap', sndDrums: 0.65, sndKit: 'linn', sndSwing: 0.15, sndChorus: 0.45, sndBright: 0.1, sndReverb: 0.35 }],
-  ['Vaporwave', { sndTimbre: 'epiano', sndScale: 'major', sndProg: 'custom', sndProgText: '4 3 6 1', sndTempo: 80, sndStrings: 0.5, sndLength: 1, sndPadSound: 'tape', sndDrone: 0.45, sndBass: 0.6, sndBassSound: 'fretless', sndDrums: 0.5, sndKit: 'tape', sndLofi: 0.45, sndLofiMode: 'tape', sndChorus: 0.5, sndBright: -0.3, sndReverb: 0.55, sndVerb: 'plate' }],
-  ['Footwork', { sndTimbre: 'vox', sndScale: 'minor', sndProg: 'still', sndTempo: 160, sndStrings: 0.35, sndLength: 0.25, sndPadSound: 'ooh', sndDrone: 0.35, sndBass: 0.55, sndBassSound: '808', sndDrums: 0.65, sndKit: 'punchy', sndEcho: 0.2, sndReverb: 0.3 }],
-  ['Hardstyle', { sndTimbre: 'trance', sndScale: 'minor', sndProg: 'custom', sndProgText: '6 4 1 5', sndTempo: 150, sndStrings: 0.4, sndLength: 0.5, sndArp: 0.4, sndPadSound: 'supersaw', sndDrone: 0.4, sndBass: 0.45, sndBassSound: 'dist808', sndDrums: 0.65, sndKit: 'hard', sndDrive: 0.15, sndReverb: 0.45 }],
-  ['Cinematic', { sndTimbre: 'cello', sndScale: 'minor', sndProg: 'mystic', sndTempo: 90, sndStrings: 0.5, sndLength: 1.2, sndPadSound: 'strings', sndDrone: 0.6, sndBass: 0.6, sndBassSound: 'brass', sndDrums: 0.65, sndKit: 'cinematic', sndReverb: 0.6, sndVerb: 'hall' }],
-  ['Electro', { sndTimbre: 'synth', sndScale: 'minor', sndProg: 'still', sndTempo: 125, sndStrings: 0.35, sndLength: 0.3, sndArp: 0.5, sndPadSound: 'pwm', sndDrone: 0.3, sndBass: 0.75, sndBassSound: 'synth', sndDrums: 0.7, sndKit: 'electro', sndEcho: 0.3, sndPhaser: 0.3, sndReverb: 0.25 }],
-  ['Samba', { sndTimbre: 'nylon', sndScale: 'major', sndProg: 'custom', sndProgText: '2 5 1 6', sndTempo: 100, sndStrings: 0.5, sndLength: 0.4, sndPadSound: 'warm', sndDrone: 0.25, sndBass: 0.7, sndBassSound: 'round', sndDrums: 0.7, sndKit: 'latin', sndSwing: 0.15, sndReverb: 0.3 }],
-  ['Cumbia', { sndTimbre: 'accordion', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 4 5 1', sndTempo: 95, sndStrings: 0.6, sndLength: 0.35, sndPadSound: 'organ', sndDrone: 0.3, sndBass: 0.85, sndBassSound: 'round', sndDrums: 0.8, sndKit: 'latin', sndSwing: 0.1, sndReverb: 0.3, sndVerb: 'room' }],
-  ['Downtempo', { sndTimbre: 'kalimba', sndScale: 'dorian', sndProg: 'custom', sndProgText: '1 4 6 5', sndChordBars: 2, sndTempo: 96, sndStrings: 0.5, sndLength: 0.6, sndPadSound: 'velvet', sndDrone: 0.4, sndBass: 0.75, sndBassSound: 'round', sndBassTone: -0.2, sndDrums: 0.65, sndKit: 'soft', sndSwing: 0.2, sndEcho: 0.3, sndReverb: 0.45, sndVerb: 'plate' }],
-  ['Chillwave', { sndTimbre: 'glass', sndScale: 'major', sndProg: 'custom', sndProgText: '1 5 6 4', sndChordBars: 2, sndTempo: 98, sndStrings: 0.45, sndLength: 0.8, sndPadSound: 'juno', sndDrone: 0.5, sndPadPump: 0.3, sndBass: 0.7, sndBassSound: 'sub', sndDrums: 0.6, sndKit: 'tape', sndLofi: 0.25, sndLofiMode: 'muffle', sndBright: -0.2, sndEcho: 0.35, sndReverb: 0.5 }],
-];
 const SND_PRESETS_KEY = 'particle-field:sound-presets';
 const mySoundPresets = () => readJson<[string, Partial<Settings>][]>(SND_PRESETS_KEY, []);
 // Nothing playing: every instrument and the touch and accent sounds off.
@@ -20361,50 +21336,6 @@ function renderSoundPresets(): HTMLElement {
 // --- FX looks: the whole FX folder at once --------------------------------------
 // (How much the music moves the FX is yours, so looks leave it as it is.)
 const GFX_KEYS = (Object.keys(DEFAULTS) as (keyof Settings)[]).filter((k) => k.startsWith('gfx') && !['gfxKick', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt'].includes(k));
-const FX_LOOKS: [string, Partial<Settings>][] = [
-  ['Dreamy', { gfxBloom: 1.2, gfxSpread: 0.9, gfxFlare: 0.3, gfxTint: 'pink', gfxGrade: 'sunset', gfxGradeAmt: 0.35, gfxVignette: 0.4 }],
-  ['VHS night', { gfxSurface: 'vhs', gfxBloom: 0.5, gfxGrade: 'ocean', gfxGradeAmt: 0.35, gfxGrain: 0.4, gfxVignette: 0.5 }],
-  ['Film noir', { gfxGrade: 'mono', gfxGradeAmt: 1, gfxGrain: 0.7, gfxVignette: 0.8, gfxFlare: 0.25 }],
-  ['Thermal cam', { gfxSurface: 'thermal', gfxGrain: 0.3, gfxVignette: 0.4 }],
-  ['Arcade', { gfxSurface: 'crt', gfxCell: 8, gfxBloom: 0.6, gfxSplit: 0.4 }],
-  ['Glitch storm', { gfxGlitch: 0.8, gfxGlitchOn: 'snare', gfxSplit: 0.6, gfxEcho: 3, gfxEchoDelay: 4 }],
-  ['Oil painting', { gfxSurface: 'oil', gfxCell: 10, gfxVignette: 0.3, gfxGrain: 0.15 }],
-  ['Miniature', { gfxLens: 'tilt', gfxShock: 1.2, gfxBloom: 0.3 }],
-  ['Neon sign', { gfxSurface: 'neon', gfxBloom: 1, gfxSpread: 0.7, gfxTint: 'pink' }],
-  ['Underwater', { gfxDisplace: 0.5, gfxHaze: 0.6, gfxGrade: 'ocean', gfxGradeAmt: 0.6, gfxBloom: 0.4, gfxVignette: 0.5 }],
-  ['Warp tunnel', { gfxFeedback: 'tunnel', gfxZoom: 0.7, gfxSpin: 0.4, gfxLength: 0.93, gfxBloom: 0.7, gfxSpread: 0.6, gfxVignette: 0.5 }],
-  ['Liquid dream', { gfxFeedback: 'melt', gfxLength: 0.92, gfxLens: 'liquid', gfxBend: 0.5, gfxBloom: 0.6, gfxGrade: 'sunset', gfxGradeAmt: 0.3 }],
-  ['Kaleidoscope', { gfxLens: 'kaleido', gfxSlices: 8, gfxBloom: 0.7, gfxSpread: 0.7, gfxHueCycle: 0.2, gfxVignette: 0.4 }],
-  ['Acid trip', { gfxGrade: 'acid', gfxGradeAmt: 0.9, gfxHueCycle: 0.6, gfxFeedback: 'spiral', gfxLength: 0.9, gfxBloom: 0.6, gfxDisplace: 0.3 }],
-  ['Newspaper', { gfxSurface: 'halftone', gfxCell: 7, gfxGrade: 'mono', gfxGradeAmt: 1, gfxGrain: 0.35 }],
-  ['Terminal', { gfxSurface: 'ascii', gfxCell: 9, gfxTint: 'green', gfxBloom: 0.5, gfxVignette: 0.6, gfxGrain: 0.2 }],
-  ['Stadium screen', { gfxSurface: 'led', gfxCell: 7, gfxBloom: 0.9, gfxSpread: 0.6, gfxFlare: 0.2 }],
-  ['Cross-stitch', { gfxSurface: 'stitch', gfxCell: 10, gfxGrade: 'sunset', gfxGradeAmt: 0.25, gfxVignette: 0.3 }],
-  ['Toy bricks', { gfxSurface: 'lego', gfxCell: 14, gfxBloom: 0.2, gfxVignette: 0.25 }],
-  ['Pop poster', { gfxPoster: 4, gfxGrade: 'acid', gfxGradeAmt: 0.5, gfxSplit: 0.3, gfxGrain: 0.15 }],
-  ['Ghost trails', { gfxEcho: 4, gfxEchoDelay: 6, gfxEchoSpread: 0.8, gfxHaze: 0.4, gfxGrade: 'ocean', gfxGradeAmt: 0.4, gfxBloom: 0.4 }],
-  ['God rays', { gfxRays: 0.9, gfxBloom: 0.8, gfxSpread: 0.8, gfxFlare: 0.4, gfxTint: 'warm', gfxHaze: 0.3, gfxVignette: 0.5 }],
-  ['Fisheye club', { gfxLens: 'fisheye', gfxBend: 0.7, gfxBloom: 0.8, gfxSplit: 0.5, gfxInvertDrop: true, gfxVignette: 0.6 }],
-  ['Mirror world', { gfxLens: 'quad', gfxBloom: 0.5, gfxGrade: 'scene', gfxGradeAmt: 0.4, gfxVignette: 0.3 }],
-  ['Pixel sort', { gfxLens: 'sort', gfxBloom: 0.4, gfxGlitch: 0.3, gfxGlitchOn: 'kick', gfxGrain: 0.2 }],
-  ['Heat haze', { gfxDisplace: 0.6, gfxHaze: 0.5, gfxGrade: 'sunset', gfxGradeAmt: 0.6, gfxTint: 'warm', gfxBloom: 0.5 }],
-  ['Hyperspace', { gfxBlur: 'zoom', gfxBlurAmt: 0.7, gfxBloom: 0.8, gfxSpread: 0.6, gfxTint: 'ice', gfxSplit: 0.25, gfxVignette: 0.5 }],
-  ['Vortex', { gfxLens: 'twirl', gfxBend: 0.7, gfxFeedback: 'spiral', gfxLength: 0.88, gfxBloom: 0.6, gfxSpread: 0.5 }],
-  ['Speed lines', { gfxBlur: 'motion', gfxBlurAmt: 0.6, gfxBlurAngle: 0, gfxSplit: 0.3, gfxContrast: 0.2, gfxGrain: 0.2 }],
-  ['Sunburst', { gfxBlur: 'spin', gfxBlurAmt: 0.45, gfxRays: 0.7, gfxBloom: 0.7, gfxTint: 'gold', gfxGrade: 'sunset', gfxGradeAmt: 0.3 }],
-  ['Stained glass', { gfxSurface: 'mosaic', gfxCell: 12, gfxBloom: 0.5, gfxSat: 0.4, gfxContrast: 0.2, gfxVignette: 0.35 }],
-  ['Polaroid', { gfxGrade: 'sunset', gfxGradeAmt: 0.45, gfxExposure: 0.1, gfxContrast: -0.25, gfxSat: -0.2, gfxGrain: 0.35, gfxVignette: 0.6 }],
-  ['Bleach bypass', { gfxGrade: 'mono', gfxGradeAmt: 0.45, gfxContrast: 0.5, gfxSat: -0.5, gfxGrain: 0.3, gfxVignette: 0.4 }],
-  ['Cyberpunk', { gfxBloom: 0.9, gfxSpread: 0.6, gfxTint: 'violet', gfxSplit: 0.5, gfxGlitch: 0.3, gfxGlitchOn: 'random', gfxContrast: 0.25, gfxGrain: 0.25, gfxVignette: 0.5 }],
-  ['Strobe club', { gfxBloom: 1.2, gfxBloomKick: true, gfxSplit: 0.4, gfxContrast: 0.3, gfxInvertDrop: true, gfxVignette: 0.5 }],
-  ['Shockwave', { gfxLens: 'shock', gfxShock: 1, gfxBloom: 0.7, gfxSplit: 0.3 }],
-  ['Glass rain', { gfxLens: 'glass', gfxCount: 3, gfxDisplace: 0.4, gfxGrade: 'ocean', gfxGradeAmt: 0.35, gfxBloom: 0.4, gfxVignette: 0.4 }],
-  ['Funhouse', { gfxLens: 'bulge', gfxBend: 0.8, gfxHueCycle: 0.3, gfxBloom: 0.4, gfxSat: 0.3 }],
-  ['Smoke', { gfxFeedback: 'smear', gfxFlow: 1.2, gfxLength: 0.94, gfxHaze: 0.4, gfxGrade: 'mono', gfxGradeAmt: 0.5, gfxBloom: 0.3 }],
-  ['Infinite mirror', { gfxFeedback: 'mirror', gfxLength: 0.9, gfxZoom: 0.5, gfxBloom: 0.5, gfxVignette: 0.4 }],
-  ['Rorschach', { gfxLens: 'mirrorx', gfxGrade: 'mono', gfxGradeAmt: 1, gfxContrast: 0.6, gfxPoster: 3 }],
-  ['Lo-fi tape', { gfxSurface: 'vhs', gfxPoster: 6, gfxSat: -0.3, gfxBlur: 'motion', gfxBlurAmt: 0.15, gfxGrain: 0.5, gfxVignette: 0.5 }],
-];
 const FX_LOOKS_KEY = 'particle-field:fx-looks';
 const myFxLooks = () => readJson<[string, Partial<Settings>][]>(FX_LOOKS_KEY, []);
 const fxLookOf = (look: Partial<Settings>) => ({ ...Object.fromEntries(GFX_KEYS.map((k) => [k, DEFAULTS[k]])), ...look }) as Partial<Settings>;
@@ -21966,7 +22897,7 @@ function toggleSong() {
   refresh();
 }
 function soundTick(dt: number) {
-  sndOn = settings.sndVol > 0;
+  sndOn = settings.sndVol > 0 && !feedQuiet;
   if (sndOn && snd && !document.hidden && !paused) {
     sndSlow = dt >= 0.2 ? sndSlow + dt : Math.max(0, sndSlow - dt * 2);
     if (sndSlow > 3) {
@@ -22233,6 +23164,7 @@ function toggleGather() {
 // clump bursts like a firework. Then the look's own forces take over again.
 let blastUntil = 0;
 function explode(cx = w / 2, cy = h / 2, power = 1) {
+  simSync();
   if (gatherAll) toggleGather();
   const k = (Math.min(w, h) / 800) * power;
   const reach = Math.hypot(w, h) / 2;
@@ -22257,6 +23189,7 @@ function explode(cx = w / 2, cy = h / 2, power = 1) {
 }
 
 function scatter() {
+  simSync();
   if (gatherAll) toggleGather();
   for (let i = 0; i < n; i++) spawn(i, Math.random() * w, Math.random() * h);
   clear();
@@ -22278,14 +23211,13 @@ function pick<T>(xs: readonly T[]): T {
 // flocking, forces, obstacles, lenses and depth all come up. Everything comes
 // from the menu's own definitions and the scene list, so new settings join
 // in by themselves. A few rules keep the result readable, recent picks count
-// for less (so rare ones come up), and the screen is checked a moment later:
-// nearly blank or washed out, it quietly rolls again.
+// for less (so rare ones come up).
 type RemixCard = { id: string; keys: string[]; ctls: Map<string, Control>; power?: Power; lockKeys: string[]; donors: string[] };
 const REMIX_TABS: string[] = ['shape', 'motion', 'look', 'fx'];
 // Input modes and display helpers, not part of a look.
 const REMIX_SKIP = new Set([...SND_KEYS, 'modelClip', 'modelSpeed', 'modelBeat', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey', 'imageRate', 'placeWell', 'showWells', 'obsPlace', 'obsShow', 'camRate', 'imageMode', 'drawOutline', 'audioKaleidoDrop', 'lensMusic', 'audioKaleido', 'gfxKick', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxBloomKick', 'gfxInvertDrop', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt', 'tiltLook', 'shapeDrag']);
 // How often a switchable card is on in a remix.
-const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, forces: 0.3, swarm: 0.3, obstacles: 0.15, lens: 0.3, depth: 0.35, pointer: 0.85, gfxlight: 0.35, gfxfeed: 0.15, gfxlens: 0.2, gfxsurface: 0.12, gfxgrade: 0.25, gfxecho: 0.1, gfxdisplace: 0.12, gfxglitch: 0.08, gfxblur: 0.1, spawning: 0.15, collide: 0.15 };
+const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, forces: 0.3, swarm: 0.3, obstacles: 0.15, lens: 0.3, depth: 0.35, pointer: 0.85, gfxlight: 0.35, gfxfeed: 0.15, gfxlens: 0.2, gfxsurface: 0.12, gfxgrade: 0.25, gfxecho: 0.1, gfxdisplace: 0.12, gfxglitch: 0.08, gfxblur: 0.1, spawning: 0.15, collide: 0.15, light: 0.15, vismask: 0.03 };
 const REMIX_KEY = 'particle-field:remix';
 let remixCardList: RemixCard[] | null = null;
 // Scenes usable as donors: not ones that need your camera, a drawing or an image.
@@ -22393,11 +23325,13 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
       } else if (c.kind === 'select' || c.kind === 'choice') {
         // The main choices of a card (style, palette, shape, flow type…) get
         // re-rolled more often than the fine ones.
-        const lead = c.key === card.keys[0] || ['render', 'palette', 'colorBy', 'flowType', 'shapeGeo', 'shapeSolid', 'shapePattern', 'shapeIcon', 'pointerMode', 'click', 'emitter', 'edges'].includes(c.key);
+        const lead = c.key === card.keys[0] || ['render', 'palette', 'colorBy', 'flowType', 'shapeGeo', 'shapeSolid', 'shapePattern', 'shapeIcon', 'pointerMode', 'click', 'emitter', 'edges', 'maskShape'].includes(c.key);
         if (Math.random() < (lead ? (wild ? 0.6 : 0.4) : wild ? 0.25 : 0.12)) {
           let opts = c.options.map(([o]) => o);
           if (c.key === 'shape') opts = opts.filter((o) => !['image', 'drawing', 'camera', 'none'].includes(o));
           if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'body');
+          // A mask from your camera or your own picture needs you: not in a shuffle.
+          if (c.key === 'maskShape') opts = opts.filter((o) => o !== 'body' && o !== 'image');
           if (opts.length) patch[k] = pickFresh(opts, (o) => `${k}=${o}`, seen);
         }
         used.push(`${k}=${patch[k]}`);
@@ -22456,46 +23390,10 @@ function remixRules(p: Record<string, unknown>) {
   }
   if (n('lensGlitch') > 0.5) p.lensGlitch = 0.5;
 }
-// Right after a remix plays: is anything visible? Looked at every 0.3 s for
-// about a second. Washed out rolls again at once; nearly blank rolls again
-// once it's still blank at 0.6 s (a scene that fills in has shown by then).
-// Twice at most in a row.
-let remixRetries = 0;
-let remixCheckTimer = 0;
-function remixCheck(tick = 1) {
-  clearTimeout(remixCheckTimer);
-  remixCheckTimer = window.setTimeout(() => {
-    const W = 48, H = 27;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    if (!g) return;
-    try {
-      g.drawImage(picture(), 0, 0, W, H);
-    } catch {
-      return;
-    }
-    const d = g.getImageData(0, 0, W, H).data;
-    const lum: number[] = [];
-    for (let i = 0; i < d.length; i += 4) lum.push(d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11);
-    const bg = [...lum].sort((a, b) => a - b)[lum.length >> 1];
-    const lit = lum.filter((v) => Math.abs(v - bg) > 24).length / lum.length;
-    const washed = lit > 0.92, blank = lit < 0.004;
-    if ((washed || (blank && tick >= 2)) && remixRetries < 2) {
-      remixRetries++;
-      shuffle(true);
-    } else if (blank && tick < 4) remixCheck(tick + 1);
-    else remixRetries = 0;
-  }, 300);
-}
 const SCENE_INPUT_KEYS = ['maskFx', 'gaze', 'obstacles', 'camMode', 'camMirror', 'camCentre', 'camRate', 'camMix', 'camSnap', 'camDepth', 'camPreview', 'camHands', 'camHandReach', 'camHandForce', 'gestOn', 'voice', 'poseOn', 'poseSweep', 'twoDist', 'twoAngle', 'links'] as const;
-function shuffle(again?: unknown) {
-  // (A click hands its event in: only a re-roll passes true.)
-  const retry = again === true;
-  if (!retry) remixRetries = 0;
+function shuffle() {
   // A shuffle brings its own knobs: knobs you picked for the last look go.
-  const hadPicks = !retry && !!settings.knobsPick;
+  const hadPicks = !!settings.knobsPick;
   if (hadPicks) settings.knobsPick = '';
   const { patch, used } = rollRemix();
   const keys = new Set<keyof Settings>();
@@ -22570,8 +23468,7 @@ function shuffle(again?: unknown) {
   }
   if (hadPicks) keys.add('knobsPick');
   if (keys.size) changed(keys);
-  if (!retry) showToast(hadPicks ? 'New scene · your picked knobs cleared' : 'New scene');
-  remixCheck();
+  showToast(hadPicks ? 'New scene · your picked knobs cleared' : 'New scene');
 }
 // For the coverage test: roll without playing.
 if (new URLSearchParams(location.search).has('remixstats')) (window as unknown as Record<string, unknown>).__remix = () => rollRemix();
@@ -25753,6 +26650,7 @@ function stopTyping(keep: boolean) {
 // look runs slowly or forms slowly.
 let debugTimer = 0;
 function toggleDebug() {
+  simSync();
   let el = document.getElementById('debug');
   if (el) {
     el.remove();
@@ -26908,3 +27806,47 @@ setTimeout(() => {
     idle(() => void import('./soundview.ts').catch(() => {}));
   });
 }, 1500);
+
+// Feed (experiments/particle-feed): only Shuffle and Mute. Every visit opens on
+// a new scene and a new song.
+if (FEED && !TOP_LAYER) {
+  // Touch plays the field as each scene sets it up, but only Shuffle changes
+  // the scene or the song: no swipes to scenes or vibes, no tap tempo.
+  Object.assign(settings, { swipeOne: 'none', swipeThree: 'none', tapThree: 'none', ...(settings.tapTwice === 'shuffle' ? { tapTwice: 'drop' } : {}) });
+  mountFeed(document.querySelector<HTMLElement>('.stage')!, {
+    both: () => shuffleSound(true),
+    sound: () => shuffleSound(false),
+    visuals: () => shuffle(),
+    capture: () => {
+      // A small picture of the field, the screen's shape (the list crops it).
+      const src = picture();
+      const c = document.createElement('canvas');
+      c.height = 192;
+      c.width = Math.max(1, Math.round((192 * src.width) / Math.max(1, src.height)));
+      let thumb = '';
+      try {
+        c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
+        thumb = c.toDataURL('image/jpeg', 0.72);
+      } catch {
+        // No picture: the name alone.
+      }
+      const st = styleById(settings.sndStyle.split('/')[0]);
+      return { name: st?.name ?? 'Scene', thumb, snap: { ...settings } };
+    },
+    // The kept scene and its song, at once.
+    play: (snap) => apply(snap as Partial<Settings>, false, { now: true }),
+    muted: () => feedQuiet || sndMuted(),
+    setMuted: (on) => {
+      feedQuiet = on;
+      if (!on && sndMute) {
+        sndMute = false;
+        try {
+          localStorage.removeItem(MUTE_KEY);
+        } catch {
+          // Fine without.
+        }
+      }
+    },
+  });
+  setTimeout(() => shuffleSound(true), 300);
+}
