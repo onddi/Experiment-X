@@ -23391,46 +23391,10 @@ function remixRules(p: Record<string, unknown>) {
   }
   if (n('lensGlitch') > 0.5) p.lensGlitch = 0.5;
 }
-// Right after a remix plays: is anything visible? Looked at every 0.3 s for
-// about a second. Washed out rolls again at once; nearly blank rolls again
-// once it's still blank at 0.6 s (a scene that fills in has shown by then).
-// Twice at most in a row.
-let remixRetries = 0;
-let remixCheckTimer = 0;
-function remixCheck(tick = 1) {
-  clearTimeout(remixCheckTimer);
-  remixCheckTimer = window.setTimeout(() => {
-    const W = 48, H = 27;
-    const c = document.createElement('canvas');
-    c.width = W;
-    c.height = H;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    if (!g) return;
-    try {
-      g.drawImage(picture(), 0, 0, W, H);
-    } catch {
-      return;
-    }
-    const d = g.getImageData(0, 0, W, H).data;
-    const lum: number[] = [];
-    for (let i = 0; i < d.length; i += 4) lum.push(d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11);
-    const bg = [...lum].sort((a, b) => a - b)[lum.length >> 1];
-    const lit = lum.filter((v) => Math.abs(v - bg) > 24).length / lum.length;
-    const washed = lit > 0.92, blank = lit < 0.004;
-    if ((washed || (blank && tick >= 2)) && remixRetries < 2) {
-      remixRetries++;
-      shuffle(true);
-    } else if (blank && tick < 4) remixCheck(tick + 1);
-    else remixRetries = 0;
-  }, 300);
-}
 const SCENE_INPUT_KEYS = ['maskFx', 'gaze', 'obstacles', 'camMode', 'camMirror', 'camCentre', 'camRate', 'camMix', 'camSnap', 'camDepth', 'camPreview', 'camHands', 'camHandReach', 'camHandForce', 'gestOn', 'voice', 'poseOn', 'poseSweep', 'twoDist', 'twoAngle', 'links'] as const;
-function shuffle(again?: unknown) {
-  // (A click hands its event in: only a re-roll passes true.)
-  const retry = again === true;
-  if (!retry) remixRetries = 0;
+function shuffle() {
   // A shuffle brings its own knobs: knobs you picked for the last look go.
-  const hadPicks = !retry && !!settings.knobsPick;
+  const hadPicks = !!settings.knobsPick;
   if (hadPicks) settings.knobsPick = '';
   const { patch, used } = rollRemix();
   const keys = new Set<keyof Settings>();
@@ -23505,8 +23469,7 @@ function shuffle(again?: unknown) {
   }
   if (hadPicks) keys.add('knobsPick');
   if (keys.size) changed(keys);
-  if (!retry) showToast(hadPicks ? 'New scene · your picked knobs cleared' : 'New scene');
-  remixCheck();
+  showToast(hadPicks ? 'New scene · your picked knobs cleared' : 'New scene');
 }
 // For the coverage test: roll without playing.
 if (new URLSearchParams(location.search).has('remixstats')) (window as unknown as Record<string, unknown>).__remix = () => rollRemix();
