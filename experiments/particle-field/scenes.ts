@@ -473,11 +473,30 @@ const GPU_FIELDS: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...GPU_FIELDS);
 
+// Fractals: one scene for each fractal feature (fractals.ts).
+const FRAC: Partial<Settings> = { ...CLEAN, shapeSpin: 0, shapeSize: 0.85, fracDepth: 3, fracZoom: 0, fracSplit: 'off', juliaShape: 0.47, juliaBass: 0.5, entranceTime: 2.5, flowOctaves: 4, gfxLens: 'off' };
+const FRACTALS: [string, Partial<Settings>][] = [
+  ['Growing snowflake', { ...FRAC, count: 6000, size: 1.2, render: 'glow', shape: 'geo', shapeGeo: 'koch', fracDepth: 4, shapeSpin: 0.05, flow: 0.05, trail: 0.7, friction: 0.06, jitter: 0, palette: 'ice', colorBy: 'radial', glow: true,
+    anim: anim({ fracDepth: { m: 'wave', s: 'ramp', b: 4, d: 0.5 } }) }],
+  ['Dragon fold', { ...FRAC, count: 6000, size: 1.1, render: 'glow', shape: 'geo', shapeGeo: 'dragon', fracDepth: 4, shapeSpin: 0.08, flow: 0, trail: 0.5, friction: 0.06, jitter: 0, palette: 'ember', colorBy: 'cycle', glow: true }],
+  ['Hilbert maze', { ...FRAC, count: 5000, size: 1.3, render: 'streaks', shape: 'geo', shapeGeo: 'hilbert', fracDepth: 4, flow: 0, trail: 0.85, friction: 0.05, jitter: 0, palette: 'toxic', colorBy: 'horizontal', glow: true }],
+  ['Fern dive', { ...FRAC, count: 9000, size: 1, render: 'dots', shape: 'geo', shapeGeo: 'fern', fracZoom: 0.5, flow: 0, trail: 0.6, friction: 0.07, jitter: 0, palette: 'forest', colorBy: 'vertical', glow: true }],
+  ['Fractal tree', { ...FRAC, count: 3500, size: 1.4, render: 'dots', shape: 'geo', shapeGeo: 'ftree', fracDepth: 4, flow: 0, trail: 0.5, friction: 0.05, jitter: 0.01, palette: 'sunset', colorBy: 'vertical', glow: true }],
+  ['Carpet dive', { ...FRAC, count: 8000, size: 1.1, render: 'dots', shape: 'geo', shapeGeo: 'carpet', fracDepth: 3, fracZoom: 0.4, flow: 0, trail: 0.7, friction: 0.06, jitter: 0, palette: 'gold', colorBy: 'radial', glow: true }],
+  ['Julia bass', { ...FRAC, count: 8000, size: 1.1, render: 'glow', shape: 'geo', shapeGeo: 'julia', juliaShape: 0.47, juliaBass: 0.8, shapeSpin: 0.1, flow: 0, trail: 0.75, friction: 0.06, jitter: 0, palette: 'vapor', colorBy: 'radial', glow: true }],
+  ['Split triangle', { ...FRAC, count: 6000, size: 1.2, render: 'sparkles', shape: 'geo', shapeGeo: 'sierpinski', fracDepth: 3, fracSplit: '4bars', flow: 0, trail: 0.6, friction: 0.06, jitter: 0, palette: 'neon', colorBy: 'cycle', glow: true }],
+  ['Through the triangle', { ...FRAC, count: 9000, size: 1.6, render: 'streaks', obstacles: 'fractal', obsFractal: 'f-sierpinski', obsSize: 0.85, obsForce: 1.4, obsShow: true, obsStyle: 'outline', obsColour: 'palette', obsAlpha: 0.6, flow: 0.3, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, wind: 0.45, windDir: 90, trail: 0.88, friction: 0.04, jitter: 0.01, palette: 'ocean', colorBy: 'speed', glow: true }],
+  ['Turbulence', { ...FRAC, count: 10000, size: 1.6, render: 'streaks', flow: 1.2, flowType: 'fractal', flowOctaves: 5, flowScale: 0.003, flowSpeed: 0.25, trail: 0.92, friction: 0.05, jitter: 0.01, palette: 'aurora', colorBy: 'direction', glow: true }],
+  ['Triangle of mirrors', { ...FRAC, count: 5000, size: 1.4, render: 'glow', shape: 'geo', shapeGeo: 'rose', shapeSpin: 0.2, flow: 0.1, trail: 0.6, friction: 0.05, jitter: 0.01, palette: 'candy', colorBy: 'cycle', glow: true, gfxLens: 'fractal', gfxShock: 0.6 }],
+  ['Maze walk', { ...FRAC, count: 6000, size: 1.3, render: 'glow', shape: 'text', shapeText: 'FRACTAL', entrance: 'hilbert', entranceTime: 5, flow: 0, trail: 0.5, friction: 0.05, jitter: 0, palette: 'cyber', colorBy: 'horizontal', glow: true }],
+];
+PRESETS.push(...FRACTALS);
+
 // Preset families: each built around one engine feature (see the proposal doc).
-export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world';
+export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals';
 export const FAMILIES: [Family, string][] = [
   ['all', 'All'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
-  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['growth', 'Growth'], ['stories', 'Stories'],
+  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['growth', 'Growth'], ['stories', 'Stories'],
 ];
 export const FAMILY_OF: Record<string, Family> = {};
 for (const [fam, names] of [
@@ -500,6 +519,7 @@ for (const [fam, names] of [
   ['lenses', 'Shattered glass, Time slices, Tunnel, Hall of mirrors, Fan dance, LED wall'],
   ['fx', 'Starburst bloom, Hyperspace, Liquid dream, Retro arcade, Green screen, Heat signature, Rose window, Mirror dimension, Candle melt, Pixel rain, Magnifiers, Peephole rave, Silent film, Pop art, Bass drop, VHS tape, Oil painting, Datamosh, Neon outline, Miniature city'],
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],
+  ['fractals', FRACTALS.map(([n]) => n).join(', ')],
 ] as [Family, string][]) for (const n of names.split(', ')) FAMILY_OF[n] = fam;
 
 // Vibes: how the music moves the particles. They only set the reaction
@@ -872,3 +892,4 @@ Object.assign(ADDED, Object.fromEntries(SHOWCASE.map(([n]) => [n, '2026-12-01T12
 Object.assign(ADDED, Object.fromEntries(SURFACES.map(([n]) => [n, '2026-12-02T23:00'])));
 Object.assign(ADDED, Object.fromEntries(MATERIAL_SURFACES.map(([n]) => [n, '2026-12-03T01:00'])));
 Object.assign(ADDED, Object.fromEntries(GPU_FIELDS.map(([n]) => [n, '2026-12-03T02:00'])));
+Object.assign(ADDED, Object.fromEntries(FRACTALS.map(([n]) => [n, '2026-12-06T02:30'])));
