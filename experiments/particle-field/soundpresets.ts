@@ -3,7 +3,7 @@ import type { Settings } from './settings.ts';
 
 // Each genre's signature on top of its songs: a Pulse that suits it and one or
 // two touches of character. Kept light, so a song is easy to build on.
-export type Flavor = Partial<Pick<Settings, 'sndTick' | 'sndTickPattern' | 'sndSeqTickSound' | 'sndSeqStyle' | 'sndSeqRate' | 'sndSeqVary' | 'sndPadPump' | 'sndPadBreath' | 'sndBassGlide' | 'sndBassGhost' | 'sndShimmer' | 'sndSub' | 'sndKickPunch' | 'sndHumanAmt' | 'sndBassSnap' | 'sndBassRes' | 'sndBassGrit' | 'sndBassDecay' | 'sndBassWidth' | 'sndWaveAmt' | 'sndCrunch' | 'sndRoom' | 'sndKickLen'>>;
+export type Flavor = Partial<Pick<Settings, 'sndTick' | 'sndTickPattern' | 'sndSeqTickSound' | 'sndSeqStyle' | 'sndSeqRate' | 'sndSeqVary' | 'sndPadPump' | 'sndPadBreath' | 'sndBassGlide' | 'sndBassGhost' | 'sndShimmer' | 'sndSub' | 'sndKickPunch' | 'sndHumanAmt' | 'sndBassSnap' | 'sndBassRes' | 'sndBassGrit' | 'sndBassDecay' | 'sndBassWidth' | 'sndWaveAmt' | 'sndCrunch' | 'sndRoom' | 'sndKickLen' | 'sndFollow' | 'sndPadHold'>>;
 export const GENRE_FLAVOR: Record<string, Flavor> = {
   ambient: { sndTick: 0, sndShimmer: 0.35, sndPadBreath: 0.6 },
   world: { sndTick: 0.25, sndTickPattern: 'eighths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.3, sndBassSnap: -0.2 },
@@ -49,6 +49,13 @@ export const GENRE_FLAVOR: Record<string, Flavor> = {
   samba: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.35 },
   cumbia: { sndTick: 0.3, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.3, sndBassSnap: 0.1 },
   downtempo: { sndTick: 0.2, sndTickPattern: 'sixteenths', sndSeqTickSound: 'shaker', sndHumanAmt: 0.35, sndPadBreath: 0.4, sndBassSnap: -0.2 },
+  // Ambient with a beat: the field leads the drummer (see Follow the field).
+  ambtechno: { sndFollow: 0.85, sndHumanAmt: 0.25, sndPadHold: true },
+  ambdub: { sndFollow: 0.85, sndHumanAmt: 0.3, sndPadHold: true },
+  ambpulse: { sndFollow: 0.9, sndHumanAmt: 0.2, sndPadHold: true },
+  ambbreaks: { sndFollow: 0.85, sndHumanAmt: 0.35, sndPadHold: true },
+  ritual: { sndFollow: 0.85, sndHumanAmt: 0.4, sndPadHold: true },
+  ambglitch: { sndFollow: 0.9, sndHumanAmt: 0.2, sndPadHold: true },
 };
 
 // A beat grid from four 16-step rows (kick, snare, hat, bass): '+' forces a hit, '.' leaves it to the field.
@@ -145,4 +152,5 @@ export const SOUND_PRESETS: [string, Partial<Settings>][] = [
   ['Cumbia', { sndTimbre: 'accordion', sndScale: 'minor', sndProg: 'custom', sndProgText: '1 4 5 1', sndTempo: 95, sndStrings: 0.6, sndLength: 0.35, sndPadSound: 'organ', sndDrone: 0.3, sndBass: 0.85, sndBassSound: 'round', sndDrums: 0.8, sndKit: 'latin', sndSwing: 0.1, sndReverb: 0.3, sndVerb: 'room' }],
   ['Downtempo', { sndTimbre: 'kalimba', sndScale: 'dorian', sndProg: 'custom', sndProgText: '1 4 6 5', sndChordBars: 2, sndTempo: 96, sndStrings: 0.5, sndLength: 0.6, sndPadSound: 'velvet', sndDrone: 0.4, sndBass: 0.75, sndBassSound: 'round', sndBassTone: -0.2, sndDrums: 0.65, sndKit: 'soft', sndSwing: 0.2, sndEcho: 0.3, sndReverb: 0.45, sndVerb: 'plate' }],
   ['Chillwave', { sndTimbre: 'glass', sndScale: 'major', sndProg: 'custom', sndProgText: '1 5 6 4', sndChordBars: 2, sndTempo: 98, sndStrings: 0.45, sndLength: 0.8, sndPadSound: 'juno', sndDrone: 0.5, sndPadPump: 0.3, sndBass: 0.7, sndBassSound: 'sub', sndDrums: 0.6, sndKit: 'tape', sndLofi: 0.25, sndLofiMode: 'muffle', sndBright: -0.2, sndEcho: 0.35, sndReverb: 0.5 }],
+  ['Field', { sndTimbre: 'pluck', sndScale: 'dorian', sndProg: 'drift', sndChordMove: 'burst', sndChordBars: 2, sndTempo: 100, sndField: 1, sndStrings: 0.5, sndSeq: 0.45, sndHits: 0.3, sndDrone: 0.4, sndPadSound: 'warm', sndBass: 0.6, sndBassSound: 'round', sndDrums: 0.6, sndKit: 'punchy', sndEcho: 0.2, sndReverb: 0.4 }],
 ];
