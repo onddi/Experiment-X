@@ -3343,6 +3343,18 @@ html.feed body > :not(#app):not(svg), html.feed #panel, html.feed .stage > :not(
 
 /* A dark color-scheme makes the browser paint the iframe opaque over a light parent page. */
 html:has(body.see-through) { color-scheme: normal; }
+/* Moves and snapshots (Moving settings card) */
+.anim-moves, .anim-snaps { display: flex; flex-direction: column; gap: 10px; }
+.anim-moves .row.kn, .anim-snaps .row.kn { margin-block: 2px; }
+.snap-row .snap-chip { min-width: 46px; justify-content: center; font-variant-numeric: tabular-nums; }
+.snap-row .snap-chip i { font-style: normal; font-size: 10px; opacity: 0.7; }
+.snap-row .snap-add { border-style: dashed; color: var(--text); }
+.snap-row .snap-chip.now { border-color: var(--accent); color: var(--text); }
+.anim-tempo { display: flex; align-items: center; gap: 8px; }
+.anim-tempo[hidden] { display: none; }
+.anim-tempo > .row { flex: 1; min-width: 0; margin: 0; }
+.anim-tap { height: 40px; padding: 0 16px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.anim-moves .anim-chips button[hidden] { display: none; }
 /* Scene sheet: resize from any edge or corner (desktop); the cursor says which. */
 .scene-sheet .ss-size { pointer-events: none; }
 .scene-sheet.resizing { animation: none; user-select: none; }
@@ -3357,3 +3369,14 @@ html:has(body.see-through) { color-scheme: normal; }
   .scene-sheet.psized.mini { height: auto !important; }
   .scene-sheet.mini .ss-grip { visibility: hidden; }
 }
+.move-groups { margin: 0; }
+.move-groups button { position: relative; padding: 0 4px; }
+.move-groups button.live::after { content: ''; position: absolute; top: 5px; right: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+.moves-lbl { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin-top: 4px; }
+.moves-lbl[hidden] { display: none; }
+.moves-on { display: flex; flex-direction: column; gap: 6px; }
+.move-row { display: flex; align-items: center; gap: 8px; }
+.move-row .move-name { width: 84px; flex: none; display: flex; flex-direction: column; line-height: 1.25; }
+.move-row .move-name b { font-size: 13px; }
+.move-row .move-name small { font-size: 11px; color: var(--muted); }
+.move-row > .row { flex: 1; min-width: 0; margin: 0; }

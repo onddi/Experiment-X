@@ -162,6 +162,8 @@ export interface Settings {
   links: string;
   // Animated settings (see animate.ts), as JSON text.
   anim: string;
+  // Moves playing together (see animate.ts MOVES), as JSON text: [[id, amount], …] ('' for none).
+  moves: string;
   // Turns every colour round the colour wheel (degrees).
   hueShift: number;
   palSat: number;
@@ -927,6 +929,7 @@ export const DEFAULTS: Settings = {
   mirrorWorld: false,
   links: '',
   anim: '',
+  moves: '',
   hueShift: 0,
   palSat: 1,
   palLight: 0,
