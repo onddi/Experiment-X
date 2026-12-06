@@ -7,7 +7,7 @@
 export type GpuFxParams = {
   bloom: number; spread: number; split: number; rays: number; /** 0 keeps the rings, 1 fills them into a smooth beam. */ raySmooth: number; flare: number; tint: [number, number, number];
   feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
-  lens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom';
+  lens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom' | 'fractal';
   lensSize: number; bend: number; shock: number; slices: number; lensMix: number; count: number;
   surface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut'; cell: number; surfMix: number;
   grade: 'off' | 'sunset' | 'ocean' | 'acid' | 'mono' | 'scene'; gradeAmt: number; gradeA: [number, number, number]; gradeB: [number, number, number];
@@ -23,7 +23,7 @@ export type GpuFxParams = {
  * kick (light), kickF (feedback, echo), kickL (lenses, displace), kickS (surface): 0..1 music pushes. */
 export type GpuFxFrame = { t: number; kick: number; kickF: number; kickL: number; kickS: number; ptr: [number, number]; ptrs: number[]; wave: [number, number, number] };
 
-const LENS_ID = { off: 0, glass: 1, shock: 2, kaleido: 3, liquid: 4, fisheye: 5, sort: 6, twirl: 7, pinch: 8, bulge: 9, tilt: 10, mirrorx: 11, mirrory: 12, quad: 13, repeat: 14, wave: 15, fan: 16, shatter: 17, zoom: 18 } as const;
+const LENS_ID = { off: 0, glass: 1, shock: 2, kaleido: 3, liquid: 4, fisheye: 5, sort: 6, twirl: 7, pinch: 8, bulge: 9, tilt: 10, mirrorx: 11, mirrory: 12, quad: 13, repeat: 14, wave: 15, fan: 16, shatter: 17, zoom: 18, fractal: 19 } as const;
 const SURF_ID = { off: 0, led: 1, halftone: 2, ascii: 3, crt: 4, thermal: 5, mosaic: 6, stitch: 7, lego: 8, vhs: 9, oil: 10, neon: 11, riso: 12, paper: 13, linocut: 14 } as const;
 const FEED_ID = { off: 0, tunnel: 1, smear: 2, mirror: 3, melt: 4, spiral: 5, spread: 6, expose: 7 } as const;
 const BLUR_ID = { off: 0, zoom: 1, spin: 2, motion: 3 } as const;
@@ -244,6 +244,26 @@ vec2 warp(vec2 uv, int lens, out vec2 fringe, out float rim){
     p = p / r * R * exp((f - 1.) * k);
     float co = cos(a), si = sin(a); p = mat2(co, si, -si, co) * p;
     p.x /= asp();
+    return p + .5;
+  }
+  // Fractal fold: the picture as a Sierpiński triangle of copies of itself,
+  // each hole showing it a size bigger, zooming into the top corner forever.
+  if (lens == 19) {
+    float R = .5 * min(asp(), 1.) * .98;
+    vec2 p = uv - .5; p.x *= asp(); p /= R; p.y -= .2;
+    vec2 A = vec2(0., 1.), B = vec2(-.866, -.5), C = vec2(.866, -.5);
+    float z = fract(uT * (.04 + uShock * .16) + uKickL * .08);
+    p = A + (p - A) / exp2(z);
+    for (int i = 0; i < 7; i++) {
+      vec2 c = A; float d = distance(p, A), e = distance(p, B);
+      if (e < d) { d = e; c = B; }
+      if (distance(p, C) < d) c = C;
+      vec2 q = 2. * p - c;
+      // Still inside the big triangle (each edge sits .5 from the middle)?
+      if (dot(q, -A) > .5 || dot(q, -B) > .5 || dot(q, -C) > .5) break;
+      p = q;
+    }
+    p.y += .2; p *= R; p.x /= asp();
     return p + .5;
   }
   return uv;

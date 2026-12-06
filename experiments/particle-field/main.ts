@@ -7,6 +7,7 @@ import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
 import { xframe } from './xframe.ts';
 import { GLYPH_SETS, PALETTES, PAL_GROUPS, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type Settings, type PaletteDef } from './settings.ts';
 import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, geoPoint, GEO_SPINS, solidPoint, setModel, modelClips, poseModel, hasModel, MODEL_SOLIDS, setTextSolid, textNormal } from './shapes.ts';
+import { setFractal, juliaC, splitPoint, hilbertXY, fractalHasDepth, fractalZooms, FRACTAL_ICONS } from './fractals.ts';
 import { modelFromFile, gltfModel, decodeFrames, sliceSheet, detectGrid, keyBackground, butterflySheet } from './media.ts';
 import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY_OF, ADDED, type VibeFamily, type VibeLead, type VibeDef, type Family } from './scenes.ts';
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
@@ -967,6 +968,9 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
       g.arc(c.x * w, c.y * h, S.obsRadius, 0, Math.PI * 2);
     }
     g.fill();
+  } else if (S.obstacles === 'fractal') {
+    // A filled fractal: the flow threads through its holes.
+    onePiece(g, { kind: 'icon', icon: S.obsFractal, text: '', font: S.obsFont, size: S.obsSize, angle: S.obsAngle, x: S.obsX, y: S.obsY, spin: S.obsSpin, drift: S.obsDrift }, 0);
   } else if (S.obstacles === 'text' || S.obstacles === 'wall' || S.obstacles === 'ring' || S.obstacles === 'icon') {
     // One piece, placed (Position, or dragged on the field) and turned.
     onePiece(g, { kind: S.obstacles, icon: S.obsIcon, text: S.obsText, font: S.obsFont, size: S.obsSize, angle: S.obsAngle, x: S.obsX, y: S.obsY, spin: S.obsSpin, drift: S.obsDrift }, 0);
@@ -986,7 +990,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'body' ? bodyFrame : 0, obFontGen].join('|');
+  const key = [S.obstacles, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'body' ? bodyFrame : 0, obFontGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -1619,6 +1623,36 @@ function flowShape(type: string, x: number, y: number) {
       fvy = -(0.75 + 0.35 * Math.sin(x * fk.x1 * 1.6 + tt * 0.7));
       return;
     }
+    case 'fractal': {
+      // Fractal: the same swirl at half the size and a bit over half the
+      // strength, again and again (Octaves), each turned a little; the curl
+      // of it, so particles stay spread.
+      const oct = Math.max(1, Math.min(6, Math.round(settings.flowOctaves)));
+      let sx = 0;
+      let sy = 0;
+      let norm = 0;
+      let f = settings.flowScale * 1.2;
+      let a = 1;
+      for (let k = 0; k < oct; k++) {
+        const th = k * 0.9;
+        const c = Math.cos(th);
+        const sn = Math.sin(th);
+        const X = f * (x * c + y * sn) + tt * (0.6 + 0.3 * k);
+        const Y = f * (-x * sn + y * c) - tt * 0.5;
+        const cX = Math.cos(X);
+        const sX = Math.sin(X);
+        const cY = Math.cos(Y);
+        const sY = Math.sin(Y);
+        sx += a * (cX * cY * sn - sX * sY * c);
+        sy -= a * (cX * cY * c + sX * sY * sn);
+        norm += a;
+        f *= 2;
+        a *= 0.55;
+      }
+      fvx = (sx / norm) * 1.6;
+      fvy = (sy / norm) * 1.6;
+      return;
+    }
     case 'spiral': {
       // Galaxy arms: orbit, drawn towards two winding ridges.
       const ang = Math.atan2(dy, dx);
@@ -1951,6 +1985,7 @@ function step(dt: number) {
       gravY: gravNow * 0.05,
       windX, windY,
       flowType: SIM_FLOWS[settings.flowType] ?? 2,
+      flowOct: Math.max(1, Math.min(6, Math.round(settings.flowOctaves))),
       flow: flowNow,
       flowScale: settings.flowScale,
       tt: t * settings.flowSpeed,
@@ -5621,9 +5656,18 @@ function animateShape(now: number) {
     e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
     if (k >= 1) paramGlide = null;
   }
+  // Split: the shape as copies of itself in a triangle's corners (Fractals).
+  const split = (ps.kind === 'geo' || ps.kind === 'solid') && fracSplitNow > 0.002;
+  const scx = w / 2;
+  const scy = h / 2;
   for (let i = 0; i < n; i++) {
     if (free[i]) continue;
     paramPoint(ps.kind, ps.u[i], ps.v[i], t, R, o);
+    if (split) {
+      splitPoint(i, o[0] - scx, o[1] - scy, R, fracSplitNow, splitOut);
+      o[0] = scx + splitOut[0];
+      o[1] = scy + splitOut[1];
+    }
     if (g && i < g.fx.length) {
       hx[i] = g.fx[i] + (o[0] - g.fx[i]) * e;
       hy[i] = g.fy[i] + (o[1] - g.fy[i]) * e;
@@ -5638,6 +5682,46 @@ function animateShape(now: number) {
 }
 let seqBars = 0;
 let seqAt = 0;
+
+// --- fractals ------------------------------------------------------------------
+// The zoom counts up in levels (half a level a bar at full speed, in the
+// music's tempo or the set one), the Julia set's c turns with the bass, and
+// Split steps the shape through one, three and nine copies on drops or every
+// four bars, gliding between.
+let fracZoomZ = 0;
+let fracBass = 0;
+let fracSplitLv = 0;
+let fracSplitNow = 0;
+let fracBarT = 0;
+let fracBars = 0;
+const splitOut = [0, 0];
+function fractalStep(dt: number, on: boolean, L: typeof audio.levels, barSec: number) {
+  const S = settings;
+  if (S.fracZoom > 0) fracZoomZ += (dt / barSec) * S.fracZoom * 0.5;
+  fracBass += ((on ? L.bass : 0) - fracBass) * Math.min(1, dt * 8);
+  let fire = false;
+  if (S.fracSplit === 'drop') fire = on && L.drop;
+  else if (S.fracSplit === '4bars') {
+    if (on) {
+      if (L.bar && ++fracBars % 4 === 0) fire = true;
+    } else if ((fracBarT += dt) >= barSec * 4) {
+      fracBarT = 0;
+      fire = true;
+    }
+  } else fracSplitLv = 0;
+  if (fire) fracSplitLv = (fracSplitLv + 1) % 3;
+  fracSplitNow += (fracSplitLv - fracSplitNow) * Math.min(1, dt * 2.5);
+  if (Math.abs(fracSplitLv - fracSplitNow) < 1e-3) fracSplitNow = fracSplitLv;
+  const [cr, ci] = juliaC(S.juliaShape + fracBass * S.juliaBass * 0.1);
+  setFractal(S.fracDepth, fracZoomZ, cr, ci);
+}
+// Grow: Depth ramps from one level to seven over four bars, then starts again.
+const growOn = () => animMap().fracDepth?.m === 'wave' && (animMap().fracDepth as { s: string }).s === 'ramp';
+function toggleGrow() {
+  if (growOn()) return animPut('fracDepth', null);
+  set('fracDepth', 4);
+  animPut('fracDepth', { m: 'wave', s: 'ramp', b: 4, d: 0.5 });
+}
 let liveAt = 0;
 let liveLast = '';
 
@@ -5944,6 +6028,18 @@ function playEntrance() {
         y = rand01() * 8;
         d = (1 - ty / h) * 0.45 + rand01() * 0.2;
         break;
+      case 'hilbert': {
+        // Along a Hilbert curve over the screen: each one sets off from a
+        // little way back along the curve and they arrive in its order, so
+        // the shape fills in like a maze being walked.
+        const cl = (v: number) => (v < 0 ? 0 : v > 1023 ? 1023 : v | 0);
+        const k = hilbert(cl((tx / w) * 1024), cl((ty / h) * 1024)) >> 8;
+        const [gx, gy] = hilbertXY(64, Math.max(0, k - 24));
+        x = ((gx + 0.5) / 64) * w;
+        y = ((gy + 0.5) / 64) * h;
+        d = (k / 4096) * 0.8;
+        break;
+      }
       case 'edges': {
         const m = Math.min(tx, w - tx, ty, h - ty);
         if (m === tx) x = 1;
@@ -12041,6 +12137,7 @@ const ENTRANCES: [string, string][] = [
   ['sweep', 'Sweep in from the left'],
   ['rain', 'Fall from the top'],
   ['edges', 'Fly in from the edges'],
+  ['hilbert', 'Walk in along a Hilbert curve'],
   ['scatter', 'Scattered (free spring)'],
 ];
 const CAM_MODES: [string, string][] = [
@@ -12425,7 +12522,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'gfxFollow', label: 'Follows', options: [['finger', 'Your finger'], ['wander', 'Wanders'], ['centre', 'Centre']], show: () => settings.gfxLens === 'glass' },
   { kind: 'range', key: 'gfxCount', label: 'Lenses', min: 1, max: 4, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'glass' },
   { kind: 'note', text: 'With Your finger, the first lens follows your finger or mouse and drifts on its own when you’re not touching; the others always drift. With Centre they circle the middle.', show: () => settings.gfxLens === 'glass' },
-  { kind: 'range', key: 'gfxShock', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['shock', 'liquid', 'fisheye', 'sort', 'twirl', 'pinch', 'bulge', 'tilt', 'wave', 'fan', 'shatter', 'zoom'].includes(settings.gfxLens) },
+  { kind: 'range', key: 'gfxShock', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['shock', 'liquid', 'fisheye', 'sort', 'twirl', 'pinch', 'bulge', 'tilt', 'wave', 'fan', 'shatter', 'zoom', 'fractal'].includes(settings.gfxLens) },
   { kind: 'note', text: 'A ring fires on each kick with music on, every two seconds without, and wherever you tap.', show: () => settings.gfxLens === 'shock' },
   { kind: 'note', text: 'Follows your finger or mouse, and drifts on its own when you’re not touching. Tilt-shift keeps the band at your finger’s height sharp.', show: () => ['twirl', 'pinch', 'bulge', 'tilt'].includes(settings.gfxLens) },
   { kind: 'range', key: 'gfxSlices', label: 'Slices', min: 3, max: 12, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'kaleido' },
@@ -12548,7 +12645,7 @@ const CONTROLS: Control[] = [
   // Music moving the light lives in the Reactions list; this says where, and what's on.
   { kind: 'note', text: 'Music can move the light too: Burn on the kick, Shine with the bass and Light follows the melody, in the Reactions list (Music or Sound › Reactions).', show: () => gpuFx.ok },
 
-  { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
+  { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'fracDepth', 'fracZoom', 'fracSplit', 'juliaShape', 'juliaBass', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
     power: { on: hasShape, off: { shape: 'none' }, start: { shape: 'text' } },
     summary: () => (settings.shape === 'none' ? 'off' : settings.shape === 'text' ? `“${settings.shapeText}”` : settings.shape === 'icon' ? label(ICON_SHAPES, settings.shapeIcon) : settings.shape === 'geo' ? label(GEO_SHAPES, settings.shapeGeo) : settings.shape === 'solid' ? label(SOLID_SHAPES, settings.shapeSolid) : settings.shape === 'pattern' ? label(PATTERNS, settings.shapePattern) : settings.shape === 'live' ? label(LIVE_SHAPES, settings.shapeLive) : label(SHAPES, settings.shape)) },
   { kind: 'select', key: 'shape', label: 'Particles form', options: SHAPES },
@@ -12558,6 +12655,12 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Symbols work too: try ★ ♥ ☾ ✿ ☮ or an emoji.', show: () => settings.shape === 'text' },
   { kind: 'select', key: 'shapeIcon', label: 'Icon', options: ICON_SHAPES, show: () => settings.shape === 'icon' },
   { kind: 'select', key: 'shapeGeo', label: 'Shape', options: GEO_SHAPES, show: () => settings.shape === 'geo' },
+  { kind: 'range', key: 'fracDepth', label: 'Depth', min: 1, max: 7, step: 1, format: (v) => `${Math.round(v)} level${Math.round(v) === 1 ? '' : 's'}`, show: () => settings.shape === 'geo' && fractalHasDepth(settings.shapeGeo) },
+  { kind: 'buttons', buttons: [['Grow with the music', toggleGrow]], active: growOn, show: () => settings.shape === 'geo' && fractalHasDepth(settings.shapeGeo) },
+  { kind: 'range', key: 'fracZoom', label: 'Zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'still' : pct(v)), show: () => settings.shape === 'geo' && fractalZooms(settings.shapeGeo) },
+  { kind: 'range', key: 'juliaShape', label: 'Julia shape', min: 0, max: 1, step: 0.005, format: pct, show: () => settings.shape === 'geo' && settings.shapeGeo === 'julia' },
+  { kind: 'range', key: 'juliaBass', label: 'Bass changes it', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.shape === 'geo' && settings.shapeGeo === 'julia' },
+  { kind: 'select', key: 'fracSplit', label: 'Split', options: [['off', 'Off'], ['drop', 'On drops'], ['4bars', 'Every 4 bars']], show: () => settings.shape === 'geo' || settings.shape === 'solid' },
   { kind: 'select', key: 'shapePattern', label: 'Pattern', options: PATTERNS, show: () => settings.shape === 'pattern' },
   { kind: 'range', key: 'patScale', label: 'Pattern scale', min: 0.4, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => settings.shape === 'pattern' && isFillPattern(settings.shapePattern) },
   ...FILL_PATTERNS.map(([p]): Control => ({ kind: 'range', key: 'patForm', label: PATTERN_FORM[p], min: 0, max: 1, step: 0.02, format: p === 'spiral' || p === 'galaxy' ? (v) => `${patternArms(v)}` : pct, show: () => settings.shape === 'pattern' && settings.shapePattern === p })),
@@ -12683,7 +12786,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Keep fresh quietly fades a few particles out and back in somewhere new, so currents and forces can\'t gather everything into a few lines over time. Off with a shape, an emitter or a lifespan, which renew particles already.', show: () => settings.renew > 0 },
   { kind: 'select', key: 'edges', label: 'Off-screen', options: [['wrap', 'Wrap to the other side'], ['enter', 'Re-enter with the flow'], ['bounce', 'Bounce off the edges']] },
 
-  { kind: 'section', about: 'Invisible currents that carry the particles.', id: 'flow', label: 'Flow', tab: 'motion', lock: ['flow', 'flowType', 'flowScale', 'flowSpeed'],
+  { kind: 'section', about: 'Invisible currents that carry the particles.', id: 'flow', label: 'Flow', tab: 'motion', lock: ['flow', 'flowType', 'flowScale', 'flowSpeed', 'flowOctaves'],
     power: { on: hasFlow, off: { flow: 0 }, start: { flow: 0.6, flowType: 'curl' } },
     summary: () => (hasFlow() ? `${(label(FLOW_TYPES, settings.flowType).split(' (')[0] || settings.flowType).toLowerCase()} ${settings.flow.toFixed(2)}` : 'off') },
   { kind: 'range', key: 'flow', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'off' : v.toFixed(2)) },
@@ -12691,6 +12794,7 @@ const CONTROLS: Control[] = [
   { kind: 'more', label: 'More settings' },
   { kind: 'range', key: 'flowScale', label: 'Scale', min: 0.001, max: 0.02, step: 0.0005, format: (v) => (v * 1000).toFixed(1), show: hasFlow },
   { kind: 'range', key: 'flowSpeed', label: 'Turning', min: 0, max: 2, step: 0.05, format: (v) => v.toFixed(2), show: hasFlow },
+  { kind: 'range', key: 'flowOctaves', label: 'Octaves', min: 1, max: 6, step: 1, format: (v) => (v <= 1 ? 'smooth' : `${Math.round(v)}`), show: () => hasFlow() && settings.flowType === 'fractal' },
 
   { kind: 'section', about: 'Gravity, wind and points that pull, push or swirl.', id: 'forces', label: 'Forces', tab: 'motion', lock: ['gravity', 'wind', 'windDir', 'wells', 'wellForce', 'wellRange'],
     power: { on: () => settings.gravity !== 0 || settings.wind > 0 || wellList().length > 0, off: { gravity: 0, wind: 0, wells: '', placeWell: 'off' }, start: { wind: 0.2 } },
@@ -12724,23 +12828,24 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'flockRange', label: 'Sees as far as', min: 15, max: 100, step: 1, format: (v) => `${v}px`, show: () => settings.flock > 0 },
   { kind: 'range', key: 'spaceDist', label: 'Spacing', min: 4, max: 40, step: 1, format: (v) => `${v}px`, show: () => settings.space > 0 },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
-    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
-  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)']] },
+    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
+  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)']] },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
+  { kind: 'select', key: 'obsFractal', label: 'Fractal', options: FRACTAL_ICONS, show: () => settings.obstacles === 'fractal' },
   { kind: 'range', key: 'camRate', label: 'Silhouette updates per second', min: 1, max: 15, step: 1, show: bodyObs },
   { kind: 'toggle', key: 'obsPlace', label: 'Tap adds or removes circles, drag moves them', show: () => settings.obstacles === 'circles' },
   { kind: 'range', key: 'obsRadius', label: 'Circle size', min: 15, max: 220, step: 5, format: (v) => `${v}px`, show: () => settings.obstacles === 'circles' },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => settings.obstacles === 'text' },
   { kind: 'select', key: 'obsFont', label: 'Font', options: OB_FONT_OPTS, font: true, show: () => settings.obstacles === 'text' },
-  { kind: 'range', key: 'obsSize', label: 'Size', min: 0.02, max: 1, step: 0.01, format: pct, show: () => ['text', 'wall', 'ring', 'icon'].includes(settings.obstacles) },
-  { kind: 'range', key: 'obsAngle', label: 'Angle', min: -90, max: 90, step: 1, format: (v) => `${v}°`, show: () => ['text', 'wall', 'ring', 'icon'].includes(settings.obstacles) },
-  { kind: 'range', key: 'obsX', label: 'Position ←→', min: 0, max: 1, step: 0.01, format: pct, show: () => ['text', 'wall', 'ring', 'icon'].includes(settings.obstacles) },
-  { kind: 'range', key: 'obsY', label: 'Position ↑↓', min: 0, max: 1, step: 0.01, format: pct, show: () => ['text', 'wall', 'ring', 'icon'].includes(settings.obstacles) },
-  { kind: 'buttons', buttons: [['Move it on the field', () => placeObstacle()]], show: () => ['text', 'wall', 'ring', 'icon'].includes(settings.obstacles) },
-  { kind: 'range', key: 'obsSpin', label: 'Spin', min: -90, max: 90, step: 1, format: (v) => (v === 0 ? 'still' : `${v}°/s`), show: () => ['text', 'wall', 'ring', 'icon'].includes(settings.obstacles) },
-  { kind: 'range', key: 'obsDrift', label: 'Drift', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'still' : pct(v)), show: () => ['text', 'wall', 'ring', 'icon'].includes(settings.obstacles) },
+  { kind: 'range', key: 'obsSize', label: 'Size', min: 0.02, max: 1, step: 0.01, format: pct, show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
+  { kind: 'range', key: 'obsAngle', label: 'Angle', min: -90, max: 90, step: 1, format: (v) => `${v}°`, show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
+  { kind: 'range', key: 'obsX', label: 'Position ←→', min: 0, max: 1, step: 0.01, format: pct, show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
+  { kind: 'range', key: 'obsY', label: 'Position ↑↓', min: 0, max: 1, step: 0.01, format: pct, show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
+  { kind: 'buttons', buttons: [['Move it on the field', () => placeObstacle()]], show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
+  { kind: 'range', key: 'obsSpin', label: 'Spin', min: -90, max: 90, step: 1, format: (v) => (v === 0 ? 'still' : `${v}°/s`), show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
+  { kind: 'range', key: 'obsDrift', label: 'Drift', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'still' : pct(v)), show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
   { kind: 'select', key: 'obsStyle', label: 'Look', options: OB_LOOKS, show: () => settings.obsShow },
   { kind: 'select', key: 'obsColour', label: 'Colour', options: OB_COLOURS, show: () => settings.obsShow },
   { kind: 'range', key: 'obsAlpha', label: 'Strength', min: 0.05, max: 1, step: 0.05, format: pct, show: () => settings.obsShow && !(settings.obsStyle === 'faint' && settings.obsColour === 'white') },
@@ -13615,6 +13720,7 @@ function musicVisuals(now: number) {
   const S = settings;
   const barSec = 240 / (L.bpm || 120);
   if (on && L.bar) musicBars++;
+  fractalStep(dt, on, L, barSec);
   const lightBg = (() => {
     const [r, g, b] = pal().bg;
     return r * 0.3 + g * 0.59 + b * 0.11 > 140;
@@ -15900,7 +16006,7 @@ const ESSENTIALS: Record<string, (keyof Settings)[]> = {
   transitions: ['morph', 'beatSnap'],
   look: ['render', 'mixStyles', 'count', 'size', 'trail', 'glow', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
   colour: ['palette', 'colorBy', 'customColors', 'palSat', 'palLight', 'palBg'],
-  shape: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'shapeSolid', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'drawOutline', 'shapeSpin', 'imageMode', 'imageRate', 'imageJump', 'shapeSize', 'homeStrength'],
+  shape: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'shapeSolid', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'drawOutline', 'shapeSpin', 'fracDepth', 'fracZoom', 'fracSplit', 'juliaShape', 'juliaBass', 'imageMode', 'imageRate', 'imageJump', 'shapeSize', 'homeStrength'],
   life: ['lifespan', 'emitter', 'launchSpeed'],
   particles: ['speed', 'friction', 'jitter'],
   forces: ['gravity', 'wind', 'windDir'],

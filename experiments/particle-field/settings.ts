@@ -18,7 +18,7 @@ export type MaskFx = 'none' | 'flames' | 'crown' | 'tears' | 'beard' | 'halo' | 
 // What an expression does: a moment (fires once as the expression starts),
 // "while held", or an amount that follows how strong the expression is.
 export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray' | 'stir';
-export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral' | 'fluid';
+export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral' | 'fluid' | 'fractal';
 export type Edges = 'wrap' | 'enter' | 'bounce';
 // Spawning: when a particle makes new ones.
 export type SpawnOn = 'none' | 'death' | 'hit' | 'trail' | 'beat';
@@ -83,6 +83,7 @@ export interface Settings {
   flowScale: number;
   flowSpeed: number;
   flowType: FlowType;
+  flowOctaves: number; // Fractal flow: 1 smooth … 6 turbulent
   flock: number;
   /** Crossfader position: 0 = scene A, 1 = scene B. */
   xfPos: number;
@@ -124,6 +125,11 @@ export interface Settings {
   shapeSeqSec: number;
   drawOutline: boolean;
   shapeSpin: number;
+  fracDepth: number; // 1 … 7, a fractal's levels
+  fracZoom: number; // 0 … 1, how fast a fractal zooms into itself
+  fracSplit: 'off' | 'drop' | '4bars'; // a shape splits into copies of itself
+  juliaShape: number; // 0 … 1, round the Julia sets
+  juliaBass: number; // 0 … 1, how much the bass changes it
   imageMode: 'auto' | 'subject' | 'person' | 'bright' | 'dark' | 'edges';
   imageRate: number;
   // A video shape's particles: travel to their new spots, or jump when far.
@@ -386,7 +392,7 @@ export interface Settings {
   viewFlipV: boolean;
   homeStrength: number;
   shapeCycle: number;
-  entrance: 'drift' | 'formed' | 'centre' | 'sweep' | 'rain' | 'edges' | 'scatter';
+  entrance: 'drift' | 'formed' | 'centre' | 'sweep' | 'rain' | 'edges' | 'hilbert' | 'scatter';
   entranceTime: number;
   emitter: Emitter;
   emitMode: EmitMode;
@@ -405,7 +411,8 @@ export interface Settings {
   wellRange: number;
   placeWell: PlaceWell;
   showWells: boolean;
-  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body';
+  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'body';
+  obsFractal: string;
   obsIcon: string;
   obsX: number;
   obsY: number;
@@ -627,7 +634,7 @@ export interface Settings {
   gfxLength: number;
   gfxWarp: number;
   gfxWarpBy: 'noise' | 'field';
-  gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom';
+  gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom' | 'fractal';
   gfxLensSize: number;
   gfxBend: number;
   gfxShock: number;
@@ -896,6 +903,11 @@ export const DEFAULTS: Settings = {
   shapeSeqSec: 4,
   drawOutline: false,
   shapeSpin: 0.3,
+  fracDepth: 3,
+  fracZoom: 0,
+  fracSplit: 'off',
+  juliaShape: 0.47,
+  juliaBass: 0.5,
   imageMode: 'auto',
   imageRate: 24,
   imageJump: 0,
@@ -1145,6 +1157,7 @@ export const DEFAULTS: Settings = {
   showWells: true,
   obstacles: 'none',
   obsIcon: 'heart',
+  obsFractal: 'f-sierpinski',
   obsCircles: '0.3,0.42;0.52,0.62;0.72,0.38',
   obsRadius: 70,
   obsText: 'FLOW',
@@ -1229,6 +1242,7 @@ export const DEFAULTS: Settings = {
   hitObstacles: false,
   flowScale: 0.004,
   flowSpeed: 0.2,
+  flowOctaves: 4,
   pointerMode: 'repel',
   click: 'gather',
   clickForce: 1,

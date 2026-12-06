@@ -109,6 +109,7 @@ Object.assign(RECIPES, {
   hypnotic: like('techno', { bpm: [124, 130], kits: ['minimal', 'techno'], bass: ['sub', 'deep', 'moog'], chordBars: [8] }),
   ebm: like('techno', { bpm: [116, 124], kits: ['punchy', 'linn', 'hard'], bass: ['synth', 'pulse', 'moog', 'fuzz'], bassPat: ['beat', 'pump'] }),
   darkpsy: like('psy', { bpm: [146, 152], kits: ['glitch', 'techno'], pad: ['dark', 'hollow', 'drone', 'cosmic'] }),
+  fractal: like('idm', { bpm: [118, 132], kits: ['glitch', 'minimal'] }),
   hitech: like('psy', { bpm: [175, 190], kits: ['glitch'] }),
   psydub: like('psy', { bpm: [84, 96], swing: [0, 0.15], kits: ['dub', 'lofi'], bass: ['sub', 'deep', 'round'], bassPat: ['beat', 'hold'] }),
   neuro: like('dnb', { bpm: [172, 176], kits: ['punchy', 'hard'], bass: ['growl', 'reese', 'wobble'], pad: ['dark', 'hollow', 'pwm'] }),

@@ -70,6 +70,7 @@ export const STYLES: Style[] = [
   { id: 'afro', name: 'Afro & Latin', beat: 'afro', vars: ['Bossa nova', 'Marimba party', 'Gamelan'] },
   { id: 'breaks', name: 'Funk', beat: 'breaks', vars: ['Fuzz garage', 'Arcade'] },
   { id: 'idm', name: 'IDM', beat: 'idm', vars: ['Scanner', 'Rain on glass'] },
+  { id: 'fractal', name: 'Fractal', beat: 'fractal', vars: ['Scanner', 'Rain on glass'] },
   { id: 'trance', name: 'Trance', beat: 'trance', vars: ['Trance'] },
   { id: 'triphop', name: 'Trip-hop', beat: 'triphop', vars: ['Trip-hop'] },
   { id: 'downtempo', name: 'Downtempo', beat: 'downtempo', vars: ['Downtempo', 'Chillwave', 'Trip-hop'] },
