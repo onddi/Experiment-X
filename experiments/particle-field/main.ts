@@ -11316,7 +11316,7 @@ type ControlBody =
   | { kind: 'mypals' }
   | { kind: 'heading'; label: string; tab: Tab }
   | { kind: 'range'; key: keyof Settings; label: string; min: number; max: number; step: number; format?: (v: number) => string; curve?: number }
-  | { kind: 'select'; key: keyof Settings; label: string; options: [string, string][]; font?: boolean }
+  | { kind: 'select'; key: keyof Settings; label: string; options: [string, string][]; font?: boolean; swatch?: boolean }
   | { kind: 'toggle'; key: keyof Settings; label: string }
   | { kind: 'choice'; key: keyof Settings; label: string; options: [string, string][] }
   | { kind: 'color'; key: keyof Settings; label: string }
@@ -11334,6 +11334,25 @@ const OB_FONT_OPTS = FONT_OPTS;
 // Palettes in vibe order (Warm, Cool, Neon …), each vibe in its listed order.
 // Grouped (warm, cool …), A–Z inside each group.
 const palKeys = () => (Object.keys(PALETTES) as (keyof typeof PALETTES)[]).sort((a, b) => PAL_GROUPS.indexOf((PALETTES[a] as PaletteDef).group ?? 'Warm') - PAL_GROUPS.indexOf((PALETTES[b] as PaletteDef).group ?? 'Warm') || PALETTES[a].label.localeCompare(PALETTES[b].label));
+// A palette's colours as a strip of blocks, its background as the frame:
+// shown beside each name in the Palette list and under the chosen one.
+// Custom uses the colours you picked.
+function palStrip(k: string): { strip: string; bg: string } | null {
+  const p = k === 'custom' ? null : (PALETTES as Record<string, PaletteDef>)[k];
+  const cols = p ? p.stops.map(([h, s, l]) => `hsl(${h} ${s}% ${l}%)`) : k === 'custom' ? settings.customColors.split(',').filter(Boolean) : [];
+  if (!cols.length) return null;
+  const n = cols.length;
+  const strip = `linear-gradient(90deg, ${cols.map((c, i) => `${c} ${((i / n) * 100).toFixed(2)}% ${(((i + 1) / n) * 100).toFixed(2)}%`).join(', ')})`;
+  return { strip, bg: p ? `rgb(${p.bg.join(' ')})` : settings.customBg };
+}
+function paintStrip(el: HTMLElement, k: string) {
+  const s = palStrip(k);
+  el.hidden = !s;
+  if (s) {
+    el.style.background = s.strip;
+    el.style.borderColor = s.bg;
+  }
+}
 // A–Z, for the Palette list.
 const palKeysAZ = () => (Object.keys(PALETTES) as (keyof typeof PALETTES)[]).sort((a, b) => PALETTES[a].label.localeCompare(PALETTES[b].label));
 // Palettes you made or generated and kept, on this device.
@@ -12457,7 +12476,7 @@ const CONTROLS: Control[] = [
 
   { kind: 'section', id: 'colour', label: 'Colour', tab: 'look', lock: ['palette', 'colorBy', 'customColors', 'customBg', 'palSat', 'palLight', 'palBg', 'skyMode', 'skyHaze'],
     summary: () => `${pal().label}, ${label(COLOR_BY, settings.colorBy)}` },
-  { kind: 'select', key: 'palette', label: 'Palette', options: [...palKeysAZ().map((k) => [k, PALETTES[k].label] as [string, string]), ['custom', 'Custom…']] },
+  { kind: 'select', key: 'palette', label: 'Palette', options: [...palKeysAZ().map((k) => [k, PALETTES[k].label] as [string, string]), ['custom', 'Custom…']], swatch: true },
   { kind: 'mypals' },
   { kind: 'colors', key: 'customColors', label: 'Colours (calm → hot)', show: () => settings.palette === 'custom' },
   { kind: 'color', key: 'customBg', label: 'Background', show: () => settings.palette === 'custom' },
@@ -22565,10 +22584,18 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
   out.addEventListener('dblclick', () => src.put(c.key, home()));
   // Tap the value for a list of every option.
   // Fonts: each choice in the list is shown in its own font, and so is the value.
+  // Palettes: each choice shows its colours, and so does the value.
   const fontPick = c.kind === 'select' && !!c.font;
-  out.addEventListener('click', () => choiceMenu(out, c.label, c.options, String(src.get(c.key)), (v) => src.put(c.key, v), fontPick ? fontStyle : undefined));
+  const swatch = c.kind === 'select' && !!c.swatch;
+  out.addEventListener('click', () => choiceMenu(out, c.label, c.options, String(src.get(c.key)), (v) => src.put(c.key, v), fontPick ? fontStyle : undefined, swatch ? paintStrip : undefined));
   const txt = document.createElement('i');
   out.prepend(txt);
+  const strip = document.createElement('s');
+  strip.className = 'pal-strip';
+  if (swatch) {
+    out.classList.add('has-strip');
+    out.append(strip);
+  }
   el.append(name, prev, out, next);
   return {
     el,
@@ -22578,6 +22605,7 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
         addFontCss();
         txt.style.cssText = fontStyle(String(src.get(c.key)));
       }
+      if (swatch) paintStrip(strip, String(src.get(c.key)));
       el.classList.toggle('moved', src.get(c.key) !== home());
     },
   };
@@ -25041,7 +25069,7 @@ addEventListener('scroll', (e) => {
   if (knobMenuEl?.classList.contains('choice-menu') && !knobMenuEl.contains(e.target as Node)) closeKnobMenu();
 }, true);
 // A setting's options as a list under its value (Studio and Deck rows).
-function choiceMenu(anchor: HTMLElement, label: string, options: [string, string][], cur: string, pick: (v: string) => void, styleOf?: (v: string) => string) {
+function choiceMenu(anchor: HTMLElement, label: string, options: [string, string][], cur: string, pick: (v: string) => void, styleOf?: (v: string) => string, stripOf?: (el: HTMLElement, v: string) => void) {
   closeKnobMenu();
   const m = document.createElement('div');
   m.className = 'knob-menu choice-menu';
@@ -25059,6 +25087,17 @@ function choiceMenu(anchor: HTMLElement, label: string, options: [string, string
       addFontCss();
       b.style.cssText = styleOf(v);
       b.classList.add('in-font');
+    }
+    if (stripOf) {
+      b.textContent = '';
+      const t = document.createElement('span');
+      t.textContent = text;
+      const st = document.createElement('s');
+      st.className = 'pal-strip';
+      st.setAttribute('aria-hidden', 'true');
+      stripOf(st, v);
+      b.append(t, st);
+      b.classList.add('with-strip');
     }
     if (v === cur) b.classList.add('on');
     b.addEventListener('click', () => {
