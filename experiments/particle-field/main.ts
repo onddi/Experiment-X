@@ -9386,7 +9386,7 @@ function gpuFrame(now: number) {
     bloom: S.gfxBloom * macro.bloom * (S.gfxBloomKick ? (music ? Math.min(1, gfxDrive[S.gfxLightBy === 'off' ? 'kick' : S.gfxLightBy] * 1.4 * S.gfxLightAmt) : 0.5 + 0.5 * Math.sin(t * 4)) : 1),
     spread: S.gfxSpread, split: S.gfxSplit, rays: S.gfxRays, raySmooth: S.gfxRaySmooth, flare: S.gfxFlare, tint: GFX_TINTS[S.gfxTint] ?? GFX_TINTS.white,
     feedback: S.gfxFeedback, zoom: S.gfxZoom, spin: S.gfxSpin, flow: S.gfxFlow, length: S.gfxLength, warp: S.gfxWarp, warpBy: S.gfxWarpBy,
-    lens: S.gfxLens, lensSize: S.gfxLensSize, bend: S.gfxBend, shock: S.gfxShock, slices: S.gfxSlices, lensMix: S.gfxLensMix, count: S.gfxCount,
+    lens: S.gfxLens, lensSize: S.gfxLensSize, bend: S.gfxBend, shock: S.gfxShock, slices: S.gfxSlices, lensMix: S.gfxLensMix, count: S.gfxCount, zoomDir: S.gfxZoomDir === 'out' ? -1 : 1,
     surface: S.gfxSurface, cell: S.gfxCell * (under.width / Math.max(1, w)), surfMix: S.gfxSurfMix,
     grade: S.gfxGrade, gradeAmt: S.gfxGradeAmt, gradeA: gA, gradeB: gB, grain: S.gfxGrain, vignette: S.gfxVignette,
     poster: S.gfxPoster, hue: gfxHue, invert: gfxInvertEnv,
@@ -9551,6 +9551,9 @@ let lensJolt = 0; // colour split kick, 1 → 0
 const lm = { t: 0, kick: 0, zoom: 0, turn: 0, turnDir: 1, tilesStep: 0, mirrorStep: 0, bars: 0, sidesUntil: 0,
   twirl: 0, wave: 0, fan: 0, burst: 0, glow: 0, ripples: [] as number[], nextRipple: 0 };
 const MIRROR_CYCLE = ['lr', 'tb', 'quad'] as const;
+/** Infinite zoom phase, 0..1: copies grow as it rises (zoom in); running it
+ * backwards shrinks them (zoom out). Wraps seamlessly either way. */
+const zoomPhase = (S: Settings) => (S.lensZoomDir === 'out' ? 1 - lm.zoom : lm.zoom);
 // Runs every frame before the kaleidoscope and the lens are drawn.
 function lensMusicTick(now: number) {
   const S = settings;
@@ -9562,6 +9565,7 @@ function lensMusicTick(now: number) {
   lm.kick = music && L.beat ? 1 : lm.kick * 0.85;
   lensJolt = lm.kick;
   // Infinite zoom: its own drift, surging forward on kicks and in a drop.
+  // Running the phase backwards (see zoomPhase) turns it into a zoom out.
   lm.zoom = (lm.zoom + dt * (S.lensZoom * 0.35 + m * (lm.kick * 1.4 + L.dropEnv * 1.5) * (S.lensZoom > 0 ? 1 : 0))) % 1;
   // Kaleidoscope: turns with the bass, kicked along by the kick; a drop
   // reverses it and adds two sides for two bars.
@@ -9719,13 +9723,14 @@ function lensFrameGL(now: number, pic: Target): Target {
         }
     });
   if (S.lensZoom > 0) {
+    const phase = zoomPhase(S);
     const zs: number[] = [];
     const rs: number[] = [];
     for (let k = 0; k < 9; k++) {
-      const z = Math.pow(0.6, k - lm.zoom);
+      const z = Math.pow(0.6, k - phase);
       if (z * cw < 4) break;
       zs.push(z);
-      rs.push((k - lm.zoom) * 0.08 * S.lensZoom);
+      rs.push((k - phase) * 0.08 * S.lensZoom);
     }
     const n = zs.length;
     while (zs.length < 9) zs.push(1), rs.push(0);
@@ -9978,11 +9983,11 @@ function lensFrame(now: number) {
       }
   }
 
-  // Infinite zoom: the frame inside itself, again and again, drifting inward.
+  // Infinite zoom: the frame inside itself, again and again, drifting in or out.
   if (S.lensZoom > 0) {
     const src = input();
     const s = 0.6;
-    const phase = lm.zoom;
+    const phase = zoomPhase(S);
     g.globalCompositeOperation = 'copy';
     g.fillStyle = bgCol;
     g.fillRect(0, 0, cw, ch);
@@ -12513,7 +12518,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxEchoSpread', label: 'Spread', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxEcho > 0 },
   { kind: 'section', id: 'gfxlens', label: 'Lenses', tab: 'fx',
     about: 'Bend the finished picture: glass lenses, a shockwave ring on each kick, kaleidoscope slices, a liquid wobble, a fisheye bulge, pixel sort (bright pixels drip down), a whirlpool, pinch or bulge under your finger, tilt-shift (a sharp band, the rest soft, like a miniature), or clean mirrors, repeated copies, an infinite zoom, a wave, a fan of turning wedges, or shattered shards.',
-    lock: ['gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxLensMix', 'gfxFollow', 'gfxCount'],
+    lock: ['gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxLensMix', 'gfxFollow', 'gfxCount', 'gfxZoomDir'],
     power: { on: () => settings.gfxLens !== 'off', off: { gfxLens: 'off' }, start: { gfxLens: 'glass' } },
     summary: () => GFX_LENSES.find(([k]) => k === settings.gfxLens)?.[1].toLowerCase() ?? 'off' },
   { kind: 'select', key: 'gfxLens', label: 'Lens', options: GFX_LENSES },
@@ -12525,11 +12530,12 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxShock', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['shock', 'liquid', 'fisheye', 'sort', 'twirl', 'pinch', 'bulge', 'tilt', 'wave', 'fan', 'shatter', 'zoom', 'fractal'].includes(settings.gfxLens) },
   { kind: 'note', text: 'A ring fires on each kick with music on, every two seconds without, and wherever you tap.', show: () => settings.gfxLens === 'shock' },
   { kind: 'note', text: 'Follows your finger or mouse, and drifts on its own when you’re not touching. Tilt-shift keeps the band at your finger’s height sharp.', show: () => ['twirl', 'pinch', 'bulge', 'tilt'].includes(settings.gfxLens) },
+  { kind: 'select', key: 'gfxZoomDir', label: 'Direction', options: [['in', 'In'], ['out', 'Out']], show: () => settings.gfxLens === 'zoom' },
   { kind: 'range', key: 'gfxSlices', label: 'Slices', min: 3, max: 12, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'kaleido' },
   { kind: 'range', key: 'gfxSlices', label: 'Copies', min: 4, max: 12, step: 2, format: (v) => `${v / 2} × ${v / 2}`, show: () => settings.gfxLens === 'repeat' },
   { kind: 'range', key: 'gfxLensMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxLens === 'kaleido' },
   { kind: 'section', id: 'lens', label: 'More lenses', tab: 'fx', about: 'Reshape the whole picture: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more.',
-    lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
+    lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensZoomDir', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
     power: { on: () => settings.audioKaleido > 0 || settings.audioKaleidoDrop || lensOn(),
       off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
     summary: () => [settings.audioKaleido > 0 ? `kaleidoscope ×${settings.audioKaleido}` : settings.audioKaleidoDrop ? 'kaleidoscope on drops' : '', settings.lensMirror !== 'off' ? 'mirror' : '', settings.lensTiles >= 2 ? `tiles ${settings.lensTiles}×${settings.lensTiles}` : '', settings.lensZoom > 0 ? 'infinite zoom' : '', settings.lensSplit > 0 ? 'colour split' : '', settings.lensGlitch > 0 ? 'glitch' : '', settings.lensDots > 0 ? 'LED dots' : '', ...LENS_MORE.filter(([k]) => settings[k] > 0).map(([, n]) => n.toLowerCase())].filter(Boolean).join(' · ') || 'off' },
@@ -12539,6 +12545,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'lensMirror', label: 'Mirror', options: [['off', 'Off'], ['lr', 'Left ↔ right'], ['tb', 'Top ↕ bottom'], ['quad', 'Four ways']], show: () => !gpuFx.ok || settings.lensMirror !== 'off' },
   { kind: 'range', key: 'lensTiles', label: 'Tiles', min: 0, max: 6, step: 1, format: (v) => (v < 2 ? 'off' : `${v} × ${v}`), show: () => !gpuFx.ok || settings.lensTiles >= 2 },
   { kind: 'range', key: 'lensZoom', label: 'Infinite zoom', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensZoom > 0 },
+  { kind: 'select', key: 'lensZoomDir', label: 'Direction', options: [['in', 'In'], ['out', 'Out']], show: () => settings.lensZoom > 0 },
   { kind: 'range', key: 'lensSplit', label: 'Colour split', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensSplit > 0 },
   { kind: 'range', key: 'lensGlitch', label: 'Glitch', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !gpuFx.ok || settings.lensGlitch > 0 },
   { kind: 'range', key: 'lensDots', label: 'LED dots', min: 0, max: 24, step: 1, format: (v) => (v === 0 ? 'off' : `${v}px`), show: () => !gpuFx.ok || settings.lensDots > 0 },
@@ -17170,7 +17177,7 @@ const LENS_GRID: MgGrid = {
           get: () => (settings.lensTiles < 2 ? 0 : settings.lensTiles / 6),
           put: (v) => set('lensTiles', v <= 0.05 ? 0 : Math.max(2, Math.round(v * 6))),
         },
-        mgRange('Infinite zoom', 'lensZoom', 1),
+        mgRange('Infinite zoom', 'lensZoom', 1, { fine: ['lensZoomDir'] }),
         mgRange('Colour split', 'lensSplit', 1),
         mgRange('Glitch', 'lensGlitch', 1),
         mgRange('LED dots', 'lensDots', 24),
@@ -17672,11 +17679,24 @@ function renderMixGrid(which: 'music' | 'camera' | 'lens') {
       menu.hidden = true;
       if (grid.chips) r.append(fx, bar);
       else r.append(name, fx, bar);
+      // A small ↻ on an effect that moves by itself (Moving settings).
+      const moveBadge = (c: HTMLElement, f: MgFlav) => {
+        if (!animMoving(f.keys)) return;
+        const t = document.createElement('small');
+        t.className = 'mg-src mg-moving';
+        t.textContent = '↻';
+        t.setAttribute('aria-label', 'moving');
+        c.title = `${c.title ? `${c.title}. ` : ''}Moving by itself (Moving settings). Remove stops it.`;
+        c.append(t);
+      };
       const chipName = (f: MgFlav) => {
         const pick = f.choice && f.get() > 0.02 ? f.choice.options.find(([o]) => o === f.choice!.get())?.[1] : '';
         return pick || f.label;
       };
-      const show = (f: MgFlav, _col: string, key: string) => openDetail(who, () => chipName(f), [f], key, () => f.put(0), menu, editFlow ? () => editFlow?.(ri, f, menu) : undefined);
+      const show = (f: MgFlav, _col: string, key: string) => openDetail(who, () => chipName(f), [f], key, () => {
+        animStop(f.keys);
+        f.put(0);
+      }, menu, editFlow ? () => editFlow?.(ri, f, menu) : undefined);
       rowShow[ri] = (f) => {
         const it = fixed.find((x) => x.f === f);
         if (!it) return;
@@ -17688,7 +17708,7 @@ function renderMixGrid(which: 'music' | 'camera' | 'lens') {
         const items = [...fixed, ...linked()].filter(({ f }) => X_NEEDS.get(f)?.() ?? true);
         const on = items.filter(({ f }) => f.get() > 0.02);
         if (grid.all) {
-          const next = 'A' + items.map(({ key, f }) => key + (f.get() > 0.02 ? '1' + flavSource(f) : '0') + chipName(f)).join('|') + (open ?? '');
+          const next = 'A' + items.map(({ key, f }) => key + (f.get() > 0.02 ? '1' + flavSource(f) + (animMoving(f.keys) ? 'm' : '') : '0') + chipName(f)).join('|') + (open ?? '');
           if (next !== sig && !r.classList.contains('swiping')) {
             sig = next;
             fx.innerHTML = '';
@@ -17710,6 +17730,7 @@ function renderMixGrid(which: 'music' | 'camera' | 'lens') {
                 t.textContent = 'you';
                 c.append(t);
               }
+              if (lit) moveBadge(c, f);
               if (lit) {
                 const opener = () => show(f, col, key);
                 mgGesture(c, r, bar, [f], () => `${who} › ${chipName(f)}`, opener, opener, redraw);
@@ -17728,7 +17749,7 @@ function renderMixGrid(which: 'music' | 'camera' | 'lens') {
           });
           return;
         }
-        const next = on.map(({ key, f }) => key + chipName(f)).join('|') + (open ?? '');
+        const next = on.map(({ key, f }) => key + chipName(f) + (animMoving(f.keys) ? 'm' : '')).join('|') + (open ?? '');
         if (next !== sig && !r.classList.contains('swiping')) {
           sig = next;
           fx.innerHTML = '';
@@ -17738,6 +17759,7 @@ function renderMixGrid(which: 'music' | 'camera' | 'lens') {
             c.className = 'mg-chip';
             c.classList.toggle('open', open === key);
             c.textContent = chipName(f);
+            moveBadge(c, f);
             const opener = () => show(f, col, key);
             mgGesture(c, r, bar, [f], () => `${who} › ${chipName(f)}`, opener, opener, redraw);
             fx.append(c);
@@ -17933,6 +17955,7 @@ function renderMixGrid(which: 'music' | 'camera' | 'lens') {
       detail.append(h);
       for (const k of fineKeys) detail.append(mgFine(k, dDraws));
     }
+    if (remove && fl.some((f) => animMoving(f.keys))) notes.add('This one moves by itself (Moving settings). Remove stops its movement too.');
     for (const n of notes) {
       const p = document.createElement('p');
       p.className = 'mg-note';
@@ -21778,10 +21801,44 @@ function moveTracks(): Record<string, Anim[]> {
   const tracks: Record<string, Anim[]> = {};
   for (const [id, amount] of movesOn()) {
     const def = MOVES.find((m) => m.id === id)!;
-    for (const [k, a] of Object.entries(moveAnims(def, amount, animUsable))) (tracks[k] ??= []).push(a);
+    for (const [k, a] of Object.entries(moveAnims(def, amount, moveUsable))) (tracks[k] ??= []).push(a);
   }
   moveCache = { sig: settings.moves, at: now, tracks };
   return tracks;
+}
+// Effects you removed while a move was playing on them: the move leaves them
+// off (it would otherwise switch them straight back on) until you turn them on.
+const moveHeld = new Set<string>();
+function moveUsable(k: string) {
+  if (moveHeld.has(k)) {
+    const c = rangeCtl(k);
+    if (!c || num(k as keyof Settings) > c.min) moveHeld.delete(k);
+    else return false;
+  }
+  return animUsable(k);
+}
+/** Is any of these settings moving by itself: its own swing or keyframes, or a move? */
+function animMoving(keys: readonly string[] = []) {
+  const m = animMap();
+  const mv = moveTracks();
+  return keys.some((k) => m[k] || mv[k]);
+}
+/** Removing an effect also stops what moves it, or the animation keeps adding
+ * on top of 0 and the effect switches itself back on. */
+function animStop(keys: readonly string[] = []) {
+  const m = animMap();
+  const own = keys.filter((k) => m[k]);
+  if (own.length) {
+    const next = { ...m };
+    for (const k of own) delete next[k];
+    set('anim', formatAnim(next) as never);
+  }
+  for (const k of keys) {
+    moveHeld.add(k);
+    delete animBase[k];
+    delete animWrote[k];
+  }
+  moveCache = { ...moveCache, at: -Infinity };
 }
 const moveName = (id: string) => MOVES.find((m) => m.id === id)?.name ?? id;
 let moveGroup: MoveGroup = 'beat';

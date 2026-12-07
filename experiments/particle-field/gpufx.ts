@@ -8,7 +8,7 @@ export type GpuFxParams = {
   bloom: number; spread: number; split: number; rays: number; /** 0 keeps the rings, 1 fills them into a smooth beam. */ raySmooth: number; flare: number; tint: [number, number, number];
   feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
   lens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom' | 'fractal';
-  lensSize: number; bend: number; shock: number; slices: number; lensMix: number; count: number;
+  lensSize: number; bend: number; shock: number; slices: number; lensMix: number; count: number; /** Infinite zoom: 1 travels in, -1 out. */ zoomDir: number;
   surface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut'; cell: number; surfMix: number;
   grade: 'off' | 'sunset' | 'ocean' | 'acid' | 'mono' | 'scene'; gradeAmt: number; gradeA: [number, number, number]; gradeB: [number, number, number];
   grain: number; vignette: number; poster: number; hue: number; invert: number;
@@ -124,6 +124,7 @@ void main(){
 const FS_MAIN = COMMON + `
 uniform sampler2D uSrc, uGlyph, uE0, uE1, uE2, uE3, uE4, uE5;
 uniform int uLens, uSurf, uGrade, uCount, uEcho;
+uniform float uZoomDir;
 uniform float uBloom, uSpread, uSplit, uRays, uRaySmooth, uFlare, uSize, uBend, uShock, uSlices, uLensMix, uCell, uSurfMix, uGradeAmt, uGrain, uVig;
 uniform float uPoster, uHue, uInvert, uDisp, uHaze, uEchoSpread, uGlitch, uBlock, uSeed;
 uniform float uKick, uKickL, uKickS, uKickF;
@@ -236,10 +237,11 @@ vec2 warp(vec2 uv, int lens, out vec2 fringe, out float rim){
     if (floor(q * grid) != c) return vec2(-9.);
     return q;
   }
-  // Infinite zoom: copies inside copies, falling forever toward the middle.
+  // Infinite zoom: copies inside copies, travelling forever in toward the
+  // middle (uZoomDir 1) or out from it (-1).
   if (lens == 18) {
     vec2 p = uv - .5; p.x *= asp(); float r = max(length(p), 1e-4), k = log(1. / .6), R = .5 * min(asp(), 1.);
-    float l = log(r / R) / k + uT * (.15 + uShock * .35) + uKickL * .3;
+    float l = log(r / R) / k - uZoomDir * (uT * (.15 + uShock * .35) + uKickL * .3);
     float f = fract(l), lv = floor(l), a = lv * .08 * uShock;
     p = p / r * R * exp((f - 1.) * k);
     float co = cos(a), si = sin(a); p = mat2(co, si, -si, co) * p;
@@ -1189,6 +1191,7 @@ export class GpuFx {
     gl.uniform1f(u('main.uSize'), P.lensSize);
     gl.uniform1f(u('main.uBend'), P.bend);
     gl.uniform1f(u('main.uShock'), P.shock);
+    gl.uniform1f(u('main.uZoomDir'), P.zoomDir);
     gl.uniform1f(u('main.uSlices'), P.slices);
     gl.uniform1f(u('main.uCell'), Math.max(2, P.cell));
     gl.uniform1f(u('main.uKick'), F.kick);

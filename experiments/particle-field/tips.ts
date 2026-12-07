@@ -119,7 +119,8 @@ export const TIPS: Record<string, string> = {
   audioKaleidoDrop: 'Turns the kaleidoscope on for two bars at every drop.',
   lensMirror: 'Mirrors the picture across the middle.',
   lensTiles: 'Repeats the picture in tiles.',
-  lensZoom: 'An endless zoom into the picture.',
+  lensZoom: 'An endless zoom through copies of the picture.',
+  lensZoomDir: 'Which way the infinite zoom travels: in toward the middle, or out from it.',
   lensSplit: 'Splits the colour channels apart, like a misaligned print.',
   lensGlitch: 'Digital glitches: shifted slices and broken lines.',
   lensDots: 'Shows the picture as a grid of LED dots.',
@@ -382,8 +383,8 @@ export const LENSES: [id: string, label: string, keys: string[]][] = [
   ['amount', 'Amount', ['count', 'lifespan', 'emitter', 'emitMode', 'emitRate', 'burstEvery', 'burstSize', 'renew', 'densityMode', 'maskShare']],
   ['movement', 'Movement', ['speed', 'friction', 'jitter', 'flow', 'flowType', 'flowScale', 'flowSpeed', 'gravity', 'wind', 'windDir', 'flock', 'flockAlign', 'flockCohesion', 'flockSep', 'flockRange', 'space', 'spaceDist', 'predators', 'predLook', 'predChase', 'predCatch', 'predSpeed', 'predFear', 'edges', 'hitWalls', 'hitDo', 'hitBounce', 'hitFriction', 'hitFloor', 'hitObstacles', 'spawnOn', 'spawnCount', 'spawnSpeed', 'spawnLife', 'launchSpeed', 'launchDir', 'launchSpread', 'audioSpeed', 'audioFlow', 'audioSway', 'audioEnergyShake', 'audioStutter', 'audioGravFlip', 'audioFlowSpeed']],
   ['shape', 'Shape', ['shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'shapeSize', 'shapeX', 'shapeY', 'shapeAngle', 'shapeTilt', 'shapeFacing', 'shapeSpin', 'shapeSeq', 'shapeCycle', 'drawOutline', 'entrance', 'entranceTime', 'homeStrength', 'obstacles', 'obsText', 'emitX', 'emitY', 'emitSize', 'audioWordPulse', 'audioLetterHop', 'audioEnergyWords', 'audioBuildScatter']],
-  ['view', 'View', ['audioKaleido', 'lensMirror', 'lensTiles', 'lensZoom', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'depth', 'depthParallax', 'audioCam', 'audioBassZoom', 'audioSpin', 'audioPan', 'audioRoll', 'audioDolly', 'audioCuts', 'audioFlip', 'viewZoom', 'viewRot']],
-  ['fx', 'FX', ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxSurface', 'gfxCell', 'gfxKick', 'gfxRays', 'gfxRaySmooth', 'gfxLensMix', 'gfxFollow', 'gfxCount', 'gfxSurfMix', 'gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxFlare', 'gfxTint', 'gfxBloomKick', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxDisplace', 'gfxHaze', 'gfxEcho', 'gfxEchoDelay', 'gfxEchoSpread', 'gfxGlitch', 'gfxGlitchOn', 'gfxGlitchBlock', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt']],
+  ['view', 'View', ['audioKaleido', 'lensMirror', 'lensTiles', 'lensZoom', 'lensZoomDir', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'depth', 'depthParallax', 'audioCam', 'audioBassZoom', 'audioSpin', 'audioPan', 'audioRoll', 'audioDolly', 'audioCuts', 'audioFlip', 'viewZoom', 'viewRot']],
+  ['fx', 'FX', ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxSurface', 'gfxCell', 'gfxKick', 'gfxRays', 'gfxRaySmooth', 'gfxLensMix', 'gfxFollow', 'gfxCount', 'gfxZoomDir', 'gfxSurfMix', 'gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxFlare', 'gfxTint', 'gfxBloomKick', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxDisplace', 'gfxHaze', 'gfxEcho', 'gfxEchoDelay', 'gfxEchoSpread', 'gfxGlitch', 'gfxGlitchOn', 'gfxGlitchBlock', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt']],
   ['music', 'Music', ['audioIntensity', 'audioKick', 'audioPulse', 'audioBeat', 'audioSnare', 'audioHats', 'audioHits', 'audioSub', 'audioDrop', 'audioDropBuild', 'audioBands', 'audioHue', 'audioBright', 'audioCam', 'audioSpin', 'audioTunnel', 'audioSway', 'audioWordsOn', 'audioSpeed', 'audioFlow', 'audioBassThrob', 'audioTrailEnergy']],
 ];
 TIPS.hueShift = 'Turns every colour round the colour wheel. Animate it for colour cycles.';
@@ -534,6 +535,7 @@ Object.assign(TIPS, {
   gfxLens: 'A lens over the picture: glass, shock wave, kaleidoscope, fisheye, whirlpool, tilt-shift, mirror, repeat, infinite zoom, wave, fan, shatter and more.',
   gfxLensSize: 'How big the lens is.',
   gfxBend: 'How strongly the lens bends the picture.',
+  gfxZoomDir: 'Which way the infinite zoom lens travels: in toward the middle, or out from it.',
   gfxFollow: 'Where the lens goes: under your finger, wandering, or circling the middle.',
   gfxCount: 'How many glass lenses float over the picture.',
   gfxShock: 'How strong the shock wave ripple is.',

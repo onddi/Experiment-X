@@ -606,6 +606,8 @@ export interface Settings {
   lensMirror: 'off' | 'lr' | 'tb' | 'quad';
   lensTiles: number;
   lensZoom: number;
+  /** Which way the infinite zoom travels. */
+  lensZoomDir: 'in' | 'out';
   lensSplit: number;
   lensGlitch: number;
   lensDots: number;
@@ -644,6 +646,8 @@ export interface Settings {
   gfxLensMix: number;
   gfxFollow: 'finger' | 'wander' | 'centre';
   gfxCount: number;
+  /** Which way the FX infinite zoom lens travels. */
+  gfxZoomDir: 'in' | 'out';
   gfxSurface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut';
   gfxCell: number;
   gfxSurfMix: number;
@@ -1345,6 +1349,7 @@ export const DEFAULTS: Settings = {
   lensMirror: 'off',
   lensTiles: 0,
   lensZoom: 0,
+  lensZoomDir: 'in',
   lensSplit: 0,
   lensGlitch: 0,
   lensDots: 0,
@@ -1381,6 +1386,7 @@ export const DEFAULTS: Settings = {
   gfxLensMix: 1,
   gfxFollow: 'finger',
   gfxCount: 1,
+  gfxZoomDir: 'in',
   gfxSurface: 'off',
   skyMode: 'off',
   partMaterial: 'off',
