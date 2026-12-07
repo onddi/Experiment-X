@@ -1433,6 +1433,7 @@ if (import.meta.env.DEV)
       changed(new Set(Object.keys(p) as (keyof Settings)[]));
       refresh();
     },
+    open: (id: string) => openSection(id),
     path: () => ({ n, resident: gpuSim.resident, gpu: simElig, fluidGl, grid: gpuSim.fluidGrid }),
     spread: () => {
       const used = new Set<number>();
@@ -2868,6 +2869,8 @@ const plifePairLabel = (p: number) => {
   const q = Math.max(0, Math.min(k * k - 1, Math.round(p)));
   return `${KIND_NAMES[Math.floor(q / k)]} → ${KIND_NAMES[q % k]}`;
 };
+// The Pull slider starts on the chosen pair's rule.
+settings.plifePull = plifeRules()[plifePairIdx()];
 // The settings as the step uses them (shared with the GPU's swarm pass).
 function pairRules(): PairRules | null {
   const S = settings;
@@ -16486,7 +16489,7 @@ function changed(keys: Set<keyof Settings>, morphing = false) {
     m[plifePairIdx()] = Math.round(settings.plifePull * 100) / 100;
     settings.plifeRules = m.join(',');
     save();
-  } else if (keys.has('plifePair') || keys.has('plifeKinds') || keys.has('plifeRules')) {
+  } else if (keys.has('plifePair') || keys.has('plifeKinds') || keys.has('plifeRules') || keys.has('plife')) {
     const v = plifeRules()[plifePairIdx()];
     if (settings.plifePull !== v) {
       settings.plifePull = v;
