@@ -806,6 +806,7 @@ uniform float uFl, uSp, uFr2, uSd, uAlign, uCoh, uSep;
 uniform float uLife, uReach, uWater, uWh, uThick;
 uniform int uKinds;
 uniform float uRules[${PLIFE_MAX * PLIFE_MAX}];
+int ring9(int k){ return k == 0 ? 0 : k == 1 ? 1 : k == 2 ? 2 : k == 3 ? 5 : k == 4 ? 8 : k == 5 ? 7 : k == 6 ? 6 : 3; }
 void main(){
   ivec2 ip = ivec2(gl_FragCoord.xy);
   int i = ip.y * uSide + ip.x;
@@ -819,11 +820,14 @@ void main(){
   int cnt = 0, lc = 0, wc = 0, ki = i % uKinds;
   vec2 av = vec2(0.), m = vec2(0.), sp = vec2(0.), r = vec2(0.), lf = vec2(0.);
   float rho = 0., rhoN = 0.;
-  for (int oy = -1; oy <= 1; oy++) {
-    int yy = cy + oy;
+  // With particle life or water: own cell first, then round the ring from a different place each (see swarmForces()).
+  int rot = uLife > 0. || uWater > 0. ? i % 8 : -1;
+  for (int c9 = 0; c9 < 9; c9++) {
+    int o9 = rot < 0 ? c9 : c9 == 0 ? 4 : ring9((c9 - 1 + rot) % 8);
+    int yy = cy + o9 / 3 - 1;
     if (yy < 0 || yy >= uRows) continue;
-    for (int ox = -1; ox <= 1; ox++) {
-      int xx = cx + ox;
+    {
+      int xx = cx + o9 % 3 - 1;
       if (xx < 0 || xx >= uCols) continue;
       int c = yy * uCols + xx;
       vec2 se = texelFetch(uSpan, ivec2(c % uSW, c / uSW), 0).xy;
@@ -876,11 +880,12 @@ void main(){
     float Pr = (rho - ${WATER_REST}) * ${WATER_K}, PN = rhoN * ${WATER_KN};
     vec2 wv = vec2(0.);
     int k2 = 0;
-    for (int oy = -1; oy <= 1; oy++) {
-      int yy = cy + oy;
+    for (int c9 = 0; c9 < 9; c9++) {
+      int o9 = c9 == 0 ? 4 : ring9((c9 - 1 + rot) % 8);
+      int yy = cy + o9 / 3 - 1;
       if (yy < 0 || yy >= uRows) continue;
-      for (int ox = -1; ox <= 1; ox++) {
-        int xx = cx + ox;
+      {
+        int xx = cx + o9 % 3 - 1;
         if (xx < 0 || xx >= uCols) continue;
         int c = yy * uCols + xx;
         vec2 se = texelFetch(uSpan, ivec2(c % uSW, c / uSW), 0).xy;

@@ -2816,6 +2816,8 @@ function simLand() {
 // checking at most SWARM_K neighbours each, so the cost stays linear.
 
 const SWARM_K = 14;
+// The eight cells round a particle's own (cell 4 of 0..8, row by row), in a ring.
+const RING9 = [0, 1, 2, 5, 8, 7, 6, 3];
 let sHead = new Int32Array(0);
 let sNext = new Int32Array(0);
 let swx = new Float32Array(0); // swarm acceleration, worked out before the move
@@ -2963,11 +2965,16 @@ function swarmForces() {
     const ki = i % K;
     const flDone = () => !(fl > 0 || sp > 0) || cnt >= SWARM_K;
     const prDone = () => !pr || ((life <= 0 || lc >= PAIR_K) && (water <= 0 || wc >= PAIR_K));
-    for (let oy2 = -1; oy2 <= 1 && !(flDone() && prDone()); oy2++) {
-      const yy = cy + oy2;
+    // With particle life or water, the nine cells are walked from its own
+    // outwards, starting each one round the ring at a different place, so
+    // when the neighbours run out (PAIR_K) no side is favoured across the crowd.
+    const rot = pr ? i % 8 : -1;
+    for (let c9 = 0; c9 < 9 && !(flDone() && prDone()); c9++) {
+      const o9 = rot < 0 ? c9 : c9 === 0 ? 4 : RING9[(c9 - 1 + rot) % 8];
+      const yy = cy + ((o9 / 3) | 0) - 1;
       if (yy < 0 || yy >= rows) continue;
-      for (let ox2 = -1; ox2 <= 1 && !(flDone() && prDone()); ox2++) {
-        const xx = cx + ox2;
+      {
+        const xx = cx + (o9 % 3) - 1;
         if (xx < 0 || xx >= cols) continue;
         for (let j = sHead[yy * cols + xx]; j >= 0 && !(flDone() && prDone()); j = sNext[j]) {
           if (j === i) continue;
@@ -3033,11 +3040,12 @@ function swarmForces() {
       const P = (rho - WATER_REST) * WATER_K;
       const PN = rhoN * WATER_KN;
       let k2 = 0;
-      for (let oy2 = -1; oy2 <= 1 && k2 < wc; oy2++) {
-        const yy = cy + oy2;
+      for (let c9 = 0; c9 < 9 && k2 < wc; c9++) {
+        const o9 = c9 === 0 ? 4 : RING9[(c9 - 1 + rot) % 8];
+        const yy = cy + ((o9 / 3) | 0) - 1;
         if (yy < 0 || yy >= rows) continue;
-        for (let ox2 = -1; ox2 <= 1 && k2 < wc; ox2++) {
-          const xx = cx + ox2;
+        {
+          const xx = cx + (o9 % 3) - 1;
           if (xx < 0 || xx >= cols) continue;
           for (let j = sHead[yy * cols + xx]; j >= 0 && k2 < wc; j = sNext[j]) {
             if (j === i) continue;
