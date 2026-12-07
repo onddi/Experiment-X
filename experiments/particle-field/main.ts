@@ -305,7 +305,7 @@ function resNote(ms: number) {
 }
 let lastLight = false;
 const RES_EMIT: Record<string, number> = { none: 0, point: 1, pointer: 2, line: 3, circle: 4, ring: 5, edges: 6 };
-const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles']);
+const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles', 'marbles']);
 const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12 };
 // Surfaces built from a grid the particles add themselves to (in any order),
 // not from each particle: splatted on the GPU, and only the grid comes back.
@@ -317,7 +317,8 @@ function resLook() {
   const S = settings;
   if (!glr || !glOnly) return false;
   if (resSurface()) return !facingOn && (S.colorBy in RES_COLOR || (S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image')));
-  if (!RES_STYLES.has(S.render) || !S.glow || lastLight) return false;
+  // Marbles are solid lit spheres: drawn in any order they look the same, glow or not.
+  if (!RES_STYLES.has(S.render) || (!S.glow && S.render !== 'marbles') || lastLight) return false;
   if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
   if (S.render === 'bubbles' && S.lifespan > 0) return false;
   if (lightOn) return false;
@@ -395,9 +396,10 @@ function resDraw(s: number) {
   const st = settings.render as SpriteStyle | 'dots';
   const dots = st === 'dots';
   const sprite = dots ? null : SPRITES[st];
-  const kind = dots ? 2 : FLICKER.has(st) ? 1 : 0;
+  const sphere = st === 'marbles';
+  const kind = dots ? 2 : sphere ? 3 : FLICKER.has(st) ? 1 : 0;
   const full: HTMLCanvasElement[] = [];
-  for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : spriteFor(st as SpriteStyle, k));
+  for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : sphere ? glSprite('disc', k) : spriteFor(st as SpriteStyle, k));
   let core = full;
   let halo = full;
   let splitPx = 0;
@@ -434,7 +436,7 @@ function resDraw(s: number) {
     ...showResU(),
   };
   const tex = gpuSim.tex();
-  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2, full, core, halo, f });
+  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2 | 3, full, core, halo, f });
   if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f });
 }
 // What both resident drawings need: the fade, the colour and where it's drawn.
@@ -2327,16 +2329,16 @@ function step(dt: number) {
         // Pitches: moved when its own pitch comes in.
         const e = pitchAt(pitchPos(i, px[i], py[i])) * pitchK;
         if (e > 0.003) {
-          if (pitchMove === 0) ay -= e * 1.6;
+          if (pitchMove === 0) ay -= e * 0.4;
           else if (pitchMove === 1) {
             const dx = px[i] - cxW;
             const dy = py[i] - cyH;
             const d = Math.hypot(dx, dy) + 1;
-            ax += (dx / d) * e * 1.6;
-            ay += (dy / d) * e * 1.6;
+            ax += (dx / d) * e * 0.4;
+            ay += (dy / d) * e * 0.4;
           } else {
-            ax += (Math.random() - 0.5) * e * 4;
-            ay += (Math.random() - 0.5) * e * 4;
+            ax += (Math.random() - 0.5) * e * 1.5;
+            ay += (Math.random() - 0.5) * e * 1.5;
           }
         }
       }
@@ -9543,6 +9545,8 @@ function skyParams(): Pick<GpuFxParams, 'sky' | 'skyA' | 'skyB' | 'bgC' | 'horiz
 }
 // Light and material (Look › Light & material): FX shading over the particles.
 const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap', 'pearl', 'velvet', 'ceramic', 'ice', 'mix'];
+// Marbles' own shading for each material (webgl.ts FS sphMat).
+const SPHERE_MATS: Record<string, number> = { gloss: 0, metal: 1, glass: 2, pearl: 3, velvet: 4, ceramic: 5, ice: 6, matte: 7, soap: 8, mix: 9 };
 // Light colours (Light colour and the second light's colour).
 let maskSig = '';
 let lightNoteT = 0;
@@ -10855,7 +10859,7 @@ function draw() {
     const lc = lit ? LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white : LIGHT_TINTS.white;
     glr.setLight(lp[0] * w, (1 - lp[1]) * h, lc[0], lc[1], lc[2]);
     // Chrome and glass marbles reflect the sky when one is on, else a pale studio sky over a dark floor.
-    const sm = !lit ? 0 : settings.partMaterial === 'metal' ? 1 : settings.partMaterial === 'glass' || settings.partMaterial === 'ice' ? 2 : 0;
+    const sm = !lit ? 0 : SPHERE_MATS[settings.partMaterial] ?? 0;
     if (sm) {
       const sp = skyParams();
       glr.setSphere(sm, sp.sky === 1 ? sp.skyA : [0.85, 0.88, 0.95], sp.sky === 1 ? sp.skyB : [0.12, 0.11, 0.1]);

@@ -306,9 +306,9 @@ bool simMove(int i, inout vec2 p, inout vec2 v, vec4 A, vec4 B, inout uint st, i
   if (uPitK > 0.) {
     float e = pitchAt(pitchPos(i, p)) * uPitK;
     if (e > .003) {
-      if (uPitMove == 0) a.y -= e * 1.6;
-      else if (uPitMove == 1) { vec2 d = p - c; a += d / (length(d) + 1.) * e * 1.6; }
-      else a += (vec2(rnd(st), rnd(st)) - .5) * e * 4.;
+      if (uPitMove == 0) a.y -= e * .4;
+      else if (uPitMove == 1) { vec2 d = p - c; a += d / (length(d) + 1.) * e * .4; }
+      else a += (vec2(rnd(st), rnd(st)) - .5) * e * 1.5;
     }
   }
   if (uHomeK > 0. && homed) {
