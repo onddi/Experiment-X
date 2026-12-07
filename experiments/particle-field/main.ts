@@ -5,7 +5,7 @@ import { fillPattern, FILL_PATTERNS, PATTERN_FORM, PATTERN_VARY, patternArms, is
 import './style.css';
 import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
 import { xframe } from './xframe.ts';
-import { GLYPH_SETS, PALETTES, PAL_GROUPS, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type Settings, type PaletteDef } from './settings.ts';
+import { GLYPH_SETS, PALETTES, PAL_GROUPS, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type GlyphSet, type Settings, type PaletteDef } from './settings.ts';
 import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, geoPoint, GEO_SPINS, solidPoint, setModel, modelClips, poseModel, hasModel, MODEL_SOLIDS, setTextSolid, textNormal } from './shapes.ts';
 import { setFractal, juliaC, splitPoint, hilbertXY, fractalHasDepth, fractalZooms, FRACTAL_ICONS } from './fractals.ts';
 import { modelFromFile, gltfModel, decodeFrames, sliceSheet, detectGrid, keyBackground, butterflySheet } from './media.ts';
@@ -7249,14 +7249,36 @@ function glyphFontCss(px: number) {
 }
 let glyphChars: string[] = [];
 
+// The sets in use: the main one first, then any mixed in.
+function glyphSetsInUse(): GlyphSet[] {
+  const all = [settings.glyphSet, ...settings.glyphMix.split(',')];
+  return [...new Set(all)].filter((k): k is GlyphSet => k === 'custom' || k in GLYPH_SETS);
+}
+// Where each set sits in glyphChars, so a random pick can give every set an equal share.
+let glyphSpans: [number, number][] = [];
+
 function buildGlyphs() {
-  const src = settings.glyphSet === 'custom' ? settings.glyphText || '?' : GLYPH_SETS[settings.glyphSet]?.chars ?? '?';
-  // Array.from keeps multi-byte characters (and emoji) whole.
-  glyphChars = Array.from(src).filter((c) => settings.glyphSet !== 'custom' || c.trim() !== '' || src.trim() === '');
-  // Zodiac signs, ⚡ and ☔ show as colour emoji on phones by default; the text-style
-  // selector keeps them as plain glyphs that take the particle's colour.
-  if (settings.glyphSet !== 'custom') glyphChars = glyphChars.map((c) => (/\p{Emoji_Presentation}/u.test(c) ? c + '\uFE0E' : c));
-  if (!glyphChars.length) glyphChars = ['?'];
+  glyphChars = [];
+  glyphSpans = [];
+  for (const set of glyphSetsInUse()) {
+    let chars: string[];
+    if (set === 'custom') {
+      const src = settings.glyphText || '?';
+      // Array.from keeps multi-byte characters (and emoji) whole.
+      chars = Array.from(src).filter((c) => c.trim() !== '' || src.trim() === '');
+    } else {
+      // Zodiac signs, ⚡ and ☔ show as colour emoji on phones by default; the text-style
+      // selector keeps them as plain glyphs that take the particle's colour.
+      chars = Array.from(GLYPH_SETS[set].chars as string).map((c) => (/\p{Emoji_Presentation}/u.test(c) ? c + '\uFE0E' : c));
+    }
+    if (!chars.length) continue;
+    glyphSpans.push([glyphChars.length, chars.length]);
+    glyphChars.push(...chars);
+  }
+  if (!glyphChars.length) {
+    glyphChars = ['?'];
+    glyphSpans = [[0, 1]];
+  }
 }
 
 // Called once per frame: glyph changes over time.
@@ -7297,8 +7319,12 @@ function glyphFor(i: number) {
     case 'sequence':
       g = i % L;
       break;
-    default:
-      g = (gl[i] * L) | 0;
+    default: {
+      // Pick a set first, then a character in it: Binary mixed with Katakana still gets half the particles.
+      const f = gl[i] * glyphSpans.length;
+      const [start, len] = glyphSpans[f | 0];
+      g = start + (((f % 1) * len) | 0);
+    }
   }
   return glyphChars[g];
 }
@@ -11326,7 +11352,8 @@ type ControlBody =
   | { kind: 'choice'; key: keyof Settings; label: string; options: [string, string][] }
   | { kind: 'color'; key: keyof Settings; label: string }
   | { kind: 'colors'; key: keyof Settings; label: string }
-  | { kind: 'multi'; key: keyof Settings; label: string; options: [string, string][] }
+  // none: every chip may be off. skip: the value whose chip is hidden (shown by another control).
+  | { kind: 'multi'; key: keyof Settings; label: string; options: [string, string][]; none?: boolean; skip?: () => string }
   | { kind: 'text'; key: keyof Settings; label: string; placeholder?: string }
   | { kind: 'buttons'; buttons: [string, () => void][]; active?: (text: string) => boolean; limit?: number }
   | { kind: 'icons'; buttons: [string, string, () => void, string?, Tab?][] }
@@ -12150,6 +12177,7 @@ function listenSummary() {
 const ft = () => true;
 const kickWave = () => settings.audioKick === 'wave' || settings.audioKick === 'both';
 
+const GLYPH_OPTS: [string, string][] = [...Object.entries(GLYPH_SETS).map(([k, g]) => [k, g.label] as [string, string]), ['custom', 'Your own text']];
 const isGlyphs = () => settings.render === 'glyphs' || (settings.render === 'mixed' && settings.mixStyles.split(',').includes('glyphs'));
 const hasFlow = () => settings.flow > 0;
 const hasEmitter = () => settings.emitter !== 'none';
@@ -12438,7 +12466,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Hold 1–8 and scroll, swipe or move the mouse to turn knob A–H. Tap the key alone to open its slider.', show: () => settings.numberKeys === 'knobs' },
 
   { kind: 'section', id: 'look', label: 'Style', tab: 'look',
-    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphMix', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
     summary: () => `${label(RENDERS, settings.render)}, ${settings.count.toLocaleString()}` },
   { kind: 'select', key: 'render', label: 'Style', options: RENDERS },
   { kind: 'multi', key: 'mixStyles', label: 'Mix of', options: MIXABLE, show: () => settings.render === 'mixed' },
@@ -12469,8 +12497,9 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'ribbonLen', label: 'Ribbon length', min: 4, max: 40, step: 1, format: (v) => `${v} steps`, show: () => usesRibbons() },
   { kind: 'note', text: 'Ribbons draw their own trails, so they look cleanest with Trails near 0.', show: () => usesRibbons() && settings.trail > 0.3 },
   { kind: 'more', label: 'More style' },
-  { kind: 'select', key: 'glyphSet', label: 'Characters', options: [...Object.entries(GLYPH_SETS).map(([k, g]) => [k, g.label] as [string, string]), ['custom', 'Your own text']], show: isGlyphs },
-  { kind: 'text', key: 'glyphText', label: 'Text', placeholder: 'Type characters or a word', show: () => isGlyphs() && settings.glyphSet === 'custom' },
+  { kind: 'select', key: 'glyphSet', label: 'Characters', options: GLYPH_OPTS, show: isGlyphs },
+  { kind: 'multi', key: 'glyphMix', label: 'Mix in', options: GLYPH_OPTS, none: true, skip: () => settings.glyphSet, show: isGlyphs },
+  { kind: 'text', key: 'glyphText', label: 'Text', placeholder: 'Type characters or a word', show: () => isGlyphs() && glyphSetsInUse().includes('custom') },
   { kind: 'range', key: 'sizeVar', label: 'Size variety', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'all same' : pct(v)) },
   { kind: 'select', key: 'glyphPick', label: 'Each particle shows', options: [['random', 'A random glyph'], ['speed', 'By speed'], ['heading', 'By direction'], ['size', 'By size'], ['sequence', 'In order (spells it)']], show: isGlyphs },
   { kind: 'select', key: 'glyphChange', label: 'Glyphs change', options: [['fixed', 'Never'], ['flicker', 'Flicker'], ['beat', 'On the beat']], show: () => isGlyphs() && (settings.glyphPick === 'random') },
@@ -13636,7 +13665,7 @@ function morphTo(target: Settings, morphSec = settings.morph) {
   // New attractor points or obstacles: their pull grows over the morph.
   if ((['wells', 'obstacles', 'obsCircles', 'obsText'] as const).some((k) => instant.has(k)) && (T.wells || T.obstacles !== 'none')) forceIn = { start: now, dur };
   // Styles and modes can't glide, so the old picture fades out over the new.
-  if ((['render', 'mixStyles', 'glyphSet', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter'] as const).some((k) => instant.has(k))) pictureFade(Math.min(2.5, Math.max(0.6, morphSec * 0.4)));
+  if ((['render', 'mixStyles', 'glyphSet', 'glyphMix', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter'] as const).some((k) => instant.has(k))) pictureFade(Math.min(2.5, Math.max(0.6, morphSec * 0.4)));
   const palChanged = instant.has('palette') || instant.has('customColors') || instant.has('customBg') || instant.has('palBg');
   if (palChanged) palMix = { from: shadeRgb.slice(), fromBg: bgNow(), start: now, dur, tick: 0 };
   for (const k of instant) S[k] = T[k];
@@ -14130,7 +14159,7 @@ const xfPalCache = new Map<string, { shades: Rgb[]; bg: Rgb }>();
 const XF_PAL = ['palette', 'customColors', 'customBg', 'palBg'] as const;
 let xfUi: (() => void)[] = [];
 let xfDip = 0; // 0..1, darkening around the middle when A and B differ in a big way
-const XF_BIG = new Set<string>(['render', 'mixStyles', 'glyphSet', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter', 'shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapeSolid', 'shapeLive', 'shapeSeq', 'shapeFont', 'pointerMode']);
+const XF_BIG = new Set<string>(['render', 'mixStyles', 'glyphSet', 'glyphMix', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter', 'shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapeSolid', 'shapeLive', 'shapeSeq', 'shapeFont', 'pointerMode']);
 // Where each switch-only setting changes over: spread over 35-65% by name.
 const xfFlipAt = (k: string) => {
   if (XF_BIG.has(k)) return 0.5;
@@ -15950,7 +15979,7 @@ function changed(keys: Set<keyof Settings>, morphing = false) {
   save();
   if (keys.has('adaptScreen') || keys.has('adaptCount') || keys.has('adaptSize')) refit();
   if (keys.has('count')) setCount(countNow());
-  if (keys.has('glyphSet') || keys.has('glyphText')) buildGlyphs();
+  if (keys.has('glyphSet') || keys.has('glyphMix') || keys.has('glyphText')) buildGlyphs();
   if (keys.has('shape') && settings.shape === 'solid' && settings.depth === 0) {
     settings.depth = 0.7;
     refresh();
@@ -19038,12 +19067,15 @@ function renderControls() {
           e.preventDefault();
           const cur = new Set(String(settings[k]).split(',').filter(Boolean));
           if (cur.has(value)) {
-            if (cur.size > 1) cur.delete(value);
+            if (cur.size > 1 || ctl.none) cur.delete(value);
           } else cur.add(value);
           set(k, ctl.options.map(([v]) => v).filter((v) => cur.has(v)).join(',') as never);
         });
         wrap.append(b);
-        refreshers.push(() => b.classList.toggle('on', String(settings[k]).split(',').includes(value)));
+        refreshers.push(() => {
+          b.classList.toggle('on', String(settings[k]).split(',').includes(value));
+          b.hidden = ctl.skip?.() === value;
+        });
       }
       row.append(wrap);
     } else if (ctl.kind === 'text' && k === 'shapeSeq') {
@@ -27771,7 +27803,7 @@ const LAYERS: BLayer[] = [
     sum: () => `${label(RENDERS, settings.render)} · ${settings.count.toLocaleString()}`,
     groups: () => [
       { picks: bAll('render', RENDERS, ['dots', 'glyphs', 'threads', 'ribbons', 'sparkles', 'comets', 'glow', 'neon', 'ink']) },
-      ...(settings.render === 'glyphs' ? [{ label: 'Characters', picks: bAll('glyphSet', [...Object.entries(GLYPH_SETS).map(([k, g]) => [k, g.label] as [string, string]), ['custom', 'Your own text']]) }] : []),
+      ...(settings.render === 'glyphs' ? [{ label: 'Characters', picks: bAll('glyphSet', GLYPH_OPTS) }] : []),
     ],
     extras: () => ['glyphText', 'count', 'size', 'trail'],
   },

@@ -550,6 +550,8 @@ export interface Settings {
   spriteTurn: 'none' | 'heading' | 'spin';
   spriteScale: number;
   glyphSet: GlyphSet;
+  // More sets mixed in with glyphSet: a comma-separated list of GlyphSet keys, '' for none.
+  glyphMix: string;
   glyphText: string;
   glyphPick: GlyphPick;
   glyphChange: GlyphChange;
@@ -1294,6 +1296,7 @@ export const DEFAULTS: Settings = {
   spriteTurn: 'heading',
   spriteScale: 4,
   glyphSet: 'katakana',
+  glyphMix: '',
   glyphText: 'HELLO WORLD',
   glyphPick: 'random',
   glyphChange: 'flicker',
