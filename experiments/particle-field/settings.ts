@@ -17,8 +17,8 @@ export type CamMode = 'face' | 'features' | 'mixed' | 'hands' | 'pose' | 'body' 
 export type MaskFx = 'none' | 'flames' | 'crown' | 'tears' | 'beard' | 'halo' | 'lasers';
 // What an expression does: a moment (fires once as the expression starts),
 // "while held", or an amount that follows how strong the expression is.
-export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray';
-export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral';
+export type CamHands = 'off' | 'attract' | 'repel' | 'vortex' | 'draw' | 'spray' | 'stir';
+export type FlowType = 'waves' | 'curl' | 'vortex' | 'wind' | 'cells' | 'rise' | 'tide' | 'spiral' | 'fluid' | 'fractal';
 export type Edges = 'wrap' | 'enter' | 'bounce';
 // Spawning: when a particle makes new ones.
 export type SpawnOn = 'none' | 'death' | 'hit' | 'trail' | 'beat';
@@ -83,6 +83,7 @@ export interface Settings {
   flowScale: number;
   flowSpeed: number;
   flowType: FlowType;
+  flowOctaves: number; // Fractal flow: 1 smooth … 6 turbulent
   flock: number;
   /** Crossfader position: 0 = scene A, 1 = scene B. */
   xfPos: number;
@@ -124,6 +125,11 @@ export interface Settings {
   shapeSeqSec: number;
   drawOutline: boolean;
   shapeSpin: number;
+  fracDepth: number; // 1 … 7, a fractal's levels
+  fracZoom: number; // 0 … 1, how fast a fractal zooms into itself
+  fracSplit: 'off' | 'drop' | '4bars'; // a shape splits into copies of itself
+  juliaShape: number; // 0 … 1, round the Julia sets
+  juliaBass: number; // 0 … 1, how much the bass changes it
   imageMode: 'auto' | 'subject' | 'person' | 'bright' | 'dark' | 'edges';
   imageRate: number;
   // A video shape's particles: travel to their new spots, or jump when far.
@@ -162,6 +168,8 @@ export interface Settings {
   links: string;
   // Animated settings (see animate.ts), as JSON text.
   anim: string;
+  // Moves playing together (see animate.ts MOVES), as JSON text: [[id, amount], …] ('' for none).
+  moves: string;
   // Turns every colour round the colour wheel (degrees).
   hueShift: number;
   palSat: number;
@@ -204,6 +212,8 @@ export interface Settings {
   sndEcho: number;
   sndSweep: number;
   sndField: number;
+  /** Field leads the song: once a bar the field arranges it (thins or fills the beat, lifts the bass, sets the key from the colour, nudges the tempo, moves chords, builds and drops). 0 = off, as scenes were before it. */
+  sndLead: number;
   sndChorus: number;
   sndDepth: number;
   sndBass: number;
@@ -338,8 +348,25 @@ export interface Settings {
   sndTouchOct: number;
   sndReverb: number;
   sndMusic: 'free' | 'room' | 'along';
-  /** Draw the strings, the step column and the scanline faintly. */
-  sndShow: boolean;
+  /** Show the instruments: off, the drawn guides (lines), or in the particles themselves (lit, painted, sized, in sections, or held in a shape). */
+  sndShow: 'off' | 'lines' | 'particles' | 'paint' | 'size' | 'sections' | 'shapes';
+  /** Shapes: the chord's figure, a Chladni plate or a scope's. */
+  sndShowShape: 'plate' | 'scope';
+  /** How strong the flashes, ripples, tints and pulls are. */
+  sndShowAmt: number;
+  /** In the particles: notes light where they played, a kick ripples out, the bass lights a band, the pad tints the field. */
+  sndShowNotes: boolean;
+  sndShowKick: boolean;
+  sndShowBass: boolean;
+  sndShowPad: boolean;
+  /** Experimental: the scanline's notes left glowing; a string's particles sway as it rings; the crowd follows the melody; notes throw sparks; high notes lift the field; the kick freezes it; an equaliser of the instruments. */
+  sndShowTrace: boolean;
+  sndShowPluck: boolean;
+  sndShowPath: boolean;
+  sndShowSparks: boolean;
+  sndShowLift: boolean;
+  sndShowFreeze: boolean;
+  sndShowEq: boolean;
   /** Export audio: bars ('8') or seconds ('30s'). */
   sndExportLen: string;
   tapThree: 'tempo' | 'drop' | 'shuffle' | 'none';
@@ -384,7 +411,7 @@ export interface Settings {
   viewFlipV: boolean;
   homeStrength: number;
   shapeCycle: number;
-  entrance: 'drift' | 'formed' | 'centre' | 'sweep' | 'rain' | 'edges' | 'scatter';
+  entrance: 'drift' | 'formed' | 'centre' | 'sweep' | 'rain' | 'edges' | 'hilbert' | 'scatter';
   entranceTime: number;
   emitter: Emitter;
   emitMode: EmitMode;
@@ -403,7 +430,8 @@ export interface Settings {
   wellRange: number;
   placeWell: PlaceWell;
   showWells: boolean;
-  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body';
+  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'body';
+  obsFractal: string;
   obsIcon: string;
   obsX: number;
   obsY: number;
@@ -505,6 +533,10 @@ export interface Settings {
   depthFog: number;
   /** Far particles go soft and out of focus. */
   depthSoft: number;
+  /** Where the focus sits for Soft (0 far … 1 near): in front of and behind it goes soft. */
+  depthFocus: number;
+  /** The camera swings round the cloud (with 3D depth): how fast, 0 off. */
+  depthOrbit: number;
   /** Tilting the phone moves the parallax and turns solids. */
   tiltLook: boolean;
   trail: number;
@@ -535,6 +567,8 @@ export interface Settings {
   spriteTurn: 'none' | 'heading' | 'spin';
   spriteScale: number;
   glyphSet: GlyphSet;
+  // More sets mixed in with glyphSet: a comma-separated list of GlyphSet keys, '' for none.
+  glyphMix: string;
   glyphText: string;
   glyphPick: GlyphPick;
   glyphChange: GlyphChange;
@@ -591,6 +625,8 @@ export interface Settings {
   lensMirror: 'off' | 'lr' | 'tb' | 'quad';
   lensTiles: number;
   lensZoom: number;
+  /** Which way the infinite zoom travels. */
+  lensZoomDir: 'in' | 'out';
   lensSplit: number;
   lensGlitch: number;
   lensDots: number;
@@ -609,15 +645,19 @@ export interface Settings {
   gfxSpread: number;
   gfxSplit: number;
   gfxRays: number;
+  /** 0 keeps the rays' rings (copies of each bright spot), 1 joins them into one beam. */
+  gfxRaySmooth: number;
   gfxFlare: number;
   gfxTint: 'white' | 'warm' | 'cool' | 'pink' | 'green' | 'gold' | 'amber' | 'red' | 'rose' | 'violet' | 'blue' | 'ice' | 'teal' | 'mint' | 'lime';
   gfxBloomKick: boolean;
-  gfxFeedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread';
+  gfxFeedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose';
   gfxZoom: number;
   gfxSpin: number;
   gfxFlow: number;
   gfxLength: number;
-  gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad';
+  gfxWarp: number;
+  gfxWarpBy: 'noise' | 'field';
+  gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom' | 'fractal';
   gfxLensSize: number;
   gfxBend: number;
   gfxShock: number;
@@ -625,9 +665,33 @@ export interface Settings {
   gfxLensMix: number;
   gfxFollow: 'finger' | 'wander' | 'centre';
   gfxCount: number;
-  gfxSurface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon';
+  /** Which way the FX infinite zoom lens travels. */
+  gfxZoomDir: 'in' | 'out';
+  gfxSurface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut';
   gfxCell: number;
   gfxSurfMix: number;
+  partMaterial: 'off' | 'matte' | 'gloss' | 'metal' | 'glass' | 'soap' | 'pearl' | 'velvet' | 'ceramic' | 'ice' | 'mix';
+  lightFrom: 'topleft' | 'top' | 'finger' | 'circle' | 'hand' | 'face';
+  lightRelief: number;
+  lightTint: 'white' | 'warm' | 'cool' | 'rose' | 'mint' | 'gold';
+  rimAmt: number; // a second, coloured light from behind that outlines the particles
+  rimTint: 'cool' | 'warm' | 'rose' | 'mint' | 'white' | 'gold';
+  aoAmt: number; // packed particles shade each other
+  motionBlur: number; // GPU: particles stretch along their motion
+  causticsAmt: number; // Liquid: light patterns inside it (GPU)
+  bokehShape: 'round' | 'hex' | 'heart' | 'star';
+  shadowAmt: number;
+  floorAmt: number;
+  maskMode: 'off' | 'inside' | 'outside';
+  maskShape: 'word' | 'scene' | 'circle' | 'heart' | 'band' | 'body' | 'image';
+  maskText: string;
+  /** Music moves the light: the kick burns the highlights, the melody moves the light, the bass raises the shine. */
+  audioBurn: number;
+  audioLight: number;
+  audioShine: number;
+  skyMode: 'off' | 'dusk' | 'dawn' | 'night' | 'ocean' | 'forest' | 'palette' | 'image';
+  skyHaze: number;
+  gfxBurn: number;
   gfxGrade: 'off' | 'sunset' | 'ocean' | 'acid' | 'mono' | 'scene';
   gfxGradeAmt: number;
   gfxGrain: number;
@@ -864,6 +928,11 @@ export const DEFAULTS: Settings = {
   shapeSeqSec: 4,
   drawOutline: false,
   shapeSpin: 0.3,
+  fracDepth: 3,
+  fracZoom: 0,
+  fracSplit: 'off',
+  juliaShape: 0.47,
+  juliaBass: 0.5,
   imageMode: 'auto',
   imageRate: 24,
   imageJump: 0,
@@ -897,6 +966,7 @@ export const DEFAULTS: Settings = {
   mirrorWorld: false,
   links: '',
   anim: '',
+  moves: '',
   hueShift: 0,
   palSat: 1,
   palLight: 0,
@@ -933,6 +1003,7 @@ export const DEFAULTS: Settings = {
   sndEcho: 0,
   sndSweep: 0,
   sndField: 0.5,
+  sndLead: 0,
   sndChorus: 0,
   sndDepth: 0.6,
   sndBass: 0,
@@ -1058,7 +1129,20 @@ export const DEFAULTS: Settings = {
   sndTouchOct: 0,
   sndReverb: 0.45,
   sndMusic: 'room',
-  sndShow: true,
+  sndShow: 'lines',
+  sndShowShape: 'plate',
+  sndShowAmt: 0.6,
+  sndShowNotes: true,
+  sndShowKick: true,
+  sndShowBass: true,
+  sndShowPad: true,
+  sndShowTrace: false,
+  sndShowPluck: false,
+  sndShowPath: false,
+  sndShowSparks: false,
+  sndShowLift: false,
+  sndShowFreeze: false,
+  sndShowEq: false,
   sndExportLen: '8',
   tapThree: 'tempo',
   thumbWall: true,
@@ -1112,6 +1196,7 @@ export const DEFAULTS: Settings = {
   showWells: true,
   obstacles: 'none',
   obsIcon: 'heart',
+  obsFractal: 'f-sierpinski',
   obsCircles: '0.3,0.42;0.52,0.62;0.72,0.38',
   obsRadius: 70,
   obsText: 'FLOW',
@@ -1196,6 +1281,7 @@ export const DEFAULTS: Settings = {
   hitObstacles: false,
   flowScale: 0.004,
   flowSpeed: 0.2,
+  flowOctaves: 4,
   pointerMode: 'repel',
   click: 'gather',
   clickForce: 1,
@@ -1211,6 +1297,8 @@ export const DEFAULTS: Settings = {
   depthParallax: 0.5,
   depthFog: 0,
   depthSoft: 0,
+  depthFocus: 0.8,
+  depthOrbit: 0,
   tiltLook: false,
   trail: 0.75,
   fieldSoft: 0.5,
@@ -1238,6 +1326,7 @@ export const DEFAULTS: Settings = {
   spriteTurn: 'heading',
   spriteScale: 4,
   glyphSet: 'katakana',
+  glyphMix: '',
   glyphText: 'HELLO WORLD',
   glyphPick: 'random',
   glyphChange: 'flicker',
@@ -1293,6 +1382,7 @@ export const DEFAULTS: Settings = {
   lensMirror: 'off',
   lensTiles: 0,
   lensZoom: 0,
+  lensZoomDir: 'in',
   lensSplit: 0,
   lensGlitch: 0,
   lensDots: 0,
@@ -1310,6 +1400,7 @@ export const DEFAULTS: Settings = {
   gfxSpread: 0.55,
   gfxSplit: 0,
   gfxRays: 0,
+  gfxRaySmooth: 0,
   gfxFlare: 0,
   gfxTint: 'white',
   gfxBloomKick: false,
@@ -1317,6 +1408,8 @@ export const DEFAULTS: Settings = {
   gfxZoom: 0.5,
   gfxSpin: 0.35,
   gfxFlow: 1,
+  gfxWarp: 0,
+  gfxWarpBy: 'noise',
   gfxLength: 0.94,
   gfxLens: 'off',
   gfxLensSize: 0.8,
@@ -1326,7 +1419,29 @@ export const DEFAULTS: Settings = {
   gfxLensMix: 1,
   gfxFollow: 'finger',
   gfxCount: 1,
+  gfxZoomDir: 'in',
   gfxSurface: 'off',
+  skyMode: 'off',
+  partMaterial: 'off',
+  lightFrom: 'topleft',
+  lightRelief: 0.5,
+  lightTint: 'white',
+  rimAmt: 0,
+  rimTint: 'cool',
+  aoAmt: 0,
+  motionBlur: 0,
+  causticsAmt: 0,
+  bokehShape: 'round',
+  shadowAmt: 0,
+  floorAmt: 0,
+  maskMode: 'off',
+  maskShape: 'word',
+  maskText: 'LIGHT',
+  audioBurn: 0,
+  audioLight: 0,
+  audioShine: 0,
+  skyHaze: 0,
+  gfxBurn: 0,
   gfxCell: 9,
   gfxSurfMix: 1,
   gfxGrade: 'off',
@@ -1414,6 +1529,10 @@ export const DEFAULTS: Settings = {
 // Older shape names, as the new ones: the sunflower disc and the grid are
 // patterns, the ring is the geometric circle.
 export function upgradeShape<T extends Partial<Settings>>(p: T): T {
+  // Show the instruments was a switch; now a style.
+  const sw = (p as { sndShow?: unknown }).sndShow;
+  if (typeof sw === 'boolean') p = { ...p, sndShow: sw ? 'lines' : 'off' };
+  else if (sw === 'glow' || sw === 'score') p = { ...p, sndShow: 'lines' };
   const sh = p.shape as string | undefined;
   if (sh === 'sunflower' || sh === 'grid') return { ...p, shape: 'pattern', shapePattern: sh };
   if (sh === 'ring') return { ...p, shape: 'geo', shapeGeo: 'circle', shapeSpin: p.shapeSpin ?? 0 };
