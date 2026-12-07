@@ -1433,7 +1433,7 @@ if (import.meta.env.DEV)
       changed(new Set(Object.keys(p) as (keyof Settings)[]));
       refresh();
     },
-    path: () => ({ n, resident: gpuSim.resident, gpu: simElig }),
+    path: () => ({ n, resident: gpuSim.resident, gpu: simElig, fluidGl, grid: gpuSim.fluidGrid }),
     spread: () => {
       const used = new Set<number>();
       let alive = 0;
@@ -1561,8 +1561,14 @@ function fluidStep(dt: number, kick: number) {
     if (at && was) ptr.push({ x: at.x, y: at.y, dx: cap(at.x - was.x), dy: cap(at.y - was.y), r: S.camHandReach * 0.6, k: S.camHandForce });
     fluidHand[k] = at;
   }
-  fluid.step({ w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2], wrap: S.edges === 'wrap', ptr, kick });
+  const P = { w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2] as [number, number, number, number], wrap: S.edges === 'wrap', ptr, kick };
+  // On the GPU while the particles move there: a finer grid, read there directly.
+  fluidGl = (gpuSim.resident || (simElig && simWantGpu())) && gpuSim.fluidStep(P, S.fluidPush, n);
+  if (fluidGl) return;
+  fluid.step({ ...P, push: S.fluidPush > 0 ? { k: S.fluidPush, n, px, py, vx, vy, dead } : null });
 }
+/** The Fluid flow ran on the GPU this frame (gpuSim.fluidStep). */
+let fluidGl = false;
 function flowVec(x: number, y: number) {
   const type = settings.flowType;
   if (type === 'fluid') {
@@ -1997,7 +2003,8 @@ function step(dt: number) {
   simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
   // Everything the GPU step needs to know this frame.
   const simF = (aux = false): SimForces => {
-    const fl = S.flowType === 'fluid' ? fluid : null;
+    const fg = fluidGl ? gpuSim.fluidGrid : null;
+    const fl = S.flowType !== 'fluid' ? null : fg ? { ...fg, u: fluid.u, v: fluid.v, gl: true } : fluid;
     const wv: number[] = [];
     for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
     const wl: number[] = [];
@@ -2044,7 +2051,7 @@ function step(dt: number) {
       swarm: !!swarm,
       pitch: pitchK > 0 ? { k: pitchK, map: PITCH_MAPS[S.pitchMap] ?? 0, move: pitchMove, hit: pitchHit } : null,
       aux,
-      fluid: fl && { W: fl.W, H: fl.H, cell: fl.cell, wrap: S.edges === 'wrap', u: fl.u, v: fl.v, gen: fl.gen },
+      fluid: fl && { W: fl.W, H: fl.H, cell: fl.cell, wrap: S.edges === 'wrap', u: fl.u, v: fl.v, gen: fl.gen, gl: 'gl' in fl && fl.gl },
     };
   };
   // Resident: nothing here needs the CPU to touch each particle, so they

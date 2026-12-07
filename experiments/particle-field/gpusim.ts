@@ -7,6 +7,8 @@
 // the move (edges, floors, obstacles), so nothing else has to change.
 
 import { SCOPE_PTS } from './showinst.ts';
+import { FluidGL } from './fluidgl.ts';
+import type { FluidIn } from './fluid.ts';
 
 /** One frame of forces, in the CPU step's units (CSS px, per 60 fps tick). */
 export type SimForces = {
@@ -100,7 +102,7 @@ export const EXP_MAX = 8;
 export type ExpForces = { pk: Float32Array; pkN: number; pkW: number; sp: Float32Array; spN: number; path: [number, number, number, number]; lift: number; eq: Float32Array; eqN: number; eqK: number };
 export const SIM_FLOWS: Record<string, number> = { curl: 0, tide: 1, waves: 2, vortex: 3, wind: 4, cells: 5, rise: 6, spiral: 7, fluid: 8, fractal: 9 };
 /** The Fluid flow's grid (fluid.ts): velocities per cell, cell size in px, wrapping or walled. */
-export type SimFluid = { W: number; H: number; cell: number; wrap: boolean; u: Float32Array; v: Float32Array; gen: number };
+export type SimFluid = { W: number; H: number; cell: number; wrap: boolean; u: Float32Array; v: Float32Array; gen: number; /** The grid is the GPU's (fluidStep()): read its texture, nothing to send. */ gl?: boolean };
 export const SIM_WAVES: Record<string, number> = { shockwave: 0, ripple: 1, implode: 2, twist: 3, star: 4, sweep: 5 };
 export const SIM_MAX_WAVES = 16;
 export const SIM_MAX_WELLS = 8;
@@ -1140,10 +1142,14 @@ export class GpuSim {
     gl.uniform1i(U('uS'), 0);
     gl.uniform1i(U('uA'), 1);
     gl.uniform1i(U('uB'), 2);
-    this.fluid(F.flowType === 8 ? F.fluid ?? null : null);
+    const fgl = F.flowType === 8 && F.fluid?.gl && this.fgl?.tex ? this.fgl : null;
+    if (fgl) {
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, fgl.tex);
+    } else this.fluid(F.flowType === 8 ? F.fluid ?? null : null);
     gl.uniform1i(U('uFluid'), 7);
     if (F.fluid) {
-      gl.uniform1f(U('uFluidC'), F.fluid.cell);
+      gl.uniform1f(U('uFluidC'), fgl ? fgl.cell : F.fluid.cell);
       gl.uniform1i(U('uFluidWrap'), F.fluid.wrap ? 1 : 0);
     }
     gl.uniform1i(U('uC'), 3);
@@ -1704,6 +1710,24 @@ export class GpuSim {
     gl.readPixels(0, 0, CNT_W, 1, gl.RGBA, gl.FLOAT, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.cSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  }
+
+  // The Fluid flow on the GPU (fluidgl.ts), in this context.
+  private fgl: FluidGL | null = null;
+  /** The GPU fluid's grid (cell size, cells across and down), once it has stepped. */
+  get fluidGrid() {
+    return this.fgl && this.fgl.tex ? { W: this.fgl.W, H: this.fgl.H, cell: this.fgl.cell, gen: this.fgl.gen } : null;
+  }
+  /** Step the Fluid flow on the GPU; the particles (resident, or last sent) push it by `push` (0..1). False: it can't run here. */
+  fluidStep(P: FluidIn, push: number, n: number) {
+    if (!this.init()) return false;
+    const gl = this.gl!;
+    if (!this.fgl) this.fgl = new FluidGL(gl);
+    const done = this.state();
+    const parts = n <= 0 ? null : this.resident ? { S: this.rS[this.rCur]!, G: this.rG[this.rCur]!, n, side: this.side } : this.texS && this.side * this.side >= n ? { S: this.texS, G: null, n, side: this.side } : null;
+    const ok = this.fgl.step(P, parts, push);
+    done();
+    return ok;
   }
 
   /** The resident particles' textures, to draw from. */
