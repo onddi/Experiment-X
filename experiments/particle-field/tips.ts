@@ -411,7 +411,7 @@ Object.assign(TIPS, {
   sndMSpace: 'One knob for the room: more reverb and echo up, dry and close down.',
   sndMGroove: 'One knob for the feel: more swing and bounce up, straight and steady down.',
   // Sound: tracks
-  sndHitSound: 'The instrument that rings when particles hit a wall or an obstacle.',
+  sndHitSound: 'The instrument that rings when particles hit a wall or an obstacle. Rainstick turns each bounce into a grain of sand, so the trickle swells with how many bounce at once.',
   sndSeqSound: 'The instrument the Steps track plays.',
   sndSeqRate: 'How often Steps can play: every quarter, eighth or sixteenth note.',
   sndSeqNotes: 'How many notes Steps plays at once. Auto follows how crowded the field is.',

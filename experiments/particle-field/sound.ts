@@ -16,7 +16,7 @@
 // notes is capped so thousands of particles can't turn into noise.
 
 export type SndScale = 'pentatonic' | 'major' | 'minor' | 'dorian' | 'blues' | 'japanese' | 'whole';
-export type Voice = 'marimba' | 'bell' | 'pluck' | 'glass' | 'kalimba' | 'epiano' | 'vibes' | 'musicbox' | 'harp' | 'steel' | 'flute' | 'synth' | 'koto' | 'guitar' | 'nylon' | 'sitar' | 'mandolin' | 'banjo' | 'pizz' | 'violin' | 'cello' | 'piano' | 'clav' | 'xylo' | 'chip' | 'acid' | 'organ' | 'bubble' | 'wind' | 'celesta' | 'tubular' | 'crystal' | 'tri' | 'gong' | 'wood' | 'drop' | 'bird' | 'frog' | 'talkdrum' | 'bowl' | 'rave' | 'trance' | 'hoover' | 'darkpiano' | 'square' | 'vox' | 'synbrass' | 'eguitar' | 'sax' | 'trumpet' | 'harpsi' | 'accordion' | 'oud' | 'shaku' | 'hang' | 'duduk' | 'glock' | 'church' | 'belltree' | 'laser' | 'revcym';
+export type Voice = 'marimba' | 'bell' | 'pluck' | 'glass' | 'kalimba' | 'epiano' | 'vibes' | 'musicbox' | 'harp' | 'steel' | 'flute' | 'synth' | 'koto' | 'guitar' | 'nylon' | 'sitar' | 'mandolin' | 'banjo' | 'pizz' | 'violin' | 'cello' | 'piano' | 'clav' | 'xylo' | 'chip' | 'acid' | 'organ' | 'bubble' | 'wind' | 'celesta' | 'tubular' | 'crystal' | 'tri' | 'gong' | 'wood' | 'drop' | 'bird' | 'frog' | 'talkdrum' | 'bowl' | 'rave' | 'trance' | 'hoover' | 'darkpiano' | 'square' | 'vox' | 'synbrass' | 'eguitar' | 'sax' | 'trumpet' | 'harpsi' | 'accordion' | 'oud' | 'shaku' | 'hang' | 'duduk' | 'glock' | 'church' | 'belltree' | 'laser' | 'revcym' | 'crotale' | 'templeblock' | 'cowbell' | 'ice' | 'rainstick' | 'ridebell';
 // The chimes' own sound, or 'same' to play whatever the strings play.
 export type HitSound = 'same' | Voice;
 // Accent effects: one-shots instead of the strummed chord.
@@ -200,6 +200,14 @@ const VOICES: Record<Voice, VoiceDef> = {
   laser: { type: 'sawtooth', ratio: 1.5, level: 0.3, fade: 0.5, decay: 0.3, octave: 1, bend: 2400, glide: 0.22, sweep: [6000, 1500], gain: 0.6 },
   revcym: { type: 'sine', ratio: 2, level: 0, fade: 1, decay: 1.4, octave: 2, tone: 0, noise: 4, rev: true, gain: 1 },
   duduk: { type: 'sawtooth', ratio: 1.003, level: 0.4, fade: 1, decay: 1.4, attack: 0.1, vibrato: 10, bend: -60, formant: [700, 3], noise: 0.15, sweep: [1800, 900], gain: 1.3 },
+  // Percussion that rings on bounces (Chimes).
+  crotale: { type: 'sine', ratio: 2.92, level: 0.45, fade: 0.7, decay: 3, octave: 2, wobble: [4, 0.08], gain: 0.75 },
+  templeblock: { type: 'triangle', ratio: 1.5, level: 0.7, fade: 0.1, decay: 0.16, sweep: [3200, 800], gain: 2.6 },
+  cowbell: { type: 'square', ratio: 1.48, level: 0.9, fade: 0.6, decay: 0.35, sweep: [2600, 1300], gain: 0.8 },
+  ice: { type: 'sine', ratio: 5.9, level: 0.6, fade: 0.25, decay: 0.25, octave: 2, fm: [3.1, 0.2], gain: 1 },
+  // Rainstick: a grain of sand per bounce, so the trickle swells with how many bounce.
+  rainstick: { type: 'sine', ratio: 2, level: 0, fade: 1, decay: 0.22, octave: 2, tone: 0, noise: 3, gain: 0.9 },
+  ridebell: { type: 'sine', ratio: 2.4, level: 0.5, fade: 0.5, decay: 1.8, octave: 1, fm: [3.7, 0.6], noise: 0.15, gain: 0.8 },
 };
 
 // Bass sounds, built like a synth patch: a few oscillators (detuned for
