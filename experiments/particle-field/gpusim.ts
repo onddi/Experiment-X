@@ -6,6 +6,8 @@
 // cheap per-particle bookkeeping (lifespans, births) and what happens after
 // the move (edges, floors, obstacles), so nothing else has to change.
 
+import { SCOPE_PTS } from './showinst.ts';
+
 /** One frame of forces, in the CPU step's units (CSS px, per 60 fps tick). */
 export type SimForces = {
   fluid?: SimFluid | null;
@@ -73,6 +75,10 @@ export type SimForces = {
   sweepK: number;
   /** Eye and gaze pulls: x, y, r, f each. */
   pulls: number[];
+  /** Show the instruments: the scope figure's points (x, y each, SCOPE_PTS of them) and its pull; the Chladni plate (n, m, push). */
+  scope?: Float32Array | null;
+  scopeK?: number;
+  chladni?: [number, number, number] | null;
   /** Resting particles (piles, sticking) stay put while the push on them is under this (0: never). */
   restHold: number;
   /** Resident only: lifespan in frames (for a swallowed one's new span), swallowing, coasting. */
@@ -170,6 +176,7 @@ uniform vec4 uSw[${SIM_MAX_SWEEP}]; uniform float uSwR[${SIM_MAX_SWEEP}]; unifor
 uniform vec4 uPull[${SIM_MAX_PULL}]; uniform int uNPull;
 uniform float uRestHold, uLife;
 uniform int uSwallow, uCoast;
+uniform vec2 uScope[${SCOPE_PTS}]; uniform float uScopeK; uniform vec3 uCh;
 vec2 placed(vec2 q){ vec2 d = q - uPl.xy; return uPl.xy + uPl.zw + vec2(d.x * uPlCS.x - d.y * uPlCS.y, d.x * uPlCS.y + d.y * uPlCS.x); }
 
 uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
@@ -297,6 +304,26 @@ bool simMove(int i, inout vec2 p, inout vec2 v, vec4 A, vec4 B, inout uint st, i
     if (dl > uPull[k].z) continue;
     float f = uPull[k].w * min(1., dl / 12.) * (1. - dl / uPull[k].z * .5);
     a += d / dl * f;
+  }
+  if (uScopeK > 0.) {
+    // To the nearest point on the figure's line, then along it, like a scope's trace.
+    vec2 best = uScope[0], tg = vec2(1., 0.); float bd = 1e20;
+    for (int k = 0; k < ${SCOPE_PTS}; k++) {
+      vec2 a0 = uScope[k], sg = uScope[(k + 1) % ${SCOPE_PTS}] - a0;
+      float u = clamp(dot(p - a0, sg) / (dot(sg, sg) + 1e-6), 0., 1.);
+      vec2 q = a0 + sg * u; vec2 d = q - p; float dd = dot(d, d);
+      if (dd < bd) { bd = dd; best = q; tg = sg / (length(sg) + 1e-6); }
+    }
+    vec2 d = best - p; float dl = sqrt(bd) + .001;
+    a += d / dl * uScopeK * min(1., dl / 20.) + tg * uScopeK * .3;
+  }
+  if (uCh.z > 0.) {
+    // Chladni: towards the plate's still lines.
+    float X = p.x / uView.x, Y = p.y / uView.y, P = 3.14159265, n = uCh.x, m = uCh.y;
+    float sn = sin(n * P * X), sm = sin(m * P * X), tn = sin(n * P * Y), tm = sin(m * P * Y);
+    float u = sn * tm - sm * tn;
+    vec2 g = vec2(n * P * cos(n * P * X) * tm - m * P * cos(m * P * X) * tn, m * P * sn * cos(m * P * Y) - n * P * sm * cos(n * P * Y));
+    a += -u * g / (length(g) + .001) * uCh.z;
   }
   for (int k = 0; k < ${SIM_MAX_PINCH}; k++) {
     if (k >= uNPinch) break;
@@ -1083,6 +1110,9 @@ export class GpuSim {
     gl.uniform1f(U('uSwK'), F.sweepK);
     gl.uniform4fv(U('uPull[0]'), arr(F.pulls, SIM_MAX_PULL * 4));
     gl.uniform1i(U('uNPull'), Math.min(SIM_MAX_PULL, F.pulls.length / 4));
+    gl.uniform1f(U('uScopeK'), F.scope && F.scopeK ? F.scopeK : 0);
+    if (F.scope) gl.uniform2fv(U('uScope[0]'), F.scope);
+    gl.uniform3f(U('uCh'), F.chladni?.[0] ?? 1, F.chladni?.[1] ?? 2, F.chladni?.[2] ?? 0);
     gl.uniform1f(U('uRestHold'), F.restHold);
     gl.uniform1i(U('uAux'), F.aux ? 1 : 0);
     gl.uniform1f(U('uLife'), F.life ?? 0);
