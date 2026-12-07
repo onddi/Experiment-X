@@ -14,6 +14,8 @@
 //
 // A new palette makes new sprite canvases; when the atlas is full it starts over.
 
+import { SHOW_PTS } from './showinst.ts';
+
 const CELL = 48;
 // Each cell sits in a slot with a clear margin, so the smaller (mipmap)
 // copies of one sprite don't pick up the edges of its neighbours.
@@ -54,7 +56,8 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn']);
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN']);
+const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
 const RES_COMMON = `uniform sampler2D rS, rC, rA, rG;
@@ -139,6 +142,11 @@ uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
 uniform int uniformSz;
 uniform float sizeVar, lifeSz;
 uniform vec3 bandSize;
+// Show the instruments: 1 Sections (a crowd per instrument), 2 Size (round the notes, the bass band, the kick).
+uniform int shMode, shN;
+uniform vec4 shP[${SHOW_PTS}];
+uniform vec4 shB; // Size: the bass band (y 0..1 up, half-width, strength). Sections: (w) the pad crowd's level.
+uniform vec4 shSec; // Sections: the notes, drums and bass crowds' levels, (w) the strength. Size: (w) the whole field's swell.
 out vec2 uv;
 out float alpha;
 out vec3 tcol;
@@ -171,6 +179,25 @@ void main(){
     }
     int b = i - (i / 3) * 3;
     z *= bandSize[b];
+    if (shMode == 1) {
+      float A = shSec.w;
+      int c = i - (i / 4) * 4;
+      z *= 1. - .5 * A + (c == 0 ? shSec.x : c == 1 ? shSec.y : c == 2 ? shSec.z : shB.w) * 2.5 * A;
+    } else if (shMode == 2) {
+      float g = 0.;
+      for (int k = 0; k < ${SHOW_PTS}; k++) {
+        if (k >= shN) break;
+        vec4 q = shP[k];
+        if (q.w <= .001) continue;
+        float r = q.z * view.y * 1.3;
+        vec2 d = p - vec2(q.x * view.x, (1. - q.y) * view.y);
+        float dd = dot(d, d) / (r * r);
+        if (dd < 9.) g += exp(-dd) * q.w;
+      }
+      float bd = (p.y - (1. - shB.x) * view.y) / max(1., shB.y * view.y * 1.5);
+      g += exp(-bd * bd) * shB.z * .6;
+      z *= (1. + min(4., g * 1.5)) * shSec.w;
+    }
   }
   p = resPlace(p, A);
   float d = d0 * z;
@@ -216,7 +243,8 @@ function resUniforms(gl: WebGL2RenderingContext, U: (k: string) => WebGLUniformL
     const loc = U(k);
     if (!loc) continue;
     if (typeof v !== 'number') {
-      if (v.length === 2) gl.uniform2fv(loc, v);
+      if (VEC4_U.has(k)) gl.uniform4fv(loc, v);
+      else if (v.length === 2) gl.uniform2fv(loc, v);
       else if (v.length === 3) gl.uniform3fv(loc, v);
       else gl.uniform1fv(loc, v);
     } else if (INT_U.has(k)) gl.uniform1i(loc, v);

@@ -34,7 +34,7 @@ import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
-import { InstShow, scopeFigure, plateOf, chladniPush, SCOPE_PTS, type ShowFx } from './showinst.ts';
+import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
 import { GpuSim, type SimForces, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
@@ -415,7 +415,7 @@ function resDraw(s: number) {
   const ls = S.lifespan > 0 ? S.lifeSize : 'none';
   const bands = reacting() ? S.audioBands : 0;
   const L = audio.levels;
-  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0;
+  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0 && !showSz;
   const f: Record<string, number | number[]> = {
     ...resLookU(),
     d0: dots ? s : s * sprite!.scale,
@@ -431,6 +431,7 @@ function resDraw(s: number) {
     lifeSz: ls === 'none' ? 0 : ls === 'grow' ? 1 : ls === 'shrink' ? 2 : 3,
     bandSize: bands > 0 ? [1 + (0.5 + L.bass * 0.8) * bands, 1 + (L.mid - 0.3) * 0.6 * bands, 1 + (L.treble * 0.8 - 0.45) * bands] : [1, 1, 1],
     fadeQ: dots ? 1 : 0,
+    ...showResU(),
   };
   const tex = gpuSim.tex();
   glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2, full, core, halo, f });
@@ -705,7 +706,7 @@ const macroFmt = (v: number) => (Math.abs(v - 0.5) < 0.01 ? 'as set' : `${v > 0.
 // What plays: each layer on or off; off remembers its level for when it comes back.
 const SND_LAYER_CHIPS: [string, keyof Settings][] = [['Strings', 'sndStrings'], ['Pad', 'sndDrone'], ['Steps', 'sndSeq'], ['Chimes', 'sndHits'], ['Grains', 'sndGrain'], ['Scanline', 'sndScan'], ['Touch', 'sndTouch'], ['Bass', 'sndBass'], ['Drums', 'sndDrums'], ['Accents', 'sndAccents']];
 const SND_MEM_KEY = 'particle-field:sound-layer-levels';
-const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndShowAmt', 'sndShowNotes', 'sndShowKick', 'sndShowBass', 'sndShowPad', 'sndShowScope', 'sndShowChladni', 'sndShowTrace', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndEngine', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
+const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndShowAmt', 'sndShowNotes', 'sndShowKick', 'sndShowBass', 'sndShowPad', 'sndShowShape', 'sndShowTrace', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndEngine', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
 const SND_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 let sndOn = false;
 // Feed's Mute: the sound sleeps, so nothing plays and nothing moves the field.
@@ -718,7 +719,7 @@ const instShow = new InstShow();
 let showFx: ShowFx | null = null;
 const scopePts = new Float32Array(SCOPE_PTS * 2);
 let scopeK = 0;
-let plate: [number, number, number] | null = null;
+let plate: [number, number, number, number] | null = null;
 let sndThump = 0;
 let sndBorn = 0;
 const sndHit = (x: number, y: number, v: number, tn: number) => {
@@ -2398,6 +2399,11 @@ function step(dt: number) {
         const [cx, cy] = chladniPush(px[i] / w, py[i] / h, plate[0], plate[1]);
         ax += cx * plate[2];
         ay += cy * plate[2];
+        if (plate[3] > 0) {
+          const an = Math.random() * Math.PI * 2;
+          ax += Math.cos(an) * plate[3];
+          ay += Math.sin(an) * plate[3];
+        }
       }
       for (const pp of pinchPts) {
         const dx = pp.x - px[i];
@@ -3559,23 +3565,98 @@ function drumLevels(dt: number) {
 }
 // Show the instruments (Sound › Reactions): the style playing now, Off while the sound is.
 const showStyle = () => (sndOn && snd && !paused ? settings.sndShow : 'off');
-const GUIDE_STYLES = new Set(['lines', 'glow', 'score']);
+// The styles that show it in the particles, through what each sound played (the chips).
+const SHOW_MODES: Record<string, ShowMode> = { particles: 'light', paint: 'paint', size: 'size', sections: 'sections' };
+// Size and Sections: what the particles' sizes take this frame (updateSizes, drawResident).
+let showSz: ShowFx | null = null;
+let showSzMode: ShowMode = 'size';
 function showFrame(dt: number) {
   const st = showStyle();
   const S = settings;
-  const inP = st === 'particles';
+  const mode = SHOW_MODES[st];
   const trace = st !== 'off' && S.sndShowTrace && S.sndScan > 0;
-  if ((inP || trace) && snd) {
-    showFx = instShow.frame(dt, sndEv, { amt: S.sndShowAmt, notes: inP && S.sndShowNotes, kick: inP && S.sndShowKick, bass: inP && S.sndShowBass, pad: inP && S.sndShowPad, trace }, snd.levelOf('pad'), snd.chordPc);
+  if ((mode || trace) && snd) {
+    const m = mode ?? 'light';
+    const F = instShow.frame(dt, sndEv, { mode: m, amt: S.sndShowAmt, notes: !!mode && S.sndShowNotes, kick: !!mode && S.sndShowKick, bass: !!mode && S.sndShowBass, pad: !!mode && S.sndShowPad, trace }, snd.levelOf('pad'), snd.chordPc);
+    const bySize = m === 'size' || m === 'sections';
+    // Size and Sections change the particles' sizes, the others light them in the looks pass.
+    showSz = bySize ? F : null;
+    showSzMode = m;
+    showFx = bySize ? null : F;
   } else {
     if (instShow.busy) instShow.clear();
-    showFx = null;
+    showFx = showSz = null;
   }
-  // The experimental pulls, at any style but Off.
-  const lv = snd ? Math.max(snd.levelOf('bass'), snd.levelOf('pad'), snd.levelOf('strings'), snd.levelOf('steps')) : 0;
-  scopeK = st !== 'off' && S.sndShowScope && snd ? S.sndShowAmt * 0.22 : 0;
-  if (scopeK > 0) scopeFigure(scopePts, w, h, performance.now() / 1000, snd!.chordDeg, lv);
-  plate = st !== 'off' && S.sndShowChladni && snd ? [...plateOf(snd.chordDeg), S.sndShowAmt * 0.12 * (0.3 + 0.7 * Math.min(1, snd.levelOf('pad') * 1.6))] : null;
+  shapesFrame(dt, st === 'shapes' && !!snd);
+}
+// Shapes: the field held in the chord's figure, and moved by what plays. A
+// new chord jolts it into its new figure; a kick strikes the plate so the
+// particles jump off its lines and settle back; the scope draws the last two
+// notes against each other, as big as they were loud, turning with the tempo.
+const shp = { kick: 0, hit: 0, jolt: 0, note: 0, chord: -1, pcs: [0, 7] as [number, number], ph: 0 };
+function shapesFrame(dt: number, on: boolean) {
+  scopeK = 0;
+  plate = null;
+  if (!on || !snd) return;
+  const S = settings;
+  const A = S.sndShowAmt;
+  shp.kick *= Math.exp(-dt * 6);
+  shp.jolt *= Math.exp(-dt * 3);
+  shp.note *= Math.exp(-dt * 2.5);
+  shp.hit = 0;
+  for (const e of sndEv) {
+    const k = Math.min(1, 0.4 + e.k);
+    if (e.kind === 'kick') (shp.kick = Math.max(shp.kick, k)), (shp.hit = Math.max(shp.hit, k));
+    else if (e.kind === 'snare') shp.kick = Math.max(shp.kick, k * 0.5);
+    else if (e.kind === 'note' && e.pc !== undefined) {
+      if (e.pc !== shp.pcs[1]) shp.pcs = [shp.pcs[1], e.pc];
+      shp.note = Math.max(shp.note, k);
+    }
+  }
+  const deg = snd.chordDeg;
+  if (deg !== shp.chord) {
+    if (shp.chord >= 0) shp.jolt = 1;
+    shp.chord = deg;
+  }
+  if (S.sndShowShape === 'scope') {
+    shp.ph += dt * (snd.bpmNow / 60) * (Math.PI / 4);
+    scopeK = A * 0.5 * (1 + shp.jolt * 1.5);
+    scopeFigure(scopePts, w, h, shp.ph, scopeRatio(shp.pcs[0], shp.pcs[1]), (0.22 + 0.16 * shp.note) * (1 + shp.kick * 0.15));
+  } else {
+    // The pad rings it harder; a kick knocks them off the lines (one shove), and they settle back.
+    const ring = 0.5 + 0.5 * Math.min(1, snd.levelOf('pad') * 1.6);
+    plate = [...plateOf(deg), A * 0.3 * ring * (1 + shp.jolt * 2) * (1 - shp.kick), A * shp.hit * 0.8];
+  }
+}
+// Size and Sections for the particles drawn from the GPU (webgl.ts).
+function showResU(): Record<string, number | number[]> {
+  const F = showSz;
+  if (!F) return { shMode: 0, shN: 0 };
+  const A = settings.sndShowAmt;
+  if (showSzMode === 'sections') return { shMode: 1, shN: 0, shSec: [F.sec[0], F.sec[1], F.sec[2], A], shB: [0, 0, 0, F.sec[3]] };
+  return { shMode: 2, shN: F.n, shP: Array.from(F.pts.subarray(0, Math.max(4, F.n * 4))), shB: [F.band[0], F.band[1], F.band[2], 0], shSec: [0, 0, 0, 1 + F.pulse * 0.8 * A + F.pad[3] * 0.25] };
+}
+// Size and Sections: how much bigger particle i is drawn, at x, y (CSS px).
+function showSize(i: number, x: number, y: number) {
+  const F = showSz!;
+  const A = settings.sndShowAmt;
+  if (showSzMode === 'sections') {
+    // A crowd per instrument: quiet, a little smaller; playing, swelled.
+    return 1 - 0.5 * A + F.sec[i & 3] * 2.5 * A;
+  }
+  // Size: round each note, along the bass band, a swell for the pad and a pulse on the kick.
+  let g = 0;
+  for (let k = 0; k < F.n; k++) {
+    const s = F.pts[k * 4 + 3];
+    if (s <= 0.001) continue;
+    const r = F.pts[k * 4 + 2] * h * 1.3;
+    const dx = x - F.pts[k * 4] * w, dy = y - (1 - F.pts[k * 4 + 1]) * h;
+    const dd = (dx * dx + dy * dy) / (r * r);
+    if (dd < 9) g += Math.exp(-dd) * s;
+  }
+  const bd = (y - (1 - F.band[0]) * h) / Math.max(1, F.band[1] * h * 1.5);
+  g += Math.exp(-bd * bd) * F.band[2] * 0.6;
+  return (1 + Math.min(4, g * 1.5)) * (1 + F.pulse * 0.8 * A + F.pad[3] * 0.25);
 }
 // The on-field knobs are out (Knobs tab off) and the crossfader is still.
 const playing = () => settings.playOn && !bypass.has('knobs');
@@ -8665,7 +8746,7 @@ function updateSizes() {
   const kids = kidTo > kidFrom;
   const ks = settings.spawnSize;
   const hunt = settings.predLook === 'bigger' ? huntersNow() : 0;
-  uniformSize = sv <= 0 && ls === 'none' && dp <= 0 && bands <= 0 && !kids && !lightOn && hunt <= 0;
+  uniformSize = sv <= 0 && ls === 'none' && dp <= 0 && bands <= 0 && !kids && !lightOn && hunt <= 0 && !showSz;
   if (uniformSize) return;
   const L = audio.levels;
   // Bass particles are big and swell with the bass, highs small and bright.
@@ -8690,6 +8771,7 @@ function updateSizes() {
     // Light on a solid: lit points a little bigger, shaded ones smaller, so it reads as round.
     if (lightOn) z *= 1 + (Math.min(1.3, shadeLit[i]) * 0.9 - 0.55) * settings.solidLight;
     if (i < hunt) z *= 2.4;
+    if (showSz) z *= showSize(i, px[i], py[i]);
     psz[i] = z;
   }
 }
@@ -13125,8 +13207,9 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndHumanAmt', label: 'Humanise', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'sndTape', label: 'Tape stop', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'range', key: 'sndDepth', label: 'Depth (3D)', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
-  { kind: 'select', key: 'sndShow', label: 'Style', options: [['off', 'Off'], ['lines', 'Lines'], ['glow', 'Glow'], ['particles', 'In the particles'], ['score', 'Score']] },
-  { kind: 'range', key: 'sndShowAmt', label: 'Strength', min: 0.1, max: 1, step: 0.05, format: pct, show: () => settings.sndShow === 'particles' || (settings.sndShow !== 'off' && (settings.sndShowScope || settings.sndShowChladni || settings.sndShowTrace)) },
+  { kind: 'select', key: 'sndShow', label: 'Style', options: [['off', 'Off'], ['lines', 'Lines'], ['particles', 'In the particles'], ['paint', 'Paint'], ['size', 'Size'], ['sections', 'Sections'], ['shapes', 'Shapes']] },
+  { kind: 'select', key: 'sndShowShape', label: 'Shape', options: [['plate', 'Plate'], ['scope', 'Scope']], show: () => settings.sndShow === 'shapes' },
+  { kind: 'range', key: 'sndShowAmt', label: 'Strength', min: 0.1, max: 1, step: 0.05, format: pct, show: () => (settings.sndShow !== 'off' && settings.sndShow !== 'lines') || (settings.sndShow === 'lines' && settings.sndShowTrace) },
   { kind: 'select', key: 'sndExportLen', label: 'Length', options: [['4', '4 bars'], ['8', '8 bars'], ['16', '16 bars'], ['32', '32 bars'], ['30s', '30 seconds'], ['60s', '1 minute'], ['180s', '3 minutes']] },
   { kind: 'select', key: 'sndMusic', label: 'With music playing', options: [['free', 'Ignore it'], ['room', 'Leave room for the beat'], ['along', 'Play along (key and tempo)']] },
   { kind: 'sndpage' },
@@ -20959,7 +21042,7 @@ function renderSoundPage(body: HTMLElement) {
   note('With no music playing, the drums')?.remove();
   reactP.append(renderMixGrid('music'));
   // Show the instruments: a style, its strength, what shows (in the particles) and the experimental ones.
-  const showDet = group(reactP, 'Show the instruments', ['sndShow', 'sndShowAmt']);
+  const showDet = group(reactP, 'Show the instruments', ['sndShow', 'sndShowShape', 'sndShowAmt']);
   const chipRow = (keys: [string, keyof Settings][], when: () => boolean) => {
     const row = mk('div', 'sndp-beats');
     for (const [name, key] of keys) {
@@ -20975,10 +21058,10 @@ function renderSoundPage(body: HTMLElement) {
     refreshers.push(() => (row.hidden = !when()));
     return row;
   };
-  showDet.append(chipRow([['Notes', 'sndShowNotes'], ['Kick', 'sndShowKick'], ['Bass', 'sndShowBass'], ['Pad', 'sndShowPad']], () => settings.sndShow === 'particles'));
+  showDet.append(chipRow([['Notes', 'sndShowNotes'], ['Kick', 'sndShowKick'], ['Bass', 'sndShowBass'], ['Pad', 'sndShowPad']], () => settings.sndShow in SHOW_MODES));
   const exp = mk('details', 'tl-fold');
   exp.append(mk('summary', '', 'Experimental'));
-  exp.append(chipRow([['Scope', 'sndShowScope'], ['Chladni', 'sndShowChladni'], ['Scan trace', 'sndShowTrace']], () => true));
+  exp.append(chipRow([['Scan trace', 'sndShowTrace']], () => true));
   refreshers.push(() => (exp.hidden = settings.sndShow === 'off'));
   showDet.append(exp);
 
@@ -23368,12 +23451,9 @@ function drawSoundGuides(S: ParticleSound) {
   if (!sndGuides) {
     sndGuides = document.createElement('div');
     sndGuides.className = 'snd-guides';
-    sndGuides.innerHTML = '<div class="snd-step" data-label="Steps"></div>';
+    sndGuides.innerHTML = '<div class="snd-step"></div>';
     canvas.parentElement!.append(sndGuides);
   }
-  // Glow: the guides lit; Score: each named.
-  sndGuides.classList.toggle('snd-glow', settings.sndShow === 'glow');
-  sndGuides.classList.toggle('snd-score', settings.sndShow === 'score');
   const N = settings.sndStrings > 0 ? Math.max(2, Math.round(settings.sndStringCount)) : 0;
   const lines = sndGuides.querySelectorAll<HTMLElement>('.snd-string');
   if (lines.length !== N) {
@@ -23382,7 +23462,6 @@ function drawSoundGuides(S: ParticleSound) {
       const l = document.createElement('div');
       l.className = 'snd-string';
       l.style.left = `${((k + 0.5) / N) * 100}%`;
-      if (k === 0) l.dataset.label = 'Strings';
       sndGuides.append(l);
     }
   }
@@ -23611,14 +23690,10 @@ function soundTick(dt: number) {
     }
   } else sndSlow = 0;
   if ((studio?.mode ?? 'off') !== (sndOn && snd ? studioPref : 'off')) syncStudio();
-  const guideStyle = GUIDE_STYLES.has(settings.sndShow) ? settings.sndShow : '';
-  const scanOn = sndOn && !!snd && settings.sndScan > 0 && !!guideStyle;
-  if (sndScanEl) {
-    sndScanEl.hidden = !scanOn;
-    sndScanEl.classList.toggle('snd-glow', guideStyle === 'glow');
-    sndScanEl.dataset.label = guideStyle === 'score' ? 'Scanline' : '';
-  }
-  const guidesOn = sndOn && !!snd && !!guideStyle && (settings.sndStrings > 0 || settings.sndSeq > 0) && !paused;
+  const lines = settings.sndShow === 'lines';
+  const scanOn = sndOn && !!snd && settings.sndScan > 0 && lines;
+  if (sndScanEl) sndScanEl.hidden = !scanOn;
+  const guidesOn = sndOn && !!snd && lines && (settings.sndStrings > 0 || settings.sndSeq > 0) && !paused;
   if (sndGuides) sndGuides.hidden = !guidesOn;
   if (!sndOn || !snd || paused || document.hidden) {
     sndHitQ.length = 0;

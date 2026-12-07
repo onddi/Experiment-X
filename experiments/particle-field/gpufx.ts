@@ -136,6 +136,7 @@ uniform vec2 uPtr; uniform vec2 uPtrs[4]; uniform vec3 uWave;
 // Show the instruments (showinst.ts): note spots, kick rings, the bass band, the pad's tint.
 uniform int uShowN, uRingN; uniform vec4 uShowP[${SHOW_PTS}]; uniform vec3 uShowC[${SHOW_PTS}]; uniform vec4 uRing[${SHOW_RINGS}];
 uniform vec3 uBandP, uBandC; uniform vec4 uPadT;
+uniform int uShowMode; // 0 light, 1 paint
 vec4 px(vec2 uv){ return texture(uSrc, clamp(uv, .0005, .9995)); }
 float lumOf(vec3 c){ return max(c.r, max(c.g, c.b)); }
 // What a mirror at uv facing R sees (R: x right, y up, z to the eye): the
@@ -721,19 +722,30 @@ void main(){
   if (uShowN > 0 || uRingN > 0 || uBandP.z > .001 || uPadT.a > .001) {
     // Only what's lit (the particles) lights up: the empty dark stays dark.
     float lit = smoothstep(.05, .25, max(c.r, max(c.g, c.b)));
-    vec3 add = vec3(ringLit * 1.4);
+    // Paint: the rings take the chord's colour, the bass band its own.
+    vec3 add = (uShowMode == 1 ? uBandC : vec3(1.)) * ringLit * 1.4;
+    float wsum = ringLit * 1.4;
     for (int k = 0; k < ${SHOW_PTS}; k++) {
       if (k >= uShowN) break;
       vec2 d = (uv - uShowP[k].xy) * vec2(asp(), 1.);
-      add += uShowC[k] * exp(-dot(d, d) / (uShowP[k].z * uShowP[k].z)) * uShowP[k].w;
+      float w = exp(-dot(d, d) / (uShowP[k].z * uShowP[k].z)) * uShowP[k].w;
+      add += uShowC[k] * w; wsum += w;
     }
     float bd = (uv.y - uBandP.x) / max(uBandP.y, 1e-3);
-    add += uBandC * exp(-bd * bd) * uBandP.z;
-    // Brighter by as much again as the light, and washed with its colour.
-    c.rgb = c.rgb * (1. + dot(add, vec3(.33)) * 5. * lit) + add * c.a * lit * .6;
-    // And a faint glow round them, so a spot reads even where the particles are thin.
-    vec3 halo = min(add, vec3(1.)) * .03;
-    c.rgb += halo; c.a = max(c.a, max(halo.r, max(halo.g, halo.b)));
+    float bw = exp(-bd * bd) * uBandP.z;
+    add += uBandC * bw; wsum += bw;
+    if (uShowMode == 1) {
+      // Paint: the particles take the colours, keeping their brightness.
+      float pl = max(c.r, max(c.g, c.b));
+      vec3 col = add / max(wsum, 1e-3);
+      c.rgb = mix(c.rgb, pl * col * 1.3, min(1., wsum) * lit * .9);
+    } else {
+      // Brighter by as much again as the light, and washed with its colour.
+      c.rgb = c.rgb * (1. + dot(add, vec3(.33)) * 5. * lit) + add * c.a * lit * .6;
+      // And a faint glow round them, so a spot reads even where the particles are thin.
+      vec3 halo = min(add, vec3(1.)) * .03;
+      c.rgb += halo; c.a = max(c.a, max(halo.r, max(halo.g, halo.b)));
+    }
     // The pad: the field breathes brighter and takes the chord's colour.
     float pl = max(c.r, max(c.g, c.b));
     c.rgb = mix(c.rgb, pl * uPadT.rgb, uPadT.a * .45) * (1. + uPadT.a * .3);
@@ -1231,6 +1243,7 @@ export class GpuFx {
     const sh = F.show;
     gl.uniform1i(u('main.uShowN'), sh ? sh.n : 0);
     gl.uniform1i(u('main.uRingN'), sh ? sh.ringN : 0);
+    gl.uniform1i(u('main.uShowMode'), sh ? sh.mode : 0);
     if (sh) {
       gl.uniform4fv(u('main.uShowP[0]'), sh.pts);
       gl.uniform3fv(u('main.uShowC[0]'), sh.cols);

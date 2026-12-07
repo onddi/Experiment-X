@@ -78,7 +78,7 @@ export type SimForces = {
   /** Show the instruments: the scope figure's points (x, y each, SCOPE_PTS of them) and its pull; the Chladni plate (n, m, push). */
   scope?: Float32Array | null;
   scopeK?: number;
-  chladni?: [number, number, number] | null;
+  chladni?: [number, number, number, number] | null;
   /** Resting particles (piles, sticking) stay put while the push on them is under this (0: never). */
   restHold: number;
   /** Resident only: lifespan in frames (for a swallowed one's new span), swallowing, coasting. */
@@ -176,7 +176,7 @@ uniform vec4 uSw[${SIM_MAX_SWEEP}]; uniform float uSwR[${SIM_MAX_SWEEP}]; unifor
 uniform vec4 uPull[${SIM_MAX_PULL}]; uniform int uNPull;
 uniform float uRestHold, uLife;
 uniform int uSwallow, uCoast;
-uniform vec2 uScope[${SCOPE_PTS}]; uniform float uScopeK; uniform vec3 uCh;
+uniform vec2 uScope[${SCOPE_PTS}]; uniform float uScopeK; uniform vec4 uCh;
 vec2 placed(vec2 q){ vec2 d = q - uPl.xy; return uPl.xy + uPl.zw + vec2(d.x * uPlCS.x - d.y * uPlCS.y, d.x * uPlCS.y + d.y * uPlCS.x); }
 
 uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
@@ -317,13 +317,14 @@ bool simMove(int i, inout vec2 p, inout vec2 v, vec4 A, vec4 B, inout uint st, i
     vec2 d = best - p; float dl = sqrt(bd) + .001;
     a += d / dl * uScopeK * min(1., dl / 20.) + tg * uScopeK * .3;
   }
-  if (uCh.z > 0.) {
-    // Chladni: towards the plate's still lines.
+  if (uCh.z > 0. || uCh.w > 0.) {
+    // Chladni: towards the plate's still lines; a kick (w) shakes them off, every way.
     float X = p.x / uView.x, Y = p.y / uView.y, P = 3.14159265, n = uCh.x, m = uCh.y;
     float sn = sin(n * P * X), sm = sin(m * P * X), tn = sin(n * P * Y), tm = sin(m * P * Y);
     float u = sn * tm - sm * tn;
     vec2 g = vec2(n * P * cos(n * P * X) * tm - m * P * cos(m * P * X) * tn, m * P * sn * cos(m * P * Y) - n * P * sm * cos(n * P * Y));
     a += -u * g / (length(g) + .001) * uCh.z;
+    if (uCh.w > 0.) { float an = fract(sin(dot(p, vec2(12.9898, 78.233)) + uCh.w * 91.7) * 43758.5453) * 6.2831853; a += vec2(cos(an), sin(an)) * uCh.w; }
   }
   for (int k = 0; k < ${SIM_MAX_PINCH}; k++) {
     if (k >= uNPinch) break;
@@ -1112,7 +1113,7 @@ export class GpuSim {
     gl.uniform1i(U('uNPull'), Math.min(SIM_MAX_PULL, F.pulls.length / 4));
     gl.uniform1f(U('uScopeK'), F.scope && F.scopeK ? F.scopeK : 0);
     if (F.scope) gl.uniform2fv(U('uScope[0]'), F.scope);
-    gl.uniform3f(U('uCh'), F.chladni?.[0] ?? 1, F.chladni?.[1] ?? 2, F.chladni?.[2] ?? 0);
+    gl.uniform4f(U('uCh'), F.chladni?.[0] ?? 1, F.chladni?.[1] ?? 2, F.chladni?.[2] ?? 0, F.chladni?.[3] ?? 0);
     gl.uniform1f(U('uRestHold'), F.restHold);
     gl.uniform1i(U('uAux'), F.aux ? 1 : 0);
     gl.uniform1f(U('uLife'), F.life ?? 0);
