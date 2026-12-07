@@ -3381,3 +3381,12 @@ html:has(body.see-through) { color-scheme: normal; }
 .move-row .move-name small { font-size: 11px; color: var(--muted); }
 .move-row > .row { flex: 1; min-width: 0; margin: 0; }
 .mg-chip .mg-moving { font-size: 14px; line-height: 1; opacity: .85; text-transform: none; letter-spacing: 0; }
+
+/* Palette choices show their colours: a strip of blocks framed in the
+   palette's background, beside each name in the list and under the value. */
+.pal-strip { display: block; height: 8px; border: 2px solid transparent; border-radius: 5px; box-sizing: content-box; text-decoration: none; }
+.pal-strip[hidden] { display: none; }
+.rack-row b.has-strip .pal-strip { height: 4px; border-width: 1.5px; margin-top: 3px; }
+.knob-menu button.with-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.knob-menu button.with-strip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.knob-menu button.with-strip .pal-strip { flex: 0 0 64px; }
