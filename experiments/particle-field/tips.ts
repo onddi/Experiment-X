@@ -38,6 +38,7 @@ export const TIPS: Record<string, string> = {
   linkDist: 'Draws lines between particles closer than this.',
   ribbonLen: 'How long each ribbon trail is.',
   glyphSet: 'Which characters the particles show.',
+  glyphMix: 'More character sets shown alongside the first. With a random pick each set gets an equal share of the particles, however many characters it has.',
   glyphText: 'Your own characters for the particles to show.',
   sizeVar: 'How much particle sizes differ from each other.',
   glyphPick: 'How each particle picks its character.',
@@ -376,7 +377,7 @@ export const TIPS: Record<string, string> = {
 export const LENSES: [id: string, label: string, keys: string[]][] = [
   ['colour', 'Colour', ['palette', 'customColors', 'customBg', 'colorBy', 'hueShift', 'audioHue', 'audioHueAmt', 'audioPalEvery', 'audioNoteHue', 'audioFlowHue', 'audioRhymeHue', 'audioMonoBuild', 'audioInvert', 'audioBgFlash', 'lensSplit', 'mirrorWorld', 'drawColour', 'maskFx']],
   ['light', 'Light', ['glow', 'render', 'audioBright', 'audioBassGlow', 'audioVoxGlow', 'audioBgFlash', 'audioSnareFlash', 'audioHatTwinkle', 'audioSylFlash', 'audioPauseDim', 'lifeFade', 'depth', 'audioInvert']],
-  ['particle', 'Particle', ['render', 'mixStyles', 'size', 'sizeVar', 'lifeSize', 'lifeFade', 'glyphSet', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'audioBassThrob', 'depth']],
+  ['particle', 'Particle', ['render', 'mixStyles', 'size', 'sizeVar', 'lifeSize', 'lifeFade', 'glyphSet', 'glyphMix', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'audioBassThrob', 'depth']],
   ['trails', 'Trails', ['trail', 'ribbonLen', 'linkDist', 'audioTrailEnergy', 'audioTunnel', 'audioTunnelTurn', 'audioEcho']],
   ['amount', 'Amount', ['count', 'lifespan', 'emitter', 'emitMode', 'emitRate', 'burstEvery', 'burstSize', 'renew', 'densityMode', 'maskShare']],
   ['movement', 'Movement', ['speed', 'friction', 'jitter', 'flow', 'flowType', 'flowScale', 'flowSpeed', 'gravity', 'wind', 'windDir', 'flock', 'flockAlign', 'flockCohesion', 'flockSep', 'flockRange', 'space', 'spaceDist', 'predators', 'predLook', 'predChase', 'predCatch', 'predSpeed', 'predFear', 'edges', 'hitWalls', 'hitDo', 'hitBounce', 'hitFriction', 'hitFloor', 'hitObstacles', 'spawnOn', 'spawnCount', 'spawnSpeed', 'spawnLife', 'launchSpeed', 'launchDir', 'launchSpread', 'audioSpeed', 'audioFlow', 'audioSway', 'audioEnergyShake', 'audioStutter', 'audioGravFlip', 'audioFlowSpeed']],
