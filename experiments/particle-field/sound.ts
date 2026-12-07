@@ -514,6 +514,7 @@ export interface SoundParams {
   echo: number;
   sweep: number; // a low-pass that opens with the energy
   field: number; // Field drive: how much count, speed and clumping lead (0 = none)
+  lead?: number; // Field leads the song: the field arranges it (beat, bass, key, tempo, chords, surges; 0 = none)
   fieldSong?: boolean; // the Field style: no genre, the picture sets the tempo too
   chorus: number;
   depth: number; // near particles louder and wider, far ones quieter and roomier
@@ -3424,7 +3425,7 @@ export class ParticleSound {
       else if (since >= per * 2) move = true;
     } else if (Math.floor(this.beat / per) !== Math.floor(before / per)) move = true;
     // Above half Field drive, a new scene, a shape forming or a burst can move the chord on too.
-    else if (P.field > 0.5 && since > 2 && (F.scene || F.shape || F.thump > 0.5) && Math.random() < (P.field - 0.5) * 2) move = true;
+    else if ((P.lead ?? 0) > 0.5 && since > 2 && (F.scene || F.shape || F.thump > 0.5) && Math.random() < ((P.lead ?? 0) - 0.5) * 2) move = true;
     if (move) {
       this.chord++;
       this.lastChange = this.beat;
@@ -4051,7 +4052,7 @@ export class ParticleSound {
     return m === 'full' && this.fieldMv ? this.fieldMv : m;
   }
 
-  /** Once a bar, Field drive reads the field: a calm stretch thins the beat, a
+  /** Once a bar, Field leads the song reads the field: a calm stretch thins the beat, a
    *  wild one fills it, a surge builds and drops; the scene's colour sets the
    *  key and its pace nudges the tempo. */
   private fieldBar(F: SoundFrame, D: number) {
@@ -4078,7 +4079,7 @@ export class ParticleSound {
     else if (want !== this.keyShift && ++this.keyBars >= 2) this.keyShift = want;
   }
 
-  /** The tempo: the setting, nudged by the field's pace above half Field drive
+  /** The tempo: the setting, nudged by the field's pace above half Field leads the song
    *  (the Field style follows it outright), a few BPM a bar at most. */
   private fieldTempo(base: number, D: number) {
     const pace = Math.min(1, this.eBar * 1.8);
@@ -4114,7 +4115,7 @@ export class ParticleSound {
     const V = P.vary;
     const hits = new Map<DrumRow, { v: number; n: number }>();
     const calm = P.follow * Math.max(0, 0.7 - e * 1.6);
-    const lead = Math.max(0, (P.follow - 0.5) * 2);
+    const lead = (P.lead ?? 0) > 0 ? Math.max(0, (P.follow - 0.5) * 2) : 0;
     const m2 = Math.max(1, this.gridMean * 2);
     const G = this.grid;
     const crowd = (r: DrumRow) => (r === 'k' ? G[6] + G[7] : r === 's' || r === 'c' || r === 'r' ? G[3] + G[4] : r === 'h' || r === 'o' ? G[0] + G[1] : (G[2] + G[5]) * 1) / m2;
@@ -4646,12 +4647,14 @@ export class ParticleSound {
 
     // Clock: the song's tempo when playing along, else the Tempo setting.
     const along = P.music === 'along' && F.musicOn && F.bpm > 40;
-    const bpm = along ? F.bpm : this.tempoNow && (P.fieldSong || D > 0.5) ? this.tempoNow : P.tempo;
+    // Field leads the song: once a bar the field arranges it (fieldBar, fieldTempo).
+    const Ld = P.lead ?? 0;
+    const bpm = along ? F.bpm : this.tempoNow && (P.fieldSong || Ld > 0.5) ? this.tempoNow : P.tempo;
     if (along) this.keyShift = 0;
     else if (Math.floor(this.beat / 4) !== this.fieldBarN) {
       this.fieldBarN = Math.floor(this.beat / 4);
-      this.fieldBar(F, D);
-      this.fieldTempo(P.tempo, D);
+      this.fieldBar(F, Ld);
+      this.fieldTempo(P.tempo, Ld);
     }
     // Where the crowd sits, top to bottom (a small sample, smoothed).
     if (F.n > 0) {
@@ -5111,10 +5114,12 @@ export class ParticleSound {
           if (play) bq = { deg, vel: s % 8 === 0 ? 1 : 0.8, len: len * P.length * this.lenK, slide: false, up: 0 };
         }
       }
-      // Field drive: a crowd high on the screen lifts the bass an octave, the
-      // odd soft note moves to the fifth, and a spread-out field holds notes longer.
-      if (bq && D > 0.25 && pat === 'beat') {
-        const lift = (D - 0.25) / 0.75;
+      // Field leads the song: a crowd high on the screen lifts the bass an
+      // octave, the odd soft note moves to the fifth, and a spread-out field
+      // holds notes longer.
+      const Lb = P.lead ?? 0;
+      if (bq && Lb > 0.25 && pat === 'beat') {
+        const lift = (Lb - 0.25) / 0.75;
         if (this.hiS > 0.6 && Math.random() < lift * 0.5) bq.deg += this.L;
         else if (bq.vel < 1 && Math.random() < lift * 0.2) bq.deg = this.chordTone(2);
         bq.len *= 1 + lift * (this.spreadS - 0.5) * 0.8;

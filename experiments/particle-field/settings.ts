@@ -212,6 +212,8 @@ export interface Settings {
   sndEcho: number;
   sndSweep: number;
   sndField: number;
+  /** Field leads the song: once a bar the field arranges it (thins or fills the beat, lifts the bass, sets the key from the colour, nudges the tempo, moves chords, builds and drops). 0 = off, as scenes were before it. */
+  sndLead: number;
   sndChorus: number;
   sndDepth: number;
   sndBass: number;
@@ -978,6 +980,7 @@ export const DEFAULTS: Settings = {
   sndEcho: 0,
   sndSweep: 0,
   sndField: 0.5,
+  sndLead: 0,
   sndChorus: 0,
   sndDepth: 0.6,
   sndBass: 0,
