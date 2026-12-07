@@ -79,6 +79,8 @@ export type SimForces = {
   scope?: Float32Array | null;
   scopeK?: number;
   chladni?: [number, number, number, number] | null;
+  /** Show the instruments, experimental: plucks (x, force, phase, wavenumber; uExp.w their width), sparks (x, y, reach, force), the melody path's pull (x, y, reach, force), and the pitch lift, equaliser columns and their pull. */
+  exp?: ExpForces | null;
   /** Resting particles (piles, sticking) stay put while the push on them is under this (0: never). */
   restHold: number;
   /** Resident only: lifespan in frames (for a swallowed one's new span), swallowing, coasting. */
@@ -91,6 +93,9 @@ export type SimForces = {
   aux: boolean;
 };
 
+/** Show the instruments' experimental forces, at most this many plucks, sparks and equaliser columns. */
+export const EXP_MAX = 8;
+export type ExpForces = { pk: Float32Array; pkN: number; pkW: number; sp: Float32Array; spN: number; path: [number, number, number, number]; lift: number; eq: Float32Array; eqN: number; eqK: number };
 export const SIM_FLOWS: Record<string, number> = { curl: 0, tide: 1, waves: 2, vortex: 3, wind: 4, cells: 5, rise: 6, spiral: 7, fluid: 8, fractal: 9 };
 /** The Fluid flow's grid (fluid.ts): velocities per cell, cell size in px, wrapping or walled. */
 export type SimFluid = { W: number; H: number; cell: number; wrap: boolean; u: Float32Array; v: Float32Array; gen: number };
@@ -177,6 +182,8 @@ uniform vec4 uPull[${SIM_MAX_PULL}]; uniform int uNPull;
 uniform float uRestHold, uLife;
 uniform int uSwallow, uCoast;
 uniform vec2 uScope[${SCOPE_PTS}]; uniform float uScopeK; uniform vec4 uCh;
+// Show the instruments' experimental ones (see SimForces.exp).
+uniform vec4 uPk[${EXP_MAX}], uSp[${EXP_MAX}], uPath, uExp; uniform int uPkN, uSpN; uniform float uEq[${EXP_MAX}];
 vec2 placed(vec2 q){ vec2 d = q - uPl.xy; return uPl.xy + uPl.zw + vec2(d.x * uPlCS.x - d.y * uPlCS.y, d.x * uPlCS.y + d.y * uPlCS.x); }
 
 uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
@@ -325,6 +332,34 @@ bool simMove(int i, inout vec2 p, inout vec2 v, vec4 A, vec4 B, inout uint st, i
     vec2 g = vec2(n * P * cos(n * P * X) * tm - m * P * cos(m * P * X) * tn, m * P * sn * cos(m * P * Y) - n * P * sm * cos(n * P * Y));
     a += -u * g / (length(g) + .001) * uCh.z;
     if (uCh.w > 0.) { float an = fract(sin(dot(p, vec2(12.9898, 78.233)) + uCh.w * 91.7) * 43758.5453) * 6.2831853; a += vec2(cos(an), sin(an)) * uCh.w; }
+  }
+  // Show the instruments, experimental. Pluck: the particles along a ringing string sway, a wave along it.
+  for (int k = 0; k < ${EXP_MAX}; k++) {
+    if (k >= uPkN) break;
+    vec4 q = uPk[k]; float dx = (p.x - q.x) / uExp.w;
+    a.x += sin(p.y * q.w + q.z) * q.y * exp(-dx * dx);
+  }
+  // Sparks: thrown out from where a note played.
+  for (int k = 0; k < ${EXP_MAX}; k++) {
+    if (k >= uSpN) break;
+    vec4 q = uSp[k]; vec2 d = p - q.xy; float l = length(d);
+    if (l < q.z && l > .5) a += d / l * q.w * (1. - l / q.z);
+  }
+  // Melody path: after the leader, to where the last note played.
+  if (uPath.w > 0.) {
+    vec2 d = uPath.xy - p; float l = length(d) + .001;
+    if (l < uPath.z) a += d / l * uPath.w * min(1., l / 12.) * (1. - l / uPath.z * .5);
+  }
+  // Pitch lift: high notes up, low ones down.
+  a.y += uExp.x;
+  // Equaliser: a column per instrument, low to high, filled as high as it's loud.
+  if (uExp.y > .5) {
+    int N = int(uExp.y + .5);
+    int c = i - (i / N) * N;
+    float cw = uView.x / float(N);
+    float tx = (float(c) + .5 + (fract(C.w * 7.13) - .5) * .7) * cw;
+    float ty = uView.y * (1. - .03 - C.w * uEq[c] * .9);
+    a += clamp((vec2(tx, ty) - p) * .02, -1., 1.) * uExp.z;
   }
   for (int k = 0; k < ${SIM_MAX_PINCH}; k++) {
     if (k >= uNPinch) break;
@@ -1114,6 +1149,16 @@ export class GpuSim {
     gl.uniform1f(U('uScopeK'), F.scope && F.scopeK ? F.scopeK : 0);
     if (F.scope) gl.uniform2fv(U('uScope[0]'), F.scope);
     gl.uniform4f(U('uCh'), F.chladni?.[0] ?? 1, F.chladni?.[1] ?? 2, F.chladni?.[2] ?? 0, F.chladni?.[3] ?? 0);
+    const E = F.exp;
+    gl.uniform1i(U('uPkN'), E ? E.pkN : 0);
+    gl.uniform1i(U('uSpN'), E ? E.spN : 0);
+    if (E) {
+      gl.uniform4fv(U('uPk[0]'), E.pk);
+      gl.uniform4fv(U('uSp[0]'), E.sp);
+      gl.uniform1fv(U('uEq[0]'), E.eq);
+    }
+    gl.uniform4fv(U('uPath'), E ? E.path : [0, 0, 0, 0]);
+    gl.uniform4f(U('uExp'), E ? E.lift : 0, E ? E.eqN : 0, E ? E.eqK : 0, E ? E.pkW : 1);
     gl.uniform1f(U('uRestHold'), F.restHold);
     gl.uniform1i(U('uAux'), F.aux ? 1 : 0);
     gl.uniform1f(U('uLife'), F.life ?? 0);

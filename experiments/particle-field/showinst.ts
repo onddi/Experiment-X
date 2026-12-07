@@ -70,6 +70,8 @@ export class InstShow {
   private bandHold = 0;
   private bandC: [number, number, number] = [1, 1, 1];
   private padA = 0;
+  private padSwell = 0;
+  private chord = -1;
   private padC: [number, number, number] = [1, 1, 1];
   private sec: [number, number, number, number] = [0, 0, 0, 0];
   private pulse = 0;
@@ -119,7 +121,6 @@ export class InstShow {
       } else if (e.kind === 'hat' && o.kick) sec[1] = Math.max(sec[1], k * 0.35);
     }
     if (o.bass) sec[2] = Math.max(sec[2], this.bandS);
-    if (o.pad) sec[3] = Math.max(sec[3], Math.min(1, padLevel * 1.6));
     const chordC = pcColour(chordPc);
     for (const s of this.spots) s.age += dt;
     this.spots = this.spots.filter((s) => s.age < s.life);
@@ -134,8 +135,16 @@ export class InstShow {
       this.bandC[i] += (chordC[i] - this.bandC[i]) * ease;
       this.padC[i] += (chordC[i] - this.padC[i]) * ease;
     }
-    const padTo = o.pad ? Math.min(1, padLevel * 1.6) : 0;
-    this.padA += (padTo - this.padA) * Math.min(1, dt * 3);
+    // The pad: a swell on each new chord (the pad plays it), easing back to a glow while it holds.
+    this.padSwell *= Math.exp(-dt * 0.9);
+    if (chordPc !== this.chord) {
+      if (this.chord >= 0) this.padSwell = 1;
+      this.chord = chordPc;
+    }
+    const padOn = o.pad && padLevel > 0.01;
+    const padTo = padOn ? 0.3 + 0.7 * this.padSwell : 0;
+    this.padA += (padTo - this.padA) * Math.min(1, dt * (padTo > this.padA ? 8 : 3));
+    if (o.pad) sec[3] = Math.max(sec[3], padOn ? this.padA : 0);
 
     const F = this.out;
     F.n = this.spots.length;

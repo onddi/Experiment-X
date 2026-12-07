@@ -35,7 +35,7 @@ import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
 import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
-import { GpuSim, type SimForces, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES } from './gpusim.ts';
+import { GpuSim, type SimForces, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -706,7 +706,7 @@ const macroFmt = (v: number) => (Math.abs(v - 0.5) < 0.01 ? 'as set' : `${v > 0.
 // What plays: each layer on or off; off remembers its level for when it comes back.
 const SND_LAYER_CHIPS: [string, keyof Settings][] = [['Strings', 'sndStrings'], ['Pad', 'sndDrone'], ['Steps', 'sndSeq'], ['Chimes', 'sndHits'], ['Grains', 'sndGrain'], ['Scanline', 'sndScan'], ['Touch', 'sndTouch'], ['Bass', 'sndBass'], ['Drums', 'sndDrums'], ['Accents', 'sndAccents']];
 const SND_MEM_KEY = 'particle-field:sound-layer-levels';
-const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndShowAmt', 'sndShowNotes', 'sndShowKick', 'sndShowBass', 'sndShowPad', 'sndShowShape', 'sndShowTrace', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndEngine', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
+const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndShowAmt', 'sndShowNotes', 'sndShowKick', 'sndShowBass', 'sndShowPad', 'sndShowShape', 'sndShowTrace', 'sndShowPluck', 'sndShowPath', 'sndShowSparks', 'sndShowLift', 'sndShowFreeze', 'sndShowEq', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndEngine', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
 const SND_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 let sndOn = false;
 // Feed's Mute: the sound sleeps, so nothing plays and nothing moves the field.
@@ -2024,6 +2024,7 @@ function step(dt: number) {
       scope: scopeK > 0 ? scopePts : null,
       scopeK,
       chladni: plate,
+      exp: expF,
       restHold: sticky && blastK === 0 ? restHold : 0,
       swarm: !!swarm,
       aux,
@@ -2403,6 +2404,40 @@ function step(dt: number) {
           const an = Math.random() * Math.PI * 2;
           ax += Math.cos(an) * plate[3];
           ay += Math.sin(an) * plate[3];
+        }
+      }
+      if (expF) {
+        // The experimental ones, as gpusim.ts works them out.
+        const E = expF;
+        for (let k = 0; k < E.pkN; k++) {
+          const dx = (px[i] - E.pk[k * 4]) / E.pkW;
+          if (dx * dx < 9) ax += Math.sin(py[i] * E.pk[k * 4 + 3] + E.pk[k * 4 + 2]) * E.pk[k * 4 + 1] * Math.exp(-dx * dx);
+        }
+        for (let k = 0; k < E.spN; k++) {
+          const dx = px[i] - E.sp[k * 4], dy = py[i] - E.sp[k * 4 + 1], l = Math.sqrt(dx * dx + dy * dy), r = E.sp[k * 4 + 2];
+          if (l < r && l > 0.5) {
+            const f = E.sp[k * 4 + 3] * (1 - l / r);
+            ax += (dx / l) * f;
+            ay += (dy / l) * f;
+          }
+        }
+        if (E.path[3] > 0) {
+          const dx = E.path[0] - px[i], dy = E.path[1] - py[i], l = Math.sqrt(dx * dx + dy * dy) + 0.001;
+          if (l < E.path[2]) {
+            const f = E.path[3] * Math.min(1, l / 12) * (1 - (l / E.path[2]) * 0.5);
+            ax += (dx / l) * f;
+            ay += (dy / l) * f;
+          }
+        }
+        ay += E.lift;
+        if (E.eqN > 0) {
+          const c = i % E.eqN;
+          const cw = w / E.eqN;
+          const r = rnd[i];
+          const tx = (c + 0.5 + ((r * 7.13) % 1 - 0.5) * 0.7) * cw;
+          const ty = h * (1 - 0.03 - r * E.eq[c] * 0.9);
+          ax += Math.max(-1, Math.min(1, (tx - px[i]) * 0.02)) * E.eqK;
+          ay += Math.max(-1, Math.min(1, (ty - py[i]) * 0.02)) * E.eqK;
         }
       }
       for (const pp of pinchPts) {
@@ -3588,6 +3623,87 @@ function showFrame(dt: number) {
     showFx = showSz = null;
   }
   shapesFrame(dt, st === 'shapes' && !!snd);
+  expFrame(dt, st !== 'off' && !!snd);
+}
+// The experimental ones, each tied to one instrument, at any style but Off:
+// Pluck (strings), Melody path and Sparks (notes), Pitch lift (the melody's
+// pitch), Stop-motion (the kick) and Equaliser (every instrument's level).
+const xp = {
+  pk: [] as { x: number; f: number; ph: number; kw: number; env: number }[],
+  sp: [] as { x: number; y: number; f: number; age: number }[],
+  path: [0, 0] as [number, number],
+  pathTo: [0, 0] as [number, number],
+  pathEnv: 0,
+  lift: 0,
+  liftTo: 0,
+  eq: new Float32Array(EXP_MAX),
+};
+const EQ_LAYERS = ['bass', 'drums', 'pad', 'chords', 'strings', 'steps', 'chimes'] as const;
+let expF: ExpForces | null = null;
+const expOut: ExpForces = { pk: new Float32Array(EXP_MAX * 4), pkN: 0, pkW: 1, sp: new Float32Array(EXP_MAX * 4), spN: 0, path: [0, 0, 0, 0], lift: 0, eq: new Float32Array(EXP_MAX), eqN: 0, eqK: 0 };
+function expFrame(dt: number, on: boolean) {
+  const S = settings;
+  expF = null;
+  if (!on || !snd) {
+    xp.pk.length = xp.sp.length = 0;
+    xp.pathEnv = xp.lift = 0;
+    return;
+  }
+  const A = S.sndShowAmt;
+  const any = S.sndShowPluck || S.sndShowPath || S.sndShowSparks || S.sndShowLift || S.sndShowEq;
+  for (const e of sndEv) {
+    const k = Math.min(1, 0.4 + e.k);
+    if (e.kind === 'kick' && S.sndShowFreeze) stutterUntil = Math.max(stutterUntil, performance.now() + 60 + 60 * k);
+    if (e.kind !== 'note') continue;
+    const has = e.x !== undefined && e.y !== undefined;
+    if (S.sndShowPluck && e.layer === 'strings' && has) {
+      if (xp.pk.length >= EXP_MAX) xp.pk.shift();
+      // Higher notes, more waves along the string.
+      xp.pk.push({ x: e.x! * w, f: A * k * 1.6, ph: 0, kw: ((2 + 4 * (e.p ?? 0.5)) * Math.PI) / h, env: 1 });
+    }
+    if (S.sndShowSparks && has) {
+      if (xp.sp.length >= EXP_MAX) xp.sp.shift();
+      xp.sp.push({ x: e.x! * w, y: e.y! * h, f: A * k * 4, age: 0 });
+    }
+    if (S.sndShowPath && has) {
+      if (xp.pathEnv <= 0.01) xp.path = [e.x! * w, e.y! * h];
+      xp.pathTo = [e.x! * w, e.y! * h];
+      xp.pathEnv = 1;
+    }
+    if (S.sndShowLift && e.p !== undefined) xp.liftTo = Math.max(-1, Math.min(1, (0.5 - e.p) * 3));
+  }
+  if (!any) return;
+  const F = expOut;
+  // Pluck: each string sways while it rings, the wave running along it.
+  for (const q of xp.pk) (q.env *= Math.exp(-dt * 2.2)), (q.ph += dt * 18);
+  xp.pk = xp.pk.filter((q) => q.env > 0.03);
+  F.pkN = xp.pk.length;
+  F.pkW = w * 0.035;
+  xp.pk.forEach((q, i) => F.pk.set([q.x, q.f * q.env, q.ph, q.kw], i * 4));
+  // Sparks: a short shove out from the note.
+  for (const q of xp.sp) q.age += dt;
+  xp.sp = xp.sp.filter((q) => q.age < 0.18);
+  F.spN = xp.sp.length;
+  xp.sp.forEach((q, i) => F.sp.set([q.x, q.y, Math.min(w, h) * 0.14, q.f * (1 - q.age / 0.18)], i * 4));
+  // Melody path: the leader glides to each note, and the crowd comes after it.
+  xp.pathEnv *= Math.exp(-dt * 0.8);
+  const ease = Math.min(1, dt * 6);
+  xp.path[0] += (xp.pathTo[0] - xp.path[0]) * ease;
+  xp.path[1] += (xp.pathTo[1] - xp.path[1]) * ease;
+  F.path = S.sndShowPath && xp.pathEnv > 0.02 ? [xp.path[0], xp.path[1], Math.hypot(w, h) * 0.35, A * 0.5 * xp.pathEnv] : [0, 0, 0, 0];
+  // Pitch lift: eases to the last note's height, and back to level when the melody rests.
+  const notes = Math.max(snd.levelOf('strings'), snd.levelOf('steps'), snd.levelOf('chimes'), snd.levelOf('scan'), snd.levelOf('touch'));
+  xp.lift += (xp.liftTo * Math.min(1, notes * 3) - xp.lift) * Math.min(1, dt * 4);
+  F.lift = S.sndShowLift ? xp.lift * A * 0.6 : 0;
+  // Equaliser: the instruments' levels, eased.
+  F.eqN = S.sndShowEq ? EQ_LAYERS.length : 0;
+  F.eqK = A * 2;
+  EQ_LAYERS.forEach((l, i) => {
+    const v = Math.min(1, snd!.levelOf(l) * 1.3);
+    xp.eq[i] += (v - xp.eq[i]) * Math.min(1, dt * (v > xp.eq[i] ? 12 : 3));
+    F.eq[i] = 0.08 + xp.eq[i] * 0.92;
+  });
+  expF = F;
 }
 // Shapes: the field held in the chord's figure, and moved by what plays. A
 // new chord jolts it into its new figure; a kick strikes the plate so the
@@ -13209,7 +13325,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndDepth', label: 'Depth (3D)', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.depth > 0 },
   { kind: 'select', key: 'sndShow', label: 'Style', options: [['off', 'Off'], ['lines', 'Lines'], ['particles', 'In the particles'], ['paint', 'Paint'], ['size', 'Size'], ['sections', 'Sections'], ['shapes', 'Shapes']] },
   { kind: 'select', key: 'sndShowShape', label: 'Shape', options: [['plate', 'Plate'], ['scope', 'Scope']], show: () => settings.sndShow === 'shapes' },
-  { kind: 'range', key: 'sndShowAmt', label: 'Strength', min: 0.1, max: 1, step: 0.05, format: pct, show: () => (settings.sndShow !== 'off' && settings.sndShow !== 'lines') || (settings.sndShow === 'lines' && settings.sndShowTrace) },
+  { kind: 'range', key: 'sndShowAmt', label: 'Strength', min: 0.1, max: 1, step: 0.05, format: pct, show: () => settings.sndShow !== 'off' && (settings.sndShow !== 'lines' || settings.sndShowTrace || settings.sndShowPluck || settings.sndShowPath || settings.sndShowSparks || settings.sndShowLift || settings.sndShowEq) },
   { kind: 'select', key: 'sndExportLen', label: 'Length', options: [['4', '4 bars'], ['8', '8 bars'], ['16', '16 bars'], ['32', '32 bars'], ['30s', '30 seconds'], ['60s', '1 minute'], ['180s', '3 minutes']] },
   { kind: 'select', key: 'sndMusic', label: 'With music playing', options: [['free', 'Ignore it'], ['room', 'Leave room for the beat'], ['along', 'Play along (key and tempo)']] },
   { kind: 'sndpage' },
@@ -21061,7 +21177,7 @@ function renderSoundPage(body: HTMLElement) {
   showDet.append(chipRow([['Notes', 'sndShowNotes'], ['Kick', 'sndShowKick'], ['Bass', 'sndShowBass'], ['Pad', 'sndShowPad']], () => settings.sndShow in SHOW_MODES));
   const exp = mk('details', 'tl-fold');
   exp.append(mk('summary', '', 'Experimental'));
-  exp.append(chipRow([['Scan trace', 'sndShowTrace']], () => true));
+  exp.append(chipRow([['Pluck', 'sndShowPluck'], ['Melody path', 'sndShowPath'], ['Sparks', 'sndShowSparks'], ['Pitch lift', 'sndShowLift'], ['Stop-motion', 'sndShowFreeze'], ['Equaliser', 'sndShowEq'], ['Scan trace', 'sndShowTrace']], () => true));
   refreshers.push(() => (exp.hidden = settings.sndShow === 'off'));
   showDet.append(exp);
 

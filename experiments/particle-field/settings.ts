@@ -357,8 +357,14 @@ export interface Settings {
   sndShowKick: boolean;
   sndShowBass: boolean;
   sndShowPad: boolean;
-  /** Experimental: the scanline's notes left glowing. */
+  /** Experimental: the scanline's notes left glowing; a string's particles sway as it rings; the crowd follows the melody; notes throw sparks; high notes lift the field; the kick freezes it; an equaliser of the instruments. */
   sndShowTrace: boolean;
+  sndShowPluck: boolean;
+  sndShowPath: boolean;
+  sndShowSparks: boolean;
+  sndShowLift: boolean;
+  sndShowFreeze: boolean;
+  sndShowEq: boolean;
   /** Export audio: bars ('8') or seconds ('30s'). */
   sndExportLen: string;
   tapThree: 'tempo' | 'drop' | 'shuffle' | 'none';
@@ -1122,6 +1128,12 @@ export const DEFAULTS: Settings = {
   sndShowBass: true,
   sndShowPad: true,
   sndShowTrace: false,
+  sndShowPluck: false,
+  sndShowPath: false,
+  sndShowSparks: false,
+  sndShowLift: false,
+  sndShowFreeze: false,
+  sndShowEq: false,
   sndExportLen: '8',
   tapThree: 'tempo',
   thumbWall: true,

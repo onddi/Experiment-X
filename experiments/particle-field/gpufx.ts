@@ -748,7 +748,7 @@ void main(){
     }
     // The pad: the field breathes brighter and takes the chord's colour.
     float pl = max(c.r, max(c.g, c.b));
-    c.rgb = mix(c.rgb, pl * uPadT.rgb, uPadT.a * .45) * (1. + uPadT.a * .3);
+    c.rgb = mix(c.rgb, pl * uPadT.rgb * 1.2, uPadT.a * .65) * (1. + uPadT.a * .6);
   }
   if (uVig > 0.) {
     vec2 d = (uv - .5) * vec2(asp(), 1.) / max(asp(), 1.);
