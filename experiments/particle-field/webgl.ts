@@ -56,7 +56,7 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN']);
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap']);
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
@@ -66,6 +66,7 @@ uniform vec2 view; // canvas size in CSS px
 uniform int fadeQ, lifeOn, lifeFade;
 uniform float fadeIn, fadeOut, nowSec, outSec;
 uniform int colorBy, cyclic, ptrOn;
+uniform int kinds, pitchMap; // Particle life's kinds; Pitches' map (0 mixed, 1 across, 2 rings)
 uniform vec3 ptr; // x, y, reach
 uniform float tCol, level;
 uniform vec3 bandL;
@@ -115,6 +116,8 @@ bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a,
   else if (colorBy == 8) u = span > 0. ? min(1., age / span) : C.z;
   else if (colorBy == 9) u = min(1., C.z * .3 + level * .85);
   else if (colorBy == 10) { int b = i - (i / 3) * 3; u = (b == 0 ? .08 + bandL.x * .2 : b == 1 ? .4 + bandL.y * .2 : .72 + bandL.z * .25) + C.z * .06; }
+  else if (colorBy == 11) u = (float(i % max(1, kinds)) + .5) / float(max(1, kinds));
+  else if (colorBy == 12) u = pitchMap == 1 ? clamp(p.x / view.x, 0., 1.) : pitchMap == 2 ? min(1., length(p - view * .5) / (length(view) * .5)) : fract(float(i) * .6180339887);
   k = clamp(int(floor(u * ${RES_SHADES}.)), 0, ${RES_SHADES - 1});
   return true;
 }
