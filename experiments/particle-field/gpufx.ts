@@ -4,6 +4,8 @@
 // frame it takes the picture as a texture and shades it. Feedback keeps its
 // own buffer, so it keeps the look before light and surface are added.
 
+import { SHOW_PTS, SHOW_RINGS, type ShowFx } from './showinst.ts';
+
 export type GpuFxParams = {
   bloom: number; spread: number; split: number; rays: number; /** 0 keeps the rings, 1 fills them into a smooth beam. */ raySmooth: number; flare: number; tint: [number, number, number];
   feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
@@ -21,7 +23,7 @@ export type GpuFxParams = {
 };
 /** ptrs: up to four glass lens centres (0–1, y up); ptr: the finger (or a drifting point).
  * kick (light), kickF (feedback, echo), kickL (lenses, displace), kickS (surface): 0..1 music pushes. */
-export type GpuFxFrame = { t: number; kick: number; kickF: number; kickL: number; kickS: number; ptr: [number, number]; ptrs: number[]; wave: [number, number, number] };
+export type GpuFxFrame = { t: number; kick: number; kickF: number; kickL: number; kickS: number; ptr: [number, number]; ptrs: number[]; wave: [number, number, number]; /** Show the instruments, in the particles. */ show?: ShowFx | null };
 
 const LENS_ID = { off: 0, glass: 1, shock: 2, kaleido: 3, liquid: 4, fisheye: 5, sort: 6, twirl: 7, pinch: 8, bulge: 9, tilt: 10, mirrorx: 11, mirrory: 12, quad: 13, repeat: 14, wave: 15, fan: 16, shatter: 17, zoom: 18, fractal: 19 } as const;
 const SURF_ID = { off: 0, led: 1, halftone: 2, ascii: 3, crt: 4, thermal: 5, mosaic: 6, stitch: 7, lego: 8, vhs: 9, oil: 10, neon: 11, riso: 12, paper: 13, linocut: 14 } as const;
@@ -132,6 +134,10 @@ uniform int uBlurMode; uniform float uBlur, uExp, uCon, uSat; uniform vec2 uBlur
 uniform vec3 uTint, uGA, uGB, uSkyA, uSkyB, uBgC;
 uniform int uSky, uMat, uMask, uLit; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT; uniform vec3 uLightC, uRimC; uniform float uRim, uAO;
 uniform vec2 uPtr; uniform vec2 uPtrs[4]; uniform vec3 uWave;
+// Show the instruments (showinst.ts): note spots, kick rings, the bass band, the pad's tint.
+uniform int uShowN, uRingN; uniform vec4 uShowP[${SHOW_PTS}]; uniform vec3 uShowC[${SHOW_PTS}]; uniform vec4 uRing[${SHOW_RINGS}];
+uniform vec3 uBandP, uBandC; uniform vec4 uPadT;
+uniform int uShowMode; // 0 light, 1 paint
 vec4 px(vec2 uv){ return texture(uSrc, clamp(uv, .0005, .9995)); }
 float lumOf(vec3 c){ return max(c.r, max(c.g, c.b)); }
 // What a mirror at uv facing R sees (R: x right, y up, z to the eye): the
@@ -535,6 +541,15 @@ vec3 gradeOf(float l){
 }
 void main(){
   vec2 uv = vUv;
+  // Kick rings: the picture bends outward as each ring passes, and lights on it.
+  float ringLit = 0.;
+  for (int k = 0; k < ${SHOW_RINGS}; k++) {
+    if (k >= uRingN) break;
+    vec2 d = (uv - uRing[k].xy) * vec2(asp(), 1.); float l = length(d);
+    float x = (l - uRing[k].z) / .05, wv = exp(-x * x) * uRing[k].w;
+    uv -= d / max(l, 1e-4) * vec2(1. / asp(), 1.) * wv * .012;
+    ringLit += wv;
+  }
   float gl = uGlitch;
   if (gl > 0.) {
     // Glitch: bands slide sideways, blocks jump.
@@ -705,6 +720,37 @@ void main(){
   if (uGrain > 0.) {
     float n = (hash(uv * uRes + fract(uT * 7.3) * 91.) - .5) * uGrain * .35;
     c.rgb = max(c.rgb + n * max(c.a, .3), 0.); c.a = max(c.a, max(n, 0.));
+  }
+  if (uShowN > 0 || uRingN > 0 || uBandP.z > .001 || uPadT.a > .001) {
+    // Only what's lit (the particles) lights up: the empty dark stays dark.
+    float lit = smoothstep(.05, .25, max(c.r, max(c.g, c.b)));
+    // Paint: the rings take the chord's colour, the bass band its own.
+    vec3 add = (uShowMode == 1 ? uBandC : vec3(1.)) * ringLit * 1.4;
+    float wsum = ringLit * 1.4;
+    for (int k = 0; k < ${SHOW_PTS}; k++) {
+      if (k >= uShowN) break;
+      vec2 d = (uv - uShowP[k].xy) * vec2(asp(), 1.);
+      float w = exp(-dot(d, d) / (uShowP[k].z * uShowP[k].z)) * uShowP[k].w;
+      add += uShowC[k] * w; wsum += w;
+    }
+    float bd = (uv.y - uBandP.x) / max(uBandP.y, 1e-3);
+    float bw = exp(-bd * bd) * uBandP.z;
+    add += uBandC * bw; wsum += bw;
+    if (uShowMode == 1) {
+      // Paint: the particles take the colours, keeping their brightness.
+      float pl = max(c.r, max(c.g, c.b));
+      vec3 col = add / max(wsum, 1e-3);
+      c.rgb = mix(c.rgb, pl * col * 1.3, min(1., wsum) * lit * .9);
+    } else {
+      // Brighter by as much again as the light, and washed with its colour.
+      c.rgb = c.rgb * (1. + dot(add, vec3(.33)) * 5. * lit) + add * c.a * lit * .6;
+      // And a faint glow round them, so a spot reads even where the particles are thin.
+      vec3 halo = min(add, vec3(1.)) * .03;
+      c.rgb += halo; c.a = max(c.a, max(halo.r, max(halo.g, halo.b)));
+    }
+    // The pad: the field breathes brighter and takes the chord's colour.
+    float pl = max(c.r, max(c.g, c.b));
+    c.rgb = mix(c.rgb, pl * uPadT.rgb * 1.2, uPadT.a * .65) * (1. + uPadT.a * .6);
   }
   if (uVig > 0.) {
     vec2 d = (uv - .5) * vec2(asp(), 1.) / max(asp(), 1.);
@@ -1197,6 +1243,21 @@ export class GpuFx {
     gl.uniform1f(u('main.uKick'), F.kick);
     gl.uniform2f(u('main.uPtr'), F.ptr[0], F.ptr[1]);
     gl.uniform3f(u('main.uWave'), F.wave[0], F.wave[1], F.wave[2]);
+    const sh = F.show;
+    gl.uniform1i(u('main.uShowN'), sh ? sh.n : 0);
+    gl.uniform1i(u('main.uRingN'), sh ? sh.ringN : 0);
+    gl.uniform1i(u('main.uShowMode'), sh ? sh.mode : 0);
+    if (sh) {
+      gl.uniform4fv(u('main.uShowP[0]'), sh.pts);
+      gl.uniform3fv(u('main.uShowC[0]'), sh.cols);
+      gl.uniform4fv(u('main.uRing[0]'), sh.rings);
+      gl.uniform3f(u('main.uBandP'), sh.band[0], sh.band[1], sh.band[2]);
+      gl.uniform3f(u('main.uBandC'), sh.bandC[0], sh.bandC[1], sh.bandC[2]);
+      gl.uniform4f(u('main.uPadT'), sh.pad[0], sh.pad[1], sh.pad[2], sh.pad[3]);
+    } else {
+      gl.uniform3f(u('main.uBandP'), 0, 0, 0);
+      gl.uniform4f(u('main.uPadT'), 0, 0, 0, 0);
+    }
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

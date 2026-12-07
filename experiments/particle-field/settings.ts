@@ -348,8 +348,25 @@ export interface Settings {
   sndTouchOct: number;
   sndReverb: number;
   sndMusic: 'free' | 'room' | 'along';
-  /** Draw the strings, the step column and the scanline faintly. */
-  sndShow: boolean;
+  /** Show the instruments: off, the drawn guides (lines), or in the particles themselves (lit, painted, sized, in sections, or held in a shape). */
+  sndShow: 'off' | 'lines' | 'particles' | 'paint' | 'size' | 'sections' | 'shapes';
+  /** Shapes: the chord's figure, a Chladni plate or a scope's. */
+  sndShowShape: 'plate' | 'scope';
+  /** How strong the flashes, ripples, tints and pulls are. */
+  sndShowAmt: number;
+  /** In the particles: notes light where they played, a kick ripples out, the bass lights a band, the pad tints the field. */
+  sndShowNotes: boolean;
+  sndShowKick: boolean;
+  sndShowBass: boolean;
+  sndShowPad: boolean;
+  /** Experimental: the scanline's notes left glowing; a string's particles sway as it rings; the crowd follows the melody; notes throw sparks; high notes lift the field; the kick freezes it; an equaliser of the instruments. */
+  sndShowTrace: boolean;
+  sndShowPluck: boolean;
+  sndShowPath: boolean;
+  sndShowSparks: boolean;
+  sndShowLift: boolean;
+  sndShowFreeze: boolean;
+  sndShowEq: boolean;
   /** Export audio: bars ('8') or seconds ('30s'). */
   sndExportLen: string;
   tapThree: 'tempo' | 'drop' | 'shuffle' | 'none';
@@ -1112,7 +1129,20 @@ export const DEFAULTS: Settings = {
   sndTouchOct: 0,
   sndReverb: 0.45,
   sndMusic: 'room',
-  sndShow: true,
+  sndShow: 'lines',
+  sndShowShape: 'plate',
+  sndShowAmt: 0.6,
+  sndShowNotes: true,
+  sndShowKick: true,
+  sndShowBass: true,
+  sndShowPad: true,
+  sndShowTrace: false,
+  sndShowPluck: false,
+  sndShowPath: false,
+  sndShowSparks: false,
+  sndShowLift: false,
+  sndShowFreeze: false,
+  sndShowEq: false,
   sndExportLen: '8',
   tapThree: 'tempo',
   thumbWall: true,
@@ -1499,6 +1529,10 @@ export const DEFAULTS: Settings = {
 // Older shape names, as the new ones: the sunflower disc and the grid are
 // patterns, the ring is the geometric circle.
 export function upgradeShape<T extends Partial<Settings>>(p: T): T {
+  // Show the instruments was a switch; now a style.
+  const sw = (p as { sndShow?: unknown }).sndShow;
+  if (typeof sw === 'boolean') p = { ...p, sndShow: sw ? 'lines' : 'off' };
+  else if (sw === 'glow' || sw === 'score') p = { ...p, sndShow: 'lines' };
   const sh = p.shape as string | undefined;
   if (sh === 'sunflower' || sh === 'grid') return { ...p, shape: 'pattern', shapePattern: sh };
   if (sh === 'ring') return { ...p, shape: 'geo', shapeGeo: 'circle', shapeSpin: p.shapeSpin ?? 0 };

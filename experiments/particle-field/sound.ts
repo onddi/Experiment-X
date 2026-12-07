@@ -612,7 +612,28 @@ export interface SoundFrame {
 interface NoteOpts {
   bend?: number; // cents to slide in from
   z?: number; // depth, 0 far … 1 near
+  x?: number; // where on screen it played, 0..1 (for Show the instruments)
+  y?: number;
 }
+
+/** A sound as it's heard, for the field to move with and to show: drums, the bass, notes. */
+export type SoundEvent = {
+  kind: 'kick' | 'snare' | 'hat' | 'crash' | 'bass' | 'note';
+  k: number;
+  at: number;
+  /** The step column (0..15) that played. */
+  col: number;
+  len?: number;
+  /** A note's pitch class. */
+  pc?: number;
+  /** How high it is, 0 (low) … 1 (high). */
+  p?: number;
+  /** Where on screen it played (0..1), when one place did. */
+  x?: number;
+  y?: number;
+  /** A note's layer. */
+  layer?: Layer;
+};
 
 /** The layers, in the order the sound studio lists them. */
 export const LAYERS = ['chords', 'bass', 'drums', 'strings', 'steps', 'pad', 'chimes', 'scan', 'grains', 'touch', 'accents'] as const;
@@ -1030,6 +1051,13 @@ export class ParticleSound {
   gridNow = new Uint8Array(64);
   gridLast = new Uint8Array(64);
   /** Beats since start and the tempo, for drawing. */
+  /** The chord playing now: its scale degree, and its root's pitch class. */
+  get chordDeg() {
+    return this.chordRoot();
+  }
+  get chordPc() {
+    return ((Math.round(69 + 12 * Math.log2(this.freq(this.chordRoot()) / 440)) % 12) + 12) % 12;
+  }
   get beatNow() {
     return this.beat;
   }
@@ -1342,7 +1370,9 @@ export class ParticleSound {
 
   // Drum hits as they're scheduled, for the field to move with (see takeDrumHits).
   // Melodic notes go in too (kind 'note', with the pitch class), so they can light the picture.
-  private drumQ: { kind: 'kick' | 'snare' | 'hat' | 'crash' | 'bass' | 'note'; k: number; at: number; col: number; len?: number; pc?: number }[] = [];
+  private drumQ: SoundEvent[] = [];
+  // How high the crowd sits in the column playing now (0 top … 1 bottom).
+  private colY = 0.5;
   private stepNow = 0;
   private hitBeat = -99;
   private grainT = -1;
@@ -1351,10 +1381,10 @@ export class ParticleSound {
   private chimeStep = -1;
   private drumEv(kind: 'kick' | 'snare' | 'hat' | 'crash', k: number, when: number) {
     if (!this.audible('drums') || this.drumQ.length > 64) return;
-    this.drumQ.push({ kind, k, at: this.ctx.currentTime + when, col: this.stepNow });
+    this.drumQ.push({ kind, k, at: this.ctx.currentTime + when, col: this.stepNow, x: (this.stepNow + 0.5) / 16, y: this.colY });
   }
-  /** The drum hits heard by now: kind, strength and the column (0..15) that played. */
-  takeDrumHits() {
+  /** The sounds heard by now (drums, bass, notes): kind, strength and the column (0..15) that played. */
+  takeDrumHits(): SoundEvent[] {
     const now = this.ctx.currentTime;
     const due = this.drumQ.filter((e) => e.at <= now);
     if (due.length) this.drumQ = this.drumQ.filter((e) => e.at > now);
@@ -1895,8 +1925,9 @@ export class ParticleSound {
         const voice = P.touchSound as Voice;
         const up = P.touchOctave * this.L;
         // Chord: landing strums the chord from the finger's note up.
-        if (P.touchMode === 'chord' && fresh) [0, 2, 4].forEach((k, i) => this.note(this.toChord(deg + k) + up, vel * (1 - i * 0.15), pan, voice, i * 0.03));
-        else this.note(deg + up, vel, pan, voice);
+        const wh = { x: f.x / w, y: f.y / h };
+        if (P.touchMode === 'chord' && fresh) [0, 2, 4].forEach((k, i) => this.note(this.toChord(deg + k) + up, vel * (1 - i * 0.15), pan, voice, i * 0.03, wh));
+        else this.note(deg + up, vel, pan, voice, 0, wh);
       }
     }
   }
@@ -2472,7 +2503,7 @@ export class ParticleSound {
     const fl = this.freq(deg) * 2 ** ((Vd.octave ?? 0) + so);
     this.log(this.cur, vel, Math.log2(fl / 55) / 6, Vd.decay * P.length * this.lenK * (this.bpmNow / 60), when);
     if (!this.audible(this.cur)) return;
-    if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'note', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len: Vd.decay * P.length * this.lenK, pc: ((Math.round(69 + 12 * Math.log2(fl / 440)) % 12) + 12) % 12 });
+    if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'note', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len: Vd.decay * P.length * this.lenK, pc: ((Math.round(69 + 12 * Math.log2(fl / 440)) % 12) + 12) % 12, p: Math.min(1, Math.max(0, Math.log2(fl / 110) / 4)), x: o?.x, y: o?.y, layer: this.cur });
     const V = VOICES[voice];
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
@@ -3497,16 +3528,18 @@ export class ParticleSound {
     if (this.voices >= MAX_VOICES || this.buildU > Math.max(0.75, this.bs.out)) return;
     // Octave: the setting, plus the line's own jumps.
     const oct = 2 ** Math.max(-1, Math.min(2, (this.p.bassOct ?? 0) + up));
+    let bp = 0.5;
     {
       let f0 = this.freq(deg, 36);
       while (f0 < 38) f0 *= 2;
       while (f0 > 200) f0 /= 2;
       f0 *= oct;
       this.log('bass', vel, Math.log2(f0 / 55) / 6, len * (this.bpmNow / 60), when);
+      bp = Math.min(1, Math.max(0, Math.log2(f0 / 38) / 3));
     }
     if (!this.audible('bass')) return;
     // The bass note too, for the field's bass reactions (Bass moves the field).
-    if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'bass', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len });
+    if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'bass', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len, p: bp });
     const B0 = shapeBass(BASSES[this.p.bassSound] ?? BASSES.synth, this.p.bassShape);
     // Chip: the console's triangle is the bass, played clean. Its 4-bit steps
     // through a bass patch's drive and fuzz broke up into a harsh buzz; the
@@ -4920,7 +4953,7 @@ export class ParticleSound {
         const vrel = where[k * 5 + 2] / Math.max(1e-3, this.moveAvg);
         const vel = P.strings * Math.min(1, 0.35 + Math.log2(1 + count[k] * stride) * 0.12) * room * this.dynOf(vrel);
         const pan = ((k + 1) / (N + 1)) * 1.6 - 0.8;
-        const opts: NoteOpts = { z: where[k * 5 + 4], bend: this.bendOf(vrel, where[k * 5 + 3]) };
+        const opts: NoteOpts = { z: where[k * 5 + 4], bend: this.bendOf(vrel, where[k * 5 + 3]), x: (k + 0.5) / N, y: where[k * 5] / h };
         const voice = this.voiceFor(where[k * 5 + 1]);
         if (P.arp > 0 && Math.random() < P.arp) {
           // Arpeggio: roll up (or down) the chord from this string, in sixteenths.
@@ -4985,6 +5018,11 @@ export class ParticleSound {
         tot++;
       }
       const mean = (this.gridMean = (F.n / stride / STEPS) / ROWS);
+      {
+        let ws = 0, ys = 0;
+        for (let r = 0; r < ROWS; r++) (ws += this.grid[r]), (ys += this.grid[r] * ((r + 0.5) / ROWS));
+        this.colY = ws > 0 ? ys / ws : 0.5;
+      }
 
       // Steps: where particles crowd in this column, that row plays (a chord
       // tone), with a soft tick for the pulse.
@@ -5050,8 +5088,9 @@ export class ParticleSound {
             vel *= accent;
             const at = sw + (style === 'strum' ? k * 0.035 : 0) + late(0.016);
             const pan = (s / STEPS) * 1.6 - 0.8;
-            this.note(deg, vel, pan, voice, at);
-            if (V > 0 && Math.random() < V * 0.15) this.note(deg, vel * 0.6, pan, voice, at + (stepDur * every) / 2);
+            const wh = { x: (s + 0.5) / STEPS, y: (r + 0.5) / ROWS };
+            this.note(deg, vel, pan, voice, at, wh);
+            if (V > 0 && Math.random() < V * 0.15) this.note(deg, vel * 0.6, pan, voice, at + (stepDur * every) / 2, wh);
             played++;
           });
         }
@@ -5180,7 +5219,7 @@ export class ParticleSound {
           }
           if (best >= 0 && v > fast * 0.15) {
             const sp = Math.min(1, v / fast);
-            this.note(this.degAt(F.py[best], h), P.hits * (0.4 + 0.5 * sp) * room, (F.px[best] / w) * 1.6 - 0.8, P.hitSound && P.hitSound !== 'same' ? P.hitSound : this.voiceFor(F.tone[best]));
+            this.note(this.degAt(F.py[best], h), P.hits * (0.4 + 0.5 * sp) * room, (F.px[best] / w) * 1.6 - 0.8, P.hitSound && P.hitSound !== 'same' ? P.hitSound : this.voiceFor(F.tone[best]), 0, { x: F.px[best] / w, y: F.py[best] / h });
           }
         }
       }
@@ -5190,7 +5229,7 @@ export class ParticleSound {
       let budget = 3;
       for (let k = 0; k < m && budget > 0; k += Math.max(1, Math.floor(m / 3))) {
         const x = H[k * 4], y = H[k * 4 + 1], v = H[k * 4 + 2], tn = H[k * 4 + 3];
-        this.note(this.degAt(y, h), P.hits * (0.45 + 0.55 * v) * room, (x / w) * 1.6 - 0.8, P.hitSound && P.hitSound !== 'same' ? P.hitSound : this.voiceFor(tn));
+        this.note(this.degAt(y, h), P.hits * (0.45 + 0.55 * v) * room, (x / w) * 1.6 - 0.8, P.hitSound && P.hitSound !== 'same' ? P.hitSound : this.voiceFor(tn), 0, { x: x / w, y: y / h });
         budget--;
       }
     }
@@ -5302,7 +5341,7 @@ export class ParticleSound {
             const mv = F.px[i] - F.ox[i];
             const vrel = Math.abs(mv) / Math.max(1e-3, this.moveAvg);
             const thick = Math.min(1.3, 0.55 + cnt[r] / (mean * 6));
-            this.note(d, P.scan * 0.42 * thick * this.dynOf(vrel) * Math.min(1, Math.sqrt(3 / rows.length)), (F.px[i] / w) * 1.6 - 0.8, voiceOf(i), 0, { z: F.pz[i], bend: this.bendOf(vrel, mv >= 0 ? 1 : -1) });
+            this.note(d, P.scan * 0.42 * thick * this.dynOf(vrel) * Math.min(1, Math.sqrt(3 / rows.length)), (F.px[i] / w) * 1.6 - 0.8, voiceOf(i), 0, { z: F.pz[i], bend: this.bendOf(vrel, mv >= 0 ? 1 : -1), x: F.px[i] / w, y: F.py[i] / h });
           }
         }
       }
