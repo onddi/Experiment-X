@@ -35,7 +35,7 @@ import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
 import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
-import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules } from './gpusim.ts';
+import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules, type ResSteer } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -257,7 +257,7 @@ const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkl
 const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12, speed: 13, face: 14, spectrum: 14, camera: 14, image: 14 };
 // Surfaces built from a grid the particles add themselves to (in any order),
 // not from each particle: splatted on the GPU, and only the grid comes back.
-const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia']);
+const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia', 'marbling', 'frost', 'rain', 'slime', 'rivals', 'mycelium', 'ants', 'termites']);
 const resSurface = () => RES_FIELD.has(settings.render);
 // The look can be drawn from the GPU's copy. Otherwise the CPU draws it from
 // a copy fetched each frame (resMirror), and the particles still stay put.
@@ -602,18 +602,17 @@ function resColK() {
 // light on a solid, a firefly's phase. Null when none is needed.
 function resExtras() {
   const col = resColK();
-  const ff = settings.render === 'fireflies' || (settings.render === 'mixed' && mixStyles().includes('fireflies'));
-  if (!col && !lightOn && !ff) return null;
-  if (ff) fireflyStep();
+  if (!col && !lightOn) return null;
   const K = gpuSim.kRoom();
   const m = Math.min(resN, n);
   for (let i = 0, q = 0; i < m; i++, q += 4) {
     K[q] = col ? (shadeIndex(i) + 0.5) / SHADES : -1;
     K[q + 1] = lightOn ? shadeLit[i] : 1;
-    K[q + 2] = ff ? ffPh[i] : 0;
   }
   return gpuSim.extras(m);
 }
+// Fireflies are in the look: their blink clocks run on the GPU (gpusim.ts steerPass).
+const ffOn = () => settings.render === 'fireflies' || (settings.render === 'mixed' && mixStyles().includes('fireflies'));
 // Glyphs picked at random (gl): a set first, then a character in it; as a
 // table the GPU looks up by gl (512 steps).
 function glyphPickCells() {
@@ -697,7 +696,7 @@ function resDraw(s: number) {
       for (const [shp, img] of shapes) {
         const full: HTMLCanvasElement[] = [];
         for (let k = 0; k < RES_SHADES; k++) full.push(img(k));
-        glr!.pushResident({ tex, n: resN, part: 0, kind: 4, full, core: full, halo: full, f: { ...f, shp }, K, ...extra });
+        glr!.pushResident({ tex, n: resN, part: 0, kind: 4, full, core: full, halo: full, f: { ...f, shp }, K, M: shp === 12 ? gpuSim.memTex() : null, ...extra });
       }
       return;
     }
@@ -776,11 +775,15 @@ function resSplat() {
   if (!resField) resField = new ResField(glr!.gl);
   const { gw, gh, c } = fieldR;
   const K = resExtras();
-  const go = () => resField!.splat({ ...gpuSim.tex(), K }, resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h], meanV: gpuSim.meanV });
+  // The extras the look takes per cell (webgl.ts SPLAT_VS xMode).
+  const st = settings.render;
+  const xMode = st === 'marbling' || st === 'frost' ? 1 : st === 'rivals' ? 2 : st === 'ants' ? 3 : st === 'mycelium' ? 4 : 0;
+  const every = Math.max(1, Math.round(resN / 140));
+  const go = () => resField!.splat({ ...gpuSim.tex(), K, M: gpuSim.memTex() }, resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h], meanV: gpuSim.meanV, xMode, every });
   if (!resField.has() && !go()) return;
   const g = resField.take();
   go();
-  if (g && g.gw === gw && g.gh === gh && g.c === c) fieldR.addGrid(g.d, g.z);
+  if (g && g.gw === gw && g.gh === gh && g.c === c) fieldR.addGrid(g.d, g.z, g.x);
 }
 
 // The particle count with the Density macro applied.
@@ -2079,11 +2082,28 @@ function pileBuild(floorY: number, bowlD: number) {
 // What happened on the GPU last step (gpusim.ts SimEvent): hits and ends of
 // life make children, children that are done free their slots, and brushes
 // make sounds. The particle's own place comes with the event.
+// The steering looks on the GPU: the trail they smell, from the look's grid.
+function resSteer(dt: number): ResSteer | null {
+  const S = settings;
+  if (!STEER_STYLES.has(S.render) || !resLook()) return null;
+  const T = fieldR.steerTrail();
+  if (!T) return null;
+  if (S.render === 'ants') {
+    const wl = wellList();
+    if (wl.length) T.food = wl.flatMap((q) => [q.x * w, q.y * h]);
+  }
+  return { ...T, dt: Math.min(0.1, dt / 60), every: Math.max(1, Math.round(n / 140)) };
+}
 function resEvents() {
   const S = settings;
   for (const e of gpuSim.events()) {
     const i = e.i;
     if (i < 0 || i >= n) continue;
+    if (e.kind === 6) {
+      // A termite moved a grain.
+      fieldR.termite(Math.round(e.k), Math.round(e.nx));
+      continue;
+    }
     if (e.kind === 5) {
       if (sndOn) sndHit(e.x, e.y, e.k, tone[i]);
       continue;
@@ -2530,6 +2550,8 @@ function step(dt: number) {
       fx: [fxAx, fxAy, fxJit],
       hunt: hunters > 0 ? huntPlan(hunters) : null,
       pile: pile ? { cell: pileCell, grain: pileGrain } : null,
+      steer: resSteer(dt),
+      ff: ffOn() ? { dt: Math.min(0.1, dt / 60), beat: reacting() && audio.levels.beat } : null,
     });
     gpuSim.history(usesRibbons() ? ribbonSteps() : 0);
     simFrame++;
@@ -9575,7 +9597,8 @@ function drawSubstance(style: string, s: number, light: boolean) {
     }
     fieldR.draw(ctx, s, t, dt, light, 1, (style === 'frost' || style === 'colonise') ? penFor() : ctx);
     if (style === 'glass') drawGlass(s);
-    if (STEER_STYLES.has(style)) {
+    // Resident: the GPU steers them (resSteer), from this grid.
+    if (STEER_STYLES.has(style) && !gpuSim.resident) {
       if (style === 'ants') fieldR.targets = wellList().map((q): [number, number] => [q.x * w, q.y * h]);
       fieldR.steer(px, py, vx, vy, n, dt);
     }

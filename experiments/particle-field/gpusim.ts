@@ -159,7 +159,18 @@ export type ResStep = {
   hunt?: { prey: number[]; boom: number[]; see: number; cruise: number; eat: boolean } | null;
   /** Piles on the floor: each column's cell and a grain's height. */
   pile?: { cell: number; grain: number } | null;
+  /** The looks that steer the crowd (fieldstyles.ts steer): their trails, a frame old. */
+  steer?: ResSteer | null;
+  /** Fireflies: each one's blink clock, nudged toward the crowd's (fireflyStep). */
+  ff?: { dt: number; beat: boolean } | null;
 };
+/**
+ * Steering looks: 1 slime, 2 rival slimes, 3 mycelium, 4 ants, 5 termites.
+ * trail: the grid they smell (RGBA per cell: slime r; rivals the three species
+ * in rgb; mycelium the threads in r; ants home and food scents in r, g;
+ * termites the grains in r), gw × gh cells of c px.
+ */
+export type ResSteer = { mode: number; trail: Float32Array; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
 /** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
 export type SimWrite = '' | 'gone' | 'gl' | 'tone' | 'move';
 /** Something that happened to a particle (see ResStep.evOn). */
@@ -554,6 +565,9 @@ uniform int uPile, uPileN;
 uniform sampler2D uPileT;
 uniform float uPileCell, uPileGrain;
 void ev(float kind, float k, vec2 nn){ if (o3.x == 0. || kind == 1. || kind > 1.5 && kind < 4.5) o3 = vec4(kind, k, nn); }
+// Termites: what each did to the grains this frame (STEER_FS), told to the CPU as event 6.
+uniform sampler2D uMem;
+uniform int uMemEv;
 uniform int uEdge, uLifeOn, uEmit, uEmitOut, uEnter;
 uniform float uRenewP, uFadeIn, uFadeOut, uEmitR, uEmitAng, uCamA;
 uniform vec2 uEmitP; // chance of being born: waiting, or (more births than waiting) alive
@@ -649,6 +663,7 @@ void main(){
   uint st = pcg(uint(i)) ^ (uFrame * 2654435761u);
   vec2 p = S.xy, v = S.zw;
   bool dead = G.z > .5;
+  if (uMemEv == 1 && !dead) { vec4 Mm = texelFetch(uMem, ip, 0); if (Mm.w > .5) o3 = vec4(6., Mm.w, Mm.z, 0.); }
   // Flags from the CPU (A.w): a child (1, 2; 3 an old one on its way out) or a face spark (16).
   int kid = int(A.w) & 15;
   bool spark = int(A.w) >= 16;
@@ -918,6 +933,168 @@ void main(){
   int c = ip.y * uSW + ip.x;
   o = vec4(float(lower(float(c))), float(lower(float(c + 1))), 0., 0.);
 }`;
+// Steering (fieldstyles.ts steer, steerRivals, steerMycelium, steerAnts,
+// steerTermites) and the fireflies' clocks: run before the step, from the
+// last one's state; a new heading (and, for mycelium, a jump) into S, and each
+// particle's memory into M: x its blink phase, y what it carries (+ 2 × its
+// wait), z the cell it stands on, w what it did there (termites: 1 picked a
+// grain up, 2 + q dropped it in the q-th cell round).
+const STEER_FS = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 oM;
+uniform sampler2D uS, uC, uG, uM, uT;
+uniform int uSide, uN, uMode, uFF, uEvery, uFoodN, uBeat;
+uniform uint uFrame;
+uniform float uTc, uTurn, uDtS, uPull, uToward, uReach;
+uniform ivec2 uTn;
+uniform vec2 uNest;
+uniform vec2 uFood[8];
+uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+float rnd(inout uint st){ st = pcg(st); return float(st) / 4294967296.; }
+// The trail grid, sampled smoothly between cell centres (fieldstyles.ts sample).
+vec4 tr(vec2 q){
+  vec2 g = q / uTc - .5;
+  vec2 f = floor(g);
+  ivec2 c = ivec2(f);
+  vec2 t = g - f;
+  ivec2 m = uTn - 1;
+  vec4 a = texelFetch(uT, clamp(c, ivec2(0), m), 0), b = texelFetch(uT, clamp(c + ivec2(1, 0), ivec2(0), m), 0);
+  vec4 d = texelFetch(uT, clamp(c + ivec2(0, 1), ivec2(0), m), 0), e = texelFetch(uT, clamp(c + ivec2(1, 1), ivec2(0), m), 0);
+  return mix(mix(a, b, t.x), mix(d, e, t.x), t.y);
+}
+vec4 cellAt(ivec2 c){ return texelFetch(uT, clamp(c, ivec2(0), uTn - 1), 0); }
+float smell(int i, vec2 q){
+  vec4 t = tr(q);
+  if (uMode == 2) { int s = i % 3; float own = s == 0 ? t.x : s == 1 ? t.y : t.z; return own - .9 * (t.x + t.y + t.z - own); }
+  return t.x;
+}
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int i = ip.y * uSide + ip.x;
+  vec4 S = texelFetch(uS, ip, 0), M = texelFetch(uM, ip, 0);
+  o = S; oM = vec4(M.xyz, 0.);
+  if (i >= uN || texelFetch(uG, ip, 0).z > .5) return;
+  uint st = pcg(uint(i) * 7u + 3u) ^ (uFrame * 2246822519u);
+  vec4 C = texelFetch(uC, ip, 0);
+  if (uFF == 1) {
+    float ph = M.x + uDtS * (6.28318531 * (.55 + .3 * C.w) + 1.4 * uPull * sin(uToward - M.x));
+    if (uBeat == 1) ph += .6 * sin(-ph);
+    oM.x = mod(ph, 6.28318531);
+  }
+  if (uMode == 0) return;
+  vec2 p = S.xy, v = S.zw;
+  float sp = length(v);
+  float a = sp > 1e-4 ? atan(v.y, v.x) : rnd(st) * 6.28318531;
+  if (uMode <= 2) {
+    // Slime (and rivals, by species): turn toward the strongest smell ahead.
+    const float SA = .6, SD = 11.;
+    float f = smell(i, p + vec2(cos(a), sin(a)) * SD);
+    float l = smell(i, p + vec2(cos(a - SA), sin(a - SA)) * SD);
+    float r = smell(i, p + vec2(cos(a + SA), sin(a + SA)) * SD);
+    if (f >= l && f >= r) a += (rnd(st) - .5) * .1;
+    else if (l > r) a -= uTurn * .35;
+    else if (r > l) a += uTurn * .35;
+    else a += (rnd(st) - .5) * uTurn * .7;
+    sp = max(sp, .9);
+  } else if (uMode == 3) {
+    // Mycelium: only every uEvery-th grows (a tip).
+    if (i % uEvery != 0) return;
+    float SD = max(6., uTc * 2.2);
+    float f = smell(i, p + vec2(cos(a), sin(a)) * SD);
+    int tips = max(1, uN / uEvery);
+    if (f > .4 && rnd(st) < .5) {
+      // Ran into a vein: grows on as a branch of another tip.
+      int j = min(uN - 1, int(rnd(st) * float(tips)) * uEvery);
+      vec4 Sj = texelFetch(uS, ivec2(j % uSide, j / uSide), 0);
+      p = Sj.xy;
+      a = atan(Sj.w, Sj.z) + (rnd(st) < .5 ? -1. : 1.) * (.5 + rnd(st) * .5);
+    } else if (rnd(st) < .004) {
+      // Now and then it forks off another tip, at an angle.
+      int j = min(uN - 1, int(rnd(st) * float(tips)) * uEvery);
+      vec4 Sj = texelFetch(uS, ivec2(j % uSide, j / uSide), 0);
+      if (j != i) { p = Sj.xy; a = atan(Sj.w, Sj.z) + (rnd(st) < .5 ? -1. : 1.) * (.6 + rnd(st) * .4); }
+    } else {
+      float l = smell(i, p + vec2(cos(a - .7), sin(a - .7)) * SD);
+      float r = smell(i, p + vec2(cos(a + .7), sin(a + .7)) * SD);
+      a += (rnd(st) - .5) * .12 + (l > r ? uTurn * .18 : r > l ? -uTurn * .18 : 0.);
+    }
+    sp = min(2.2, max(sp, .8));
+  } else if (uMode == 4) {
+    // Ants: searchers follow the food scent (g), carriers the home scent (r).
+    bool carry = mod(M.y, 2.) > .5;
+    const float SA = .55, SD = 14.;
+    vec4 t0 = tr(p + vec2(cos(a), sin(a)) * SD), tl = tr(p + vec2(cos(a - SA), sin(a - SA)) * SD), tq = tr(p + vec2(cos(a + SA), sin(a + SA)) * SD);
+    float f = carry ? t0.x : t0.y, l = carry ? tl.x : tl.y, r = carry ? tq.x : tq.y;
+    if (f >= l && f >= r && f > .02) a += (rnd(st) - .5) * .12;
+    else if (l > r + .01) a -= uTurn * .3;
+    else if (r > l + .01) a += uTurn * .3;
+    else a += (rnd(st) - .5) * .5;
+    vec2 goal = uNest;
+    if (!carry) {
+      float best = 1e9;
+      for (int k = 0; k < 8; k++) {
+        if (k >= uFoodN) break;
+        float d = distance(uFood[k], p);
+        if (d < best) { best = d; goal = uFood[k]; }
+      }
+    }
+    float want = atan(goal.y - p.y, goal.x - p.x);
+    a += sin(want - a) * .03;
+    if (distance(goal, p) < uReach) { carry = !carry; a += 3.14159265; }
+    oM.y = carry ? 1. : 0.;
+    sp = min(3., max(sp, 1.1));
+  } else {
+    // Termites: wander; pick up a grain where there is one, drop it next to another.
+    a += (rnd(st) - .5) * .9;
+    float m = M.y;
+    bool carry = mod(m, 2.) > .5;
+    float wait = floor(m / 2.);
+    ivec2 c = ivec2(p / uTc);
+    if (wait > 0.) wait -= 1.;
+    else if (c.x > 0 && c.y > 0 && c.x < uTn.x - 1 && c.y < uTn.y - 1 && cellAt(c).x > .5) {
+      if (!carry) { carry = true; wait = 12.; oM.w = 1.; }
+      else {
+        int k0 = int(rnd(st) * 8.);
+        for (int k = 0; k < 8; k++) {
+          int q = (k0 + k) % 8;
+          ivec2 d = ivec2(q == 0 || q == 1 || q == 7 ? 1 : q == 3 || q == 4 || q == 5 ? -1 : 0, q == 1 || q == 2 || q == 3 ? 1 : q == 5 || q == 6 || q == 7 ? -1 : 0);
+          if (cellAt(c + d).x < .5) { carry = false; wait = 12.; oM.w = 2. + float(q); a += 3.14159265; break; }
+        }
+      }
+    }
+    oM.y = (carry ? 1. : 0.) + 2. * min(127., wait);
+    oM.z = float(c.y * uTn.x + c.x);
+    sp = min(2.5, max(sp, 1.));
+  }
+  o = vec4(p, cos(a) * sp, sin(a) * sp);
+}`;
+// The fireflies' phases added up, in 256 slots.
+const FF_VS = `#version 300 es
+precision highp float;
+uniform sampler2D uM, uG;
+uniform int uSide;
+out vec4 c;
+void main(){
+  int i = gl_VertexID;
+  ivec2 q = ivec2(i % uSide, i / uSide);
+  gl_PointSize = 1.;
+  float ph = texelFetch(uM, q, 0).x;
+  c = texelFetch(uG, q, 0).z > .5 ? vec4(0.) : vec4(sin(ph), cos(ph), 1., 0.);
+  gl_Position = vec4((float(i % 256) + .5) / 256. * 2. - 1., 0., 0., 1.);
+}`;
+const FF_FS = `#version 300 es
+precision highp float;
+in vec4 c;
+out vec4 o;
+void main(){ o = c; }`;
+// A copy of one texture into another's place.
+const COPY_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uS;
+out vec4 o;
+void main(){ o = texelFetch(uS, ivec2(gl_FragCoord.xy), 0); }`;
 // A copy of the particles' places, into a layer of the ribbon history.
 const HCOPY_FS = `#version 300 es
 precision highp float;
@@ -1691,6 +1868,7 @@ export class GpuSim {
     const done = this.state();
     const side = this.side;
     const rows = Math.ceil(n / side);
+    if (R.steer || R.ff) this.steerPass(n, R);
     const a = this.rCur;
     const b = 1 - a;
     gl.activeTexture(gl.TEXTURE0);
@@ -1746,8 +1924,13 @@ export class GpuSim {
     const D = Math.min(this.waiting, n);
     const K = R.births;
     gl.uniform2f(U('uEmitP'), D > 0 ? Math.min(1, K / D) : 0, K > D && n > D ? Math.min(1, (K - D) / (n - D)) : 0);
-    const evOn = R.evOn ?? 0;
+    const memEv = R.steer?.mode === 5 && this.memTex() ? 1 : 0;
+    const evOn = (R.evOn ?? 0) | (memEv ? 8 : 0);
     gl.uniform1i(U('uEvOn'), evOn);
+    gl.uniform1i(U('uMemEv'), memEv);
+    gl.activeTexture(gl.TEXTURE9);
+    gl.bindTexture(gl.TEXTURE_2D, this.memTex() ?? this.texB);
+    gl.uniform1i(U('uMem'), 9);
     gl.uniform1f(U('uMeanV'), R.meanV ?? this.meanV);
     gl.uniform1i(U('uSndEdge'), R.sndEdge ? 1 : 0);
     const fx = R.fx ?? [0, 0, 0];
@@ -2312,6 +2495,160 @@ export class GpuSim {
       E.push({ i: o[q], kind: Math.round(o[q + 1]), k: o[q + 2], x: o[L + q], y: o[L + q + 1], vx: o[L + q + 2], vy: o[L + q + 3], nx: o[2 * L + q], ny: o[2 * L + q + 1] });
     }
     return E;
+  }
+
+  // --- steering and the fireflies' clocks ------------------------------------
+  private mT: WebGLTexture[] = [];
+  private mFbo: WebGLFramebuffer[] = [];
+  private mCur = 0;
+  private mSide = 0;
+  private tS: WebGLTexture | null = null;
+  private tSFbo: WebGLFramebuffer | null = null;
+  private trT: WebGLTexture | null = null;
+  private trW = 0;
+  private trH = 0;
+  /** The fireflies' mean phase (sine, cosine), a frame or two old. */
+  ffMean: [number, number] = [0, 0];
+  /** Each resident particle's memory (STEER_FS): blink phase, what it carries. Null before any steering. */
+  memTex() {
+    return this.mT.length && this.mSide === this.side ? this.mT[this.mCur] : null;
+  }
+  private memInit() {
+    const gl = this.gl!;
+    if (this.mT.length && this.mSide === this.side) return;
+    for (const t of this.mT) gl.deleteTexture(t);
+    for (const f of this.mFbo) gl.deleteFramebuffer(f);
+    if (this.tS) (gl.deleteTexture(this.tS), gl.deleteFramebuffer(this.tSFbo));
+    const s = this.side;
+    // Random blink phases to start, nothing carried.
+    const init = new Float32Array(s * s * 4);
+    for (let k = 0; k < s * s; k++) init[k * 4] = Math.random() * Math.PI * 2;
+    this.mT = [this.mkTex(s), this.mkTex(s)];
+    this.upload(this.mT[0], init, 0, s, s);
+    this.upload(this.mT[1], init, 0, s, s);
+    this.tS = this.mkTex(s);
+    this.mFbo = [0, 1].map((k) => {
+      const f = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tS, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.mT[k], 0);
+      return f;
+    });
+    this.tSFbo = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.tSFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.tS, 0);
+    this.mSide = s;
+    this.mCur = 0;
+  }
+  // Before the step: new headings (and jumps) into S, memories into M.
+  private steerPass(n: number, R: ResStep) {
+    const gl = this.gl!;
+    const W = R.steer ?? null;
+    const ff = R.ff ?? null;
+    this.memInit();
+    const U = this.use('steer', VS, STEER_FS);
+    if (!U) return;
+    const side = this.side;
+    const rows = Math.ceil(n / side);
+    const a = this.rCur;
+    const binds: [string, WebGLTexture | null][] = [['uS', this.rS[a]], ['uC', this.rC[a]], ['uG', this.rG[a]], ['uM', this.mT[this.mCur]]];
+    if (W) {
+      if (!this.trT || this.trW !== W.gw || this.trH !== W.gh) {
+        if (this.trT) gl.deleteTexture(this.trT);
+        this.trT = gl.createTexture()!;
+        gl.bindTexture(gl.TEXTURE_2D, this.trT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, W.gw, W.gh);
+        this.trW = W.gw;
+        this.trH = W.gh;
+      }
+      gl.bindTexture(gl.TEXTURE_2D, this.trT);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W.gw, W.gh, gl.RGBA, gl.FLOAT, W.trail.subarray(0, W.gw * W.gh * 4));
+    }
+    binds.push(['uT', W ? this.trT : this.rS[a]]);
+    binds.forEach(([k, t], u) => {
+      gl.activeTexture(gl.TEXTURE0 + u);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.uniform1i(U(k), u);
+    });
+    gl.uniform1i(U('uSide'), side);
+    gl.uniform1i(U('uN'), n);
+    gl.uniform1ui(U('uFrame'), (this.frameNo = (this.frameNo + 1) >>> 0));
+    gl.uniform1i(U('uMode'), W ? W.mode : 0);
+    gl.uniform1i(U('uFF'), ff ? 1 : 0);
+    if (ff) {
+      const [ms, mc] = this.ffMean;
+      gl.uniform1f(U('uDtS'), ff.dt);
+      gl.uniform1f(U('uPull'), Math.hypot(ms, mc));
+      gl.uniform1f(U('uToward'), Math.atan2(ms, mc));
+      gl.uniform1i(U('uBeat'), ff.beat ? 1 : 0);
+    }
+    if (W) {
+      gl.uniform1f(U('uTc'), W.c);
+      gl.uniform2i(U('uTn'), W.gw, W.gh);
+      gl.uniform1f(U('uTurn'), Math.min(1, W.dt * 60));
+      gl.uniform1i(U('uEvery'), Math.max(1, W.every));
+      gl.uniform2f(U('uNest'), W.nest[0], W.nest[1]);
+      const fn = Math.min(8, W.food.length >> 1);
+      gl.uniform1i(U('uFoodN'), fn);
+      if (fn) gl.uniform2fv(U('uFood[0]'), new Float32Array(16).fill(0).map((_, k) => W.food[k] ?? 0));
+      gl.uniform1f(U('uReach'), W.reach);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.mFbo[1 - this.mCur]);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.viewport(0, 0, side, rows);
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    this.mCur = 1 - this.mCur;
+    // The new S back in place (only S: the step writes all four next).
+    if (W) {
+      const C = this.use('copy', VS, COPY_FS);
+      if (C) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.tS);
+        gl.uniform1i(C('uS'), 0);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, this.rFbo[a]);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.NONE, gl.NONE, gl.NONE]);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+      }
+    }
+    if (ff) this.ffSum(n);
+  }
+  private frameNo = 0;
+  // The fireflies' phases added up (sine, cosine, count), read back later.
+  private ffT: { f: WebGLFramebuffer; ts: WebGLTexture[]; w: number; h: number } | null = null;
+  private ffSum(n: number) {
+    const gl = this.gl!;
+    const R = this.readTake('ff');
+    if (R) {
+      let ss = 0, cc = 0, nn = 0;
+      for (let k = 0; k < 256; k++) (ss += R.out[k * 4], cc += R.out[k * 4 + 1], nn += R.out[k * 4 + 2]);
+      if (nn > 0) this.ffMean = [ss / nn, cc / nn];
+    }
+    if (this.reads.get('ff')?.sync) return;
+    if (!this.ffT) this.ffT = this.target(256, 1, 1, gl.RGBA16F);
+    const U = this.use('ffsum', FF_VS, FF_FS);
+    if (!U) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.ffT.f);
+    gl.viewport(0, 0, 256, 1);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.mT[this.mCur]);
+    gl.uniform1i(U('uM'), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.rG[this.rCur]);
+    gl.uniform1i(U('uG'), 1);
+    gl.uniform1i(U('uSide'), this.side);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.bindVertexArray(null);
+    gl.drawArrays(gl.POINTS, 0, n);
+    gl.disable(gl.BLEND);
+    this.readStart('ff', this.ffT.f, 1, 256, 1);
   }
 
   // --- piles ----------------------------------------------------------------

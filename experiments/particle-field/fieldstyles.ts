@@ -306,10 +306,24 @@ export class FieldRender {
    * Take a splat made elsewhere (resident particles, on the GPU): per cell,
    * density and colour × density (colour 0..1), and the nearest depth.
    */
-  addGrid(d: Float32Array, z: Float32Array | null) {
+  addGrid(d: Float32Array, z: Float32Array | null, x: Float32Array | null = null) {
     const { dens, cr, cg, cb, zn } = this;
     const N = this.gw * this.gh;
     let any = false;
+    const st = this.style;
+    if (st === 'rain') {
+      // The drops: as many as add() would let fall from the particles in each cell.
+      for (let o = 0, q = 0; o < N; o++, q += 4) {
+        const v = d[q];
+        if (v <= 0) continue;
+        any = true;
+        if (Math.random() >= v * this.dropP) continue;
+        const iv = 255 / v;
+        this.drop(o % this.gw, (o / this.gw) | 0, [d[q + 1] * iv, d[q + 2] * iv, d[q + 3] * iv], 1);
+      }
+      this.any = any;
+      return;
+    }
     for (let o = 0, q = 0; o < N; o++, q += 4) {
       const v = d[q];
       dens[o] = v;
@@ -320,6 +334,57 @@ export class FieldRender {
     }
     if (z && this.depth > 0) for (let o = 0; o < N; o++) zn[o] = z[o * 4];
     this.any = any;
+    if (!x) return;
+    if (st === 'marbling' || st === 'frost') {
+      const { vu, vv, vw } = this;
+      for (let o = 0, q = 0; o < N; o++, q += 4) {
+        vu[o] = x[q];
+        vv[o] = x[q + 1];
+        vw[o] = x[q + 2];
+      }
+    } else if (st === 'rivals') {
+      const [A, B, C] = this.rd;
+      if (A) for (let o = 0, q = 0; o < N; o++, q += 4) (A[o] += x[q], B[o] += x[q + 1], C[o] += x[q + 2]);
+    } else if (st === 'ants') {
+      // Each lays the other scent where it stands (steered on the GPU).
+      const [H, F] = this.sm;
+      if (H) for (let o = 0, q = 0; o < N; o++, q += 4) (H[o] = Math.min(4, H[o] + x[q]), F[o] = Math.min(4, F[o] + x[q + 1]));
+    } else if (st === 'mycelium') {
+      // The tips' threads, in each tip's colour (steered on the GPU).
+      const [M, R, G, B] = this.sm;
+      if (M)
+        for (let o = 0, q = 0; o < N; o++, q += 4) {
+          const v = x[q];
+          if (v < 0.05 || M[o] >= 1.2) continue;
+          const col = this.pick(x[q + 1] / v);
+          M[o] += 0.6;
+          R[o] += col[0] * 0.6;
+          G[o] += col[1] * 0.6;
+          B[o] += col[2] * 0.6;
+        }
+    }
+  }
+
+  // A drop on the rain's surface at cell (x, y): a dent, and its colour spread round.
+  private drop(x: number, y: number, col: ArrayLike<number>, a: number) {
+    if (x < 2 || y < 2 || x >= this.gw - 2 || y >= this.gh - 2) return;
+    const [h, , R, G, B, W] = this.rain;
+    for (let dy = -1; dy <= 1; dy++)
+      for (let dx = -1; dx <= 1; dx++) {
+        const o = (y + dy) * this.gw + x + dx;
+        const f = dx || dy ? 0.5 : 1;
+        h[o] -= 2.2 * f * a;
+      }
+    for (let dy = -4; dy <= 4; dy++)
+      for (let dx = -4; dx <= 4; dx++) {
+        const o = (y + dy) * this.gw + x + dx;
+        if (o < 0 || o >= W.length) continue;
+        const f = Math.max(0, 1 - Math.hypot(dx, dy) / 4.5);
+        R[o] += col[0] * f;
+        G[o] += col[1] * f;
+        B[o] += col[2] * f;
+        W[o] += f;
+      }
   }
 
   /** Add one colour's particles, at strength a (fading ones count less). */
@@ -339,29 +404,10 @@ export class FieldRender {
     }
     if (this.style === 'rain') {
       // A few particles a frame fall as drops: a dent in the surface, in their colour.
-      const [h, , R, G, B, W] = this.rain;
       const col = this.rgb[k] ?? [255, 255, 255];
       for (const i of list) {
         if (Math.random() > this.dropP) continue;
-        const x = Math.round(px[i] / this.c - 0.5);
-        const y = Math.round(py[i] / this.c - 0.5);
-        if (x < 2 || y < 2 || x >= this.gw - 2 || y >= this.gh - 2) continue;
-        for (let dy = -1; dy <= 1; dy++)
-          for (let dx = -1; dx <= 1; dx++) {
-            const o = (y + dy) * this.gw + x + dx;
-            const f = dx || dy ? 0.5 : 1;
-            h[o] -= 2.2 * f * a;
-          }
-        for (let dy = -4; dy <= 4; dy++)
-          for (let dx = -4; dx <= 4; dx++) {
-            const o = (y + dy) * this.gw + x + dx;
-            if (o < 0 || o >= W.length) continue;
-            const f = Math.max(0, 1 - Math.hypot(dx, dy) / 4.5);
-            R[o] += col[0] * f;
-            G[o] += col[1] * f;
-            B[o] += col[2] * f;
-            W[o] += f;
-          }
+        this.drop(Math.round(px[i] / this.c - 0.5), Math.round(py[i] / this.c - 0.5), col, a);
       }
       return;
     }
@@ -557,6 +603,45 @@ export class FieldRender {
       vx[i] = Math.cos(a) * sp;
       vy[i] = Math.sin(a) * sp;
     }
+  }
+
+  /**
+   * For steering on the GPU (gpusim.ts ResSteer): the trail each look smells,
+   * packed four to a cell, and its mode there. Null until the look has a grid.
+   */
+  private trailBuf = new Float32Array(0);
+  steerTrail() {
+    const st = this.style;
+    const mode = st === 'slime' ? 1 : st === 'rivals' ? 2 : st === 'mycelium' ? 3 : st === 'ants' ? 4 : st === 'termites' ? 5 : 0;
+    if (!mode) return null;
+    const N = this.gw * this.gh;
+    const L = mode === 2 ? this.rd : this.sm;
+    if (!L[0] || L[0].length < N || (mode === 5 && !this.grainReady)) return null;
+    if (this.trailBuf.length < N * 4) this.trailBuf = new Float32Array(N * 4);
+    const T = this.trailBuf;
+    const a = L[0];
+    const b = mode === 2 || mode === 4 ? L[1] : null;
+    const c = mode === 2 ? L[2] : null;
+    for (let o = 0, q = 0; o < N; o++, q += 4) {
+      T[q] = a[o];
+      T[q + 1] = b ? b[o] : 0;
+      T[q + 2] = c ? c[o] : 0;
+    }
+    return { mode, trail: T, gw: this.gw, gh: this.gh, c: this.c, food: this.antSpots().flat(), nest: [this.w / 2, this.h / 2] as [number, number], reach: Math.max(18, Math.min(this.w, this.h) * 0.04) };
+  }
+  /** A termite on the GPU picked a grain up (act 1) or dropped one (2 + q: the q-th cell round) at cell o. */
+  private carried = 0;
+  termite(act: number, o: number) {
+    const G = this.sm[0];
+    if (!G || !this.grainReady || o < 0 || o >= G.length) return;
+    if (act === 1) {
+      if (G[o] > 0.5) (G[o] = 0, this.carried++);
+      return;
+    }
+    const q = act - 2;
+    const o2 = o + [0, 1, 1, 1, 0, -1, -1, -1][q] * this.gw + [1, 1, 0, -1, -1, -1, 0, 1][q];
+    // Only as many grains go down as were picked up (two may take the same one).
+    if (this.carried > 0 && o2 >= 0 && o2 < G.length && G[o2] < 0.5) (G[o2] = 1, this.carried--);
   }
 
   // Ant trails: the food (wells, or three spots) and the nest (the middle).
@@ -1107,6 +1192,7 @@ export class FieldRender {
       const fill = Math.min(0.35, Math.max(0.08, (3 * this.total) / N));
       for (let i = 0; i < N; i++) G[i] = Math.random() < fill ? 1 : 0;
       this.grainReady = true;
+      this.carried = 0;
     }
     // Mounds: how crowded each grain's neighbourhood is picks its colour.
     S.set(G);

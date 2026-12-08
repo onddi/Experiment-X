@@ -56,12 +56,14 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow', 'pmode', 'per', 'seg', 'histL', 'histHead', 'stride', 'sub', 'keyW', 'spanW', 'gcols']);
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow', 'pmode', 'per', 'seg', 'histL', 'histHead', 'stride', 'sub', 'keyW', 'spanW', 'gcols', 'xMode', 'every', 'useM']);
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
-const RES_COMMON = `uniform sampler2D rS, rC, rA, rG, rK;
+const RES_COMMON = `uniform sampler2D rS, rC, rA, rG, rK, rM;
 uniform int side;
+// The GPU's memory per particle (gpusim.ts memTex, when useM): x a firefly's phase.
+uniform int useM;
 // The CPU's extras per particle (rK, when useK): x a colour of its own (0..1,
 // or below 0 for none), y the light on a solid (1: none), z a firefly's phase.
 uniform int useK;
@@ -89,6 +91,7 @@ bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a,
   ivec2 ip = ivec2(i % side, i / side);
   S = texelFetch(rS, ip, 0); C = texelFetch(rC, ip, 0); A = texelFetch(rA, ip, 0); G = texelFetch(rG, ip, 0);
   K = useK == 1 ? texelFetch(rK, ip, 0) : vec4(-1., 1., 0., 0.);
+  if (useM == 1) K.z = texelFetch(rM, ip, 0).x;
   a = 0.; k = 0;
   if (G.z > .5) return false; // waiting to be born
   if (mixN > 1 && min(mixN - 1, int(styleHash(i) * float(mixN))) != mixSel) return false;
@@ -579,20 +582,35 @@ precision highp int;
 ${RES_COMMON}
 uniform float cellPx; // the grid's cell, in CSS px
 uniform ivec2 grid;
-uniform int zPass; // 1: the nearest depth in each cell
+uniform int zPass; // 1: the nearest depth in each cell, 2: the extras (xMode)
 uniform vec3 shade[${RES_SHADES}];
+// Extras a look needs per cell, weighted like the density (fieldstyles.ts add):
+// 1 the speed (x, y, weight), 2 three species' trails (rivals), 3 the ants'
+// scents (home, food) by what each carries (rM y), 4 growing tips (every
+// every-th: weight, its colour along the palette).
+uniform int xMode, every;
 flat out vec4 sw; // fraction across the cell (x, y), alpha, depth
 flat out ivec2 sc; // the top left cell of the four
 flat out vec3 scol;
+flat out vec4 sx;
 void main(){
   int i = gl_VertexID;
   gl_Position = vec4(2., 2., 2., 1.);
   gl_PointSize = 1.;
-  sw = vec4(0.); sc = ivec2(0); scol = vec3(0.);
+  sw = vec4(0.); sc = ivec2(0); scol = vec3(0.); sx = vec4(0.);
   vec4 S, C, A, G;
   float a;
   int k;
   if (!resPart(i, S, C, A, G, a, k)) return;
+  if (zPass == 2) {
+    if (xMode == 1) sx = vec4(S.zw, 1., 0.);
+    else if (xMode == 2) { int q = i % 3; sx = vec4(q == 0 ? .35 : 0., q == 1 ? .35 : 0., q == 2 ? .35 : 0., 0.); }
+    else if (xMode == 3) sx = texelFetch(rM, ivec2(i % side, i / side), 0).y > .5 ? vec4(0., .6, 0., 0.) : vec4(.35, 0., 0., 0.);
+    else if (xMode == 4) {
+      if (i % max(1, every) != 0) return;
+      sx = vec4(1., float((i / max(1, every)) % 7) / 6., 0., 0.);
+    }
+  }
   float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
   vec2 p = resPlace(S.xy, A);
   if (zPass == 1) {
@@ -619,33 +637,36 @@ uniform int zPass;
 flat in vec4 sw;
 flat in ivec2 sc;
 flat in vec3 scol;
+flat in vec4 sx;
 out vec4 o;
 void main(){
   if (zPass == 1) { o = vec4(sw.w); return; }
   ivec2 q = ivec2(gl_FragCoord.xy);
   float k = (q.x == sc.x ? 1. - sw.x : sw.x) * (q.y == sc.y ? 1. - sw.y : sw.y) * sw.z;
+  if (zPass == 2) { o = k * sx; return; }
   o = vec4(k, k * scol);
 }`;
 
 /** A surface's grid from the resident particles: density and colour, and the nearest depth. */
-export type ResGrid = { gw: number; gh: number; c: number; d: Float32Array; z: Float32Array | null };
+export type ResGrid = { gw: number; gh: number; c: number; d: Float32Array; z: Float32Array | null; x: Float32Array | null };
 
 export class ResField {
   failed = false;
   private prog: WebGLProgram | null = null;
   private U = new Map<string, WebGLUniformLocation | null>();
   private vao: WebGLVertexArrayObject | null = null;
-  private tex: (WebGLTexture | null)[] = [null, null];
-  private fbo: (WebGLFramebuffer | null)[] = [null, null];
+  private tex: (WebGLTexture | null)[] = [null, null, null];
+  private fbo: (WebGLFramebuffer | null)[] = [null, null, null];
   private pbo: WebGLBuffer | null = null;
   private fmt = 0;
   private gw = 0;
   private gh = 0;
   private sync: WebGLSync | null = null;
-  private at: { gw: number; gh: number; c: number; z: boolean } | null = null;
+  private at: { gw: number; gh: number; c: number; z: boolean; x: boolean } | null = null;
   private shadeU = new Float32Array(RES_SHADES * 3);
   private outD = new Float32Array(0);
   private outZ = new Float32Array(0);
+  private outX = new Float32Array(0);
   constructor(private gl: WebGL2RenderingContext) {}
 
   private init() {
@@ -681,7 +702,7 @@ export class ResField {
   private size(gw: number, gh: number) {
     if (gw === this.gw && gh === this.gh) return;
     const gl = this.gl;
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < 3; k++) {
       if (this.tex[k]) gl.deleteTexture(this.tex[k]);
       if (this.fbo[k]) gl.deleteFramebuffer(this.fbo[k]);
       const t = gl.createTexture()!;
@@ -696,7 +717,7 @@ export class ResField {
       this.fbo[k] = fb;
     }
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, gw * gh * 32, gl.STREAM_READ);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, gw * gh * 48, gl.STREAM_READ);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.gw = gw;
     this.gh = gh;
@@ -714,7 +735,7 @@ export class ResField {
   }
 
   /** Splat n resident particles into a gw × gh grid of c px cells; read back by take(). */
-  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number; K?: WebGLTexture | null }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>) {
+  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number; K?: WebGLTexture | null; M?: WebGLTexture | null }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>) {
     if (!this.init()) return false;
     const gl = this.gl;
     this.drop();
@@ -746,6 +767,9 @@ export class ResField {
     gl.bindTexture(gl.TEXTURE_2D, tex.K ?? T[0]);
     gl.uniform1i(U('rK'), 4);
     gl.uniform1i(U('useK'), tex.K ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, tex.M ?? T[0]);
+    gl.uniform1i(U('rM'), 5);
     gl.uniform1i(U('side'), tex.side);
     gl.uniform1f(U('cellPx'), c);
     gl.uniform2i(U('grid'), gw, gh);
@@ -758,11 +782,14 @@ export class ResField {
     gl.uniform3fv(U('shade[0]'), this.shadeU);
     resUniforms(gl, U, f);
     gl.viewport(0, 0, gw, gh);
-    for (let pass = 0; pass < (zOn ? 2 : 1); pass++) {
+    const xOn = typeof f.xMode === 'number' && f.xMode > 0;
+    for (let pass = 0; pass < 3; pass++) {
+      if ((pass === 1 && !zOn) || (pass === 2 && !xOn)) continue;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo[pass]);
-      gl.clearColor(pass ? -1 : 0, pass ? -1 : 0, pass ? -1 : 0, pass ? -1 : 0);
+      const zp = pass === 1 ? -1 : 0;
+      gl.clearColor(zp, zp, zp, zp);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.blendEquation(pass ? gl.MAX : gl.FUNC_ADD);
+      gl.blendEquation(pass === 1 ? gl.MAX : gl.FUNC_ADD);
       gl.uniform1i(U('zPass'), pass);
       gl.drawArrays(gl.POINTS, 0, n);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
@@ -770,7 +797,7 @@ export class ResField {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     }
     this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    this.at = { gw, gh, c, z: zOn };
+    this.at = { gw, gh, c, z: zOn, x: xOn };
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.viewport(vp[0], vp[1], vp[2], vp[3]);
     gl.blendEquationSeparate(eq, eqA);
@@ -793,15 +820,18 @@ export class ResField {
     if (this.outD.length < N) {
       this.outD = new Float32Array(N);
       this.outZ = new Float32Array(N);
+      this.outX = new Float32Array(N);
     }
     const d = this.outD.subarray(0, N);
     const z = at.z ? this.outZ.subarray(0, N) : null;
+    const x = at.x ? this.outX.subarray(0, N) : null;
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, d);
     if (z) gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, N * 4, z);
+    if (x) gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, N * 8, x);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.drop();
-    return { gw: at.gw, gh: at.gh, c: at.c, d, z };
+    return { gw: at.gw, gh: at.gh, c: at.c, d, z, x };
   }
 }
 
@@ -818,6 +848,8 @@ export type ResJob = {
   f: Record<string, number | number[]>;
   /** The CPU's extras per particle (see RES_COMMON's rK). */
   K?: WebGLTexture | null;
+  /** The GPU's memory per particle (RES_COMMON's rM): the fireflies' phases. */
+  M?: WebGLTexture | null;
   /** Glyphs and your sprite: their cells (rL row 0), the shades' colours 0..1 (row 1), sprite rows as start, count (row 2). */
   cells?: HTMLCanvasElement[];
   tints?: number[][];
@@ -1187,6 +1219,10 @@ export class GLSprites {
     gl.bindTexture(gl.TEXTURE_2D, j.K ?? this.lutTex());
     gl.uniform1i(U('rK'), 5);
     gl.uniform1i(U('useK'), j.K ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE10);
+    gl.bindTexture(gl.TEXTURE_2D, j.M ?? this.lutTex());
+    gl.uniform1i(U('rM'), 10);
+    gl.uniform1i(U('useM'), j.M ? 1 : 0);
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D, this.lutTex());
     if (j.cells || j.tints || j.rows) {
