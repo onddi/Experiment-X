@@ -246,6 +246,8 @@ const simParam = new URLSearchParams(location.search).get('sim');
 let gpuSimOn = simParam !== 'cpu';
 gpuSim.force = simParam === 'gpu';
 const GPU_SIM_MIN = simParam === 'gpu' ? 1 : 1500;
+// From this many the GPU step is taken without timing (see simWantGpu).
+const GPU_SURE = 30000;
 // GPUs range from far quicker than the CPU to slower, so each device is timed:
 // 20 steps on the CPU, then 20 on the GPU (given up at once if it's much
 // slower), and the quicker one is kept. Timed again when the count changes a lot.
@@ -254,7 +256,12 @@ let simElig = false;
 function simWantGpu() {
   const P = simPick;
   if (simParam === 'gpu') return true;
-  if (!P.n || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msG: 0 });
+  if (!P.n || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) {
+    // A big crowd needn't be timed: the CPU can't win, and a second of CPU
+    // frames would only pull the resolution down.
+    if (n >= GPU_SURE) Object.assign(P, { phase: 'done', n, k: 0, msC: 0, msG: 0, gpu: true });
+    else Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msG: 0 });
+  }
   return P.phase === 'gpu' || (P.phase === 'done' && P.gpu);
 }
 function simNote(ms: number) {
@@ -276,15 +283,23 @@ function simNote(ms: number) {
 // first calls simSync(), which brings them back. Timed like the GPU step:
 // 40 frames each way, and kept only where it's quicker. ?sim=resident forces it.
 const RES_MIN = simParam === 'resident' ? 1 : 20000;
+// From this many particles stay on the GPU without timing (see resWanted).
+const RES_SURE = 50000;
+const RES_MIN_PAIRS = simParam === 'resident' ? 1 : 2000;
 if (simParam === 'resident') gpuSim.force = true;
 let resN = 0;
 const resPick = { phase: 'off' as 'off' | 'cpu' | 'res' | 'done', n: 0, k: 0, msC: 0, msR: 0, res: false };
 function resWanted() {
-  if (simParam === 'cpu' || n < RES_MIN || !resLook()) return false;
+  // Particle life and water are many times dearer on the CPU: on the GPU from far fewer.
+  if (simParam === 'cpu' || n < (pairRules() ? RES_MIN_PAIRS : RES_MIN) || !resLook()) return false;
   if (simParam === 'resident') return true;
   if (performance.now() < resHold) return false;
   const P = resPick;
-  if (P.phase === 'off' || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msR: 0 });
+  if (P.phase === 'off' || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) {
+    // As simWantGpu: a big crowd (or particle life or water, many times dearer on the CPU) goes straight to the GPU.
+    if (n >= RES_SURE || pairRules()) Object.assign(P, { phase: 'done', n, k: 0, msC: 0, msR: 0, res: true });
+    else Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msR: 0 });
+  }
   return P.phase === 'res' || (P.phase === 'done' && P.res);
 }
 // Whole frames are timed: on the GPU the work shows up as painting, not script.
@@ -300,7 +315,7 @@ function resNote(ms: number) {
     if (P.k >= 45) Object.assign(P, { phase: 'res', k: 0, msC: P.msC / 40 });
   } else {
     P.msR += ms;
-    if (P.k >= 45) Object.assign(P, { phase: 'done', msR: P.msR / 40, res: P.msR / 40 < P.msC * 0.95 });
+    if (P.k >= 45) Object.assign(P, { phase: 'done', msR: P.msR / 40, res: P.msR / 40 < P.msC * 1.05 }); // a tie (both at the screen's rate) stays on the GPU: it frees the CPU
   }
 }
 let lastLight = false;
@@ -317,8 +332,8 @@ function resLook() {
   const S = settings;
   if (!glr || !glOnly) return false;
   if (resSurface()) return !facingOn && (S.colorBy in RES_COLOR || (S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image')));
-  // Marbles are solid lit spheres: drawn in any order they look the same, glow or not.
-  if (!RES_STYLES.has(S.render) || (!S.glow && S.render !== 'marbles') || lastLight) return false;
+  // Marbles are solid lit spheres: drawn in any order they look the same, glow or not, on any background.
+  if (!RES_STYLES.has(S.render) || (S.render !== 'marbles' && (!S.glow || lastLight))) return false;
   if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
   if (S.render === 'bubbles' && S.lifespan > 0) return false;
   if (lightOn) return false;
@@ -503,6 +518,8 @@ function growCap(full: number) {
   return Math.round(growFx.from * Math.pow(Math.max(1, full / growFx.from), u));
 }
 function ensureCount(want = countNow()) {
+  // Already this many: nothing to do (and resident particles stay on the GPU).
+  if (want === n && want <= cap) return;
   simSync();
   if (want > cap) {
     const grow = (a: Float32Array) => {
@@ -638,7 +655,8 @@ try {
   autoQuality = localStorage.getItem('pf-autoq') !== '0';
 } catch {}
 function resize() {
-  simSync();
+  // Only a new field size moves the particles: a new resolution leaves them on the GPU.
+  if (canvas.clientWidth !== w || canvas.clientHeight !== h) simSync();
   // Auto: phones at their native density (a stretched canvas measured slower
   // on iPhones than drawing every pixel), desktop at most 2× as before.
   const cap = densityPref || (PHONE ? 3 : 2);
@@ -661,9 +679,10 @@ function resize() {
       oy[i] *= sy;
     }
   }
-  for (let i = 0; i < n; i++) {
-    if (px[i] > w || py[i] > h) spawn(i, Math.random() * w, Math.random() * h);
-  }
+  if (!gpuSim.resident)
+    for (let i = 0; i < n; i++) {
+      if (px[i] > w || py[i] > h) spawn(i, Math.random() * w, Math.random() * h);
+    }
   ensureCount();
   buildShape();
   clear();
@@ -1434,7 +1453,7 @@ if (import.meta.env.DEV)
       refresh();
     },
     open: (id: string) => openSection(id),
-    path: () => ({ n, resident: gpuSim.resident, gpu: simElig, fluidGl, grid: gpuSim.fluidGrid }),
+    path: () => ({ n, resident: gpuSim.resident, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, simPick: { ...simPick }, look: resLook(), pick: { ...resPick }, fluidGl, grid: gpuSim.fluidGrid }),
     spread: () => {
       const used = new Set<number>();
       let alive = 0;
@@ -27944,7 +27963,6 @@ function stopTyping(keep: boolean) {
 // look runs slowly or forms slowly.
 let debugTimer = 0;
 function toggleDebug() {
-  simSync();
   let el = document.getElementById('debug');
   if (el) {
     el.remove();
@@ -27961,9 +27979,10 @@ function toggleDebug() {
     const lines: string[] = [];
     lines.push(`${Math.round(fps)} fps · ${n.toLocaleString()} particles · ${Math.round(renderScale * 100)}% resolution`);
     lines.push(`sim ${stepMs.toFixed(1)} ms · draw ${drawMs.toFixed(1)} ms  (16.7 ms = 60 fps)`);
+    lines.push(`particles ${gpuSim.resident ? 'live on the GPU' : simElig && simWantGpu() ? 'move on the GPU, sent each frame' : 'move on the CPU'}${!gpuSim.resident && resHold > performance.now() ? ` · back to the GPU in ${((resHold - performance.now()) / 1000).toFixed(0)} s` : ''}`);
     lines.push(`style ${S.render}${S.render === 'mixed' ? ` (${S.mixStyles})` : ''} · size ${S.size} · trails ${pct(S.trail)}${S.glow ? ' · glow' : ''}`);
-    if (S.shape !== 'none') {
-      // How formed the shape is: share of particles near their spot.
+    if (S.shape !== 'none' && !gpuSim.resident) {
+      // How formed the shape is: share of particles near their spot (CPU only: on the GPU they aren't read back).
       let near = 0;
       let dist = 0;
       for (let i = 0; i < n; i++) {
