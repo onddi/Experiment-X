@@ -56,7 +56,7 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow']);
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow', 'pmode', 'per', 'seg', 'histL', 'histHead', 'stride', 'sub', 'keyW', 'spanW', 'gcols']);
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
@@ -353,6 +353,160 @@ void main(){
   tcol = tintK == 1 ? texelFetch(rL, ivec2(k, 1), 0).rgb : vec3(1.);
 }`;
 
+// Lines between resident neighbours (gpusim.ts pairs: up to four numbers per
+// particle in rN): constellation links (0), sagging threads (1), lightning's
+// zig-zags (2), each curve or zig-zag in seg straight pieces, one instance each.
+const LVS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 corner;
+${RES_COMMON}
+uniform sampler2D rL, rN;
+uniform highp sampler2DArray rH; // ribbons (pmode 3): each particle's last histL places, layer histHead the newest
+uniform int pmode, per, seg, histL, histHead, stride, sub;
+uniform float lineW, lineA, maxD, seed;
+uniform vec3 linkCol;
+out vec2 lp; // where in the mark, in px from its middle line (lines) or centre
+flat out float halfW;
+flat out vec4 lcol;
+flat out int lk; // 0 a line, 1 a disc, 2 a square
+// Halftone (pmode 4) and big pixels (5): a mark per grid cell (gpusim.ts cells):
+// rN the cells' spans, rKey the sorted keys (y a particle's number).
+uniform sampler2D rKey;
+uniform int keyW, spanW, gcols;
+uniform float cellPx;
+void gridMark(int c){
+  vec2 sp = texelFetch(rN, ivec2(c % spanW, c / spanW), 0).xy;
+  float cnt = sp.y - sp.x;
+  if (cnt < .5) return;
+  int s0 = int(sp.x);
+  // The cell's colour: one of its particles (the newest), so mostly its commonest colour.
+  int j = int(texelFetch(rKey, ivec2(s0 % keyW, s0 / keyW), 0).y);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(j, S, C, A, G, a, k)) return;
+  vec2 ctr = (vec2(float(c % gcols), float(c / gcols)) + .5) * cellPx;
+  float hw;
+  if (pmode == 4) { hw = min(cellPx * .6, cellPx * .2 * sqrt(cnt) + cellPx * .08); lk = 1; }
+  else { hw = (cellPx - 1.) * .5; lk = 2; }
+  halfW = hw;
+  lcol = vec4(texelFetch(rL, ivec2(k, 1), 0).rgb, 1.);
+  lp = (corner * 2. - 1.) * (hw + 1.);
+  gl_Position = vec4((ctr + lp) / view * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}
+float hash(float a, float b){ return fract(sin(a * 12.9898 + b * 78.233 + seed * 37.719) * 43758.5453); }
+vec2 histAt(int i, int q, vec4 A){
+  int sl = (histHead - q + histL * 2) % histL;
+  return resPlace(texelFetch(rH, ivec3(i % side, i / side, sl), 0).xy, A);
+}
+// Ribbons (main.ts drawRibbons): pass slot of the history, every stride-th
+// place, a curve through the midpoints; piece sg / sub of it, part sg % sub.
+bool ribbon(int i, int slot, int sg, vec4 A, out vec2 p0, out vec2 p1){
+  int half_ = histL / 2;
+  int from = slot * half_, to = min(histL - 1, from + half_);
+  if (from >= to) return false;
+  int pc = sg / sub, sb = sg % sub;
+  int M = (to - from + stride - 1) / stride;
+  if (pc >= M) return false;
+  vec2 a = histAt(i, from, A), b = a, c = a;
+  float jump = 2500. * float(stride * stride);
+  for (int m = 1; m <= 40; m++) {
+    if (m > pc + 1) break;
+    vec2 nx = histAt(i, min(to, from + m * stride), A);
+    // A big jump means a wrap or a respawn: the ribbon ends there.
+    vec2 dd = nx - c;
+    if (dot(dd, dd) > jump) return false;
+    a = b; b = c; c = nx;
+  }
+  // Now b is place pc and c place pc + 1 (a the one before).
+  float t0 = float(sb) / float(sub), t1 = float(sb + 1) / float(sub);
+  if (pc == 0) {
+    vec2 m1 = (b + c) * .5;
+    p0 = mix(b, m1, t0); p1 = mix(b, m1, t1);
+  } else {
+    vec2 m0 = (a + b) * .5, m1 = (b + c) * .5;
+    p0 = mix(mix(m0, b, t0), mix(b, m1, t0), t0);
+    p1 = mix(mix(m0, b, t1), mix(b, m1, t1), t1);
+  }
+  return true;
+}
+void main(){
+  int id = gl_InstanceID;
+  int sg = id % seg, r = id / seg, slot = r % per, i = r / per;
+  gl_Position = vec4(2., 2., 2., 1.);
+  lp = vec2(0.); halfW = 0.; lcol = vec4(0.); lk = 0;
+  if (pmode >= 4) { gridMark(id); return; }
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  float lw = lineW;
+  vec2 p0, p1;
+  float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  if (pmode == 3) {
+    if (!ribbon(i, slot, sg, A, p0, p1)) return;
+    // Thinner and fainter towards the tail; colours in groups of four, as the CPU merges them.
+    lw = max(.5, lineW * (1. - float(slot) * .45));
+    lcol = vec4(texelFetch(rL, ivec2(min(${RES_SHADES - 1}, k / 4 * 4 + 2), 1), 0).rgb, A0 * (1. - float(slot) * .45));
+  } else {
+  vec4 nb = texelFetch(rN, ivec2(i % side, i / side), 0);
+  float jf = slot == 0 ? nb.x : slot == 1 ? nb.y : slot == 2 ? nb.z : nb.w;
+  if (jf < 0.) return;
+  int j = int(jf);
+  ivec2 qj = ivec2(j % side, j / side);
+  vec2 pa = resPlace(S.xy, A), pb = resPlace(texelFetch(rS, qj, 0).xy, texelFetch(rA, qj, 0));
+  vec2 e = pb - pa;
+  float d = length(e);
+  if (d < 1e-3) return;
+  float t0 = float(sg) / float(seg), t1 = float(sg + 1) / float(seg);
+  p0 = pa; p1 = pb;
+  if (pmode == 1) {
+    // Sags more the looser it is.
+    vec2 c = pa + e * .5 + vec2(0., (1. - d / maxD) * d * .35);
+    p0 = mix(mix(pa, c, t0), mix(c, pb, t0), t0);
+    p1 = mix(mix(pa, c, t1), mix(c, pb, t1), t1);
+  } else if (pmode == 2) {
+    vec2 nn = vec2(-e.y, e.x) / d;
+    float b = float(i * 7 + j);
+    float j0 = sg == 0 ? 0. : (hash(b, float(sg)) - .5) * d * .35;
+    float j1 = sg == seg - 1 ? 0. : (hash(b, float(sg + 1)) - .5) * d * .35;
+    p0 = pa + e * t0 + nn * j0;
+    p1 = pa + e * t1 + nn * j1;
+  }
+  if (pmode == 0) {
+    float l = min(2., floor((1. - d / maxD) * 3.));
+    lcol = vec4(linkCol, (l + 1.) / 3. * .4);
+  } else lcol = vec4(texelFetch(rL, ivec2(k, 1), 0).rgb, A0 * lineA);
+  }
+  // Thinner than a pixel: a pixel wide and fainter, as a canvas line looks.
+  float w = max(lw, 1.);
+  lcol.a *= min(1., lw);
+  halfW = w * .5;
+  float hw = halfW + 1.;
+  vec2 dir = p1 - p0;
+  float L = length(dir);
+  vec2 u = L > 1e-4 ? dir / L : vec2(1., 0.), nr = vec2(-u.y, u.x);
+  // Round-ish caps at the ends only, so see-through joins don't double up.
+  float ext = pmode == 3 ? (sg == 0 ? halfW : 0.) : seg == 1 || sg == 0 || sg == seg - 1 ? halfW : 0.;
+  float sy = corner.y * 2. - 1.;
+  vec2 q = p0 + u * (corner.x * (L + ext * 2.) - ext) + nr * sy * hw;
+  lp = vec2(0., sy * hw);
+  gl_Position = vec4(q / view * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}`;
+const LFS = `#version 300 es
+precision mediump float;
+in vec2 lp;
+flat in float halfW;
+flat in vec4 lcol;
+flat in int lk;
+out vec4 col;
+void main(){
+  vec2 e = halfW + .5 - abs(lp);
+  float a = lcol.a * clamp(lk == 1 ? halfW + .5 - length(lp) : lk == 2 ? min(e.x, e.y) : e.y, 0., 1.);
+  col = vec4(lcol.rgb * a, a);
+}`;
+
 function resUniforms(gl: WebGL2RenderingContext, U: (k: string) => WebGLUniformLocation | null, f: Record<string, number | number[]>) {
   for (const [k, v] of Object.entries(f)) {
     const loc = U(k);
@@ -619,6 +773,8 @@ export type ResJob = {
   cells?: HTMLCanvasElement[];
   tints?: number[][];
   rows?: number[];
+  /** Lines between neighbours instead of marks: their numbers (gpusim.ts pairs), the kind (pmode), lines per particle, pieces per line. */
+  pairs?: { N: WebGLTexture | null; pmode: 0 | 1 | 2 | 3 | 4 | 5; per: number; seg: number; H?: WebGLTexture; key?: WebGLTexture };
 };
 const LUT_W = 512;
 
@@ -741,6 +897,8 @@ export class GLSprites {
   private cells = new Map<HTMLCanvasElement, number>();
   private rprog: WebGLProgram;
   private ru = new Map<string, WebGLUniformLocation | null>();
+  private lprog: WebGLProgram;
+  private lu = new Map<string, WebGLUniformLocation | null>();
   private rjobs: ResJob[] = [];
   private uView: WebGLUniformLocation;
   private fillProg: WebGLProgram;
@@ -792,10 +950,13 @@ export class GLSprites {
     this.fillProg = link(QUAD_VS, FILL_FS);
     this.texProg = link(QUAD_VS, TEX_FS);
     this.rprog = link(RVS, FS);
-    const nU = gl.getProgramParameter(this.rprog, gl.ACTIVE_UNIFORMS) as number;
-    for (let k = 0; k < nU; k++) {
-      const info = gl.getActiveUniform(this.rprog, k)!;
-      this.ru.set(info.name.replace(/\[0\]$/, ''), gl.getUniformLocation(this.rprog, info.name));
+    this.lprog = link(LVS, LFS);
+    for (const [pr, um] of [[this.rprog, this.ru], [this.lprog, this.lu]] as const) {
+      const nU = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS) as number;
+      for (let k = 0; k < nU; k++) {
+        const info = gl.getActiveUniform(pr, k)!;
+        um.set(info.name.replace(/\[0\]$/, ''), gl.getUniformLocation(pr, info.name));
+      }
     }
     this.uCol = gl.getUniformLocation(this.fillProg, 'col')!;
     this.uFlipFill = gl.getUniformLocation(this.fillProg, 'flip')!;
@@ -934,9 +1095,11 @@ export class GLSprites {
   // A resident batch, into whatever is bound (the picture or the halo layer).
   private drawJob(j: ResJob, vw: number, vh: number) {
     const gl = this.gl;
-    gl.useProgram(this.rprog);
+    const P = j.pairs;
+    gl.useProgram(P ? this.lprog : this.rprog);
     gl.bindVertexArray(this.quadVao);
-    const U = (k: string) => this.ru.get(k) ?? null;
+    const um = P ? this.lu : this.ru;
+    const U = (k: string) => um.get(k) ?? null;
     const cells = (list: HTMLCanvasElement[]) => {
       const a = new Float32Array(RES_SHADES * 2);
       for (let k = 0; k < RES_SHADES; k++) a.set(this.cellUV(list[Math.min(k, list.length - 1)]), k * 2);
@@ -991,6 +1154,23 @@ export class GLSprites {
     gl.uniform1i(U('tintK'), j.tints ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0);
     resUniforms(gl, U, j.f);
+    if (P) {
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, P.N);
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, P.H ?? null);
+      gl.activeTexture(gl.TEXTURE9);
+      gl.bindTexture(gl.TEXTURE_2D, P.key ?? null);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(U('rKey'), 9);
+      gl.uniform1i(U('rN'), 7);
+      gl.uniform1i(U('rH'), 8);
+      gl.uniform1i(U('pmode'), P.pmode);
+      gl.uniform1i(U('per'), P.per);
+      gl.uniform1i(U('seg'), P.seg);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, j.n * P.per * P.seg);
+      return;
+    }
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, j.n);
   }
 

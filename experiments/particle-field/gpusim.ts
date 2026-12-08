@@ -876,6 +876,7 @@ vec2 kAt(int s){ return texelFetch(uK, ivec2(s % uKW, s / uKW), 0).xy; }
 `;
 // The keys: (cell, number), the waiting ones last.
 const KEY_FS = FLOCK_HEAD + `
+uniform int uClip;
 void main(){
   ivec2 ip = ivec2(gl_FragCoord.xy);
   int s = ip.y * uKW + ip.x;
@@ -884,6 +885,8 @@ void main(){
   ivec2 q = ivec2(s % uSide, s / uSide);
   if (texelFetch(uG, q, 0).z > .5) return;
   vec2 p = texelFetch(uS, q, 0).xy;
+  // Drawing a grid of cells: those off the grid are left out, not put in its edge cells.
+  if (uClip == 1 && (p.x < 0. || p.y < 0. || p.x >= float(uCols) * uRange || p.y >= float(uRows) * uRange)) return;
   int cx = min(uCols - 1, max(0, int(p.x / uRange)));
   int cy = min(uRows - 1, max(0, int(p.y / uRange)));
   o.x = float(cy * uCols + cx);
@@ -914,6 +917,65 @@ void main(){
   ivec2 ip = ivec2(gl_FragCoord.xy);
   int c = ip.y * uSW + ip.x;
   o = vec4(float(lower(float(c))), float(lower(float(c + 1))), 0., 0.);
+}`;
+// A copy of the particles' places, into a layer of the ribbon history.
+const HCOPY_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uS;
+out vec4 o;
+void main(){ o = vec4(texelFetch(uS, ivec2(gl_FragCoord.xy), 0).xy, 0., 0.); }`;
+// Lines between near neighbours (main.ts drawLinks and drawPairs): which
+// ones each particle joins to, in the order the CPU's cell lists keep.
+const PAIRS_FS = FLOCK_HEAD + `
+uniform sampler2D uSpan;
+uniform int uSW, uMode;
+uniform float uSeed;
+vec2 spanAt(int c){ return texelFetch(uSpan, ivec2(c % uSW, c / uSW), 0).xy; }
+float hash(int a, int b){ return fract(sin(float(a) * 12.9898 + float(b) * 78.233 + uSeed * 37.719) * 43758.5453); }
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int i = ip.y * uSide + ip.x;
+  o = vec4(-1.);
+  if (i >= uN || texelFetch(uG, ip, 0).z > .5) return;
+  vec2 p = sAt(i).xy;
+  int cx = min(uCols - 1, max(0, int(p.x / uRange)));
+  int cy = min(uRows - 1, max(0, int(p.y / uRange)));
+  // Links: two of its own each (with those that join it, about the four the CPU allows).
+  int per = uMode == 0 ? 2 : uMode == 1 ? 2 : 1;
+  float minD = uMode == 0 ? 0. : 2.;
+  // Links keep the nearest ones (a lattice joins its neighbours,
+  // not whoever comes first); threads take the first, as the CPU does, and lightning the first that flickers on.
+  float got[4] = float[4](-1., -1., -1., -1.);
+  float gd[4] = float[4](1e9, 1e9, 1e9, 1e9);
+  int made = 0;
+  bool near = uMode == 0;
+  for (int q = 0; q < 5 && (near || made < per); q++) {
+    // Links: this cell, right, and the row below. Threads and lightning: this cell, below, then the next column.
+    ivec2 off = uMode == 0 ? ivec2(q == 0 ? 0 : q == 1 ? 1 : q - 3, q < 2 ? 0 : 1) : ivec2(q < 2 ? 0 : 1, q == 0 ? 0 : q == 1 ? 1 : q - 3);
+    int gx = cx + off.x, gy = cy + off.y;
+    if (gx < 0 || gy < 0 || gx >= uCols || gy >= uRows) continue;
+    vec2 sp = spanAt(gy * uCols + gx);
+    int e = min(int(sp.y), int(sp.x) + 48);
+    for (int s = int(sp.x); s < e && (near || made < per); s++) {
+      int j = int(kAt(s).y);
+      if (q == 0 && j <= i) continue;
+      float d = distance(sAt(j).xy, p);
+      if (d >= uRange || d < minD) continue;
+      if (!near) {
+        if (uMode == 2 && hash(i, j) < .45) continue;
+        got[made] = float(j);
+        made++;
+        continue;
+      }
+      // Into the sorted list of the nearest per.
+      if (d >= gd[per - 1]) continue;
+      int at = per - 1;
+      while (at > 0 && gd[at - 1] > d) { gd[at] = gd[at - 1]; got[at] = got[at - 1]; at--; }
+      gd[at] = d;
+      got[at] = float(j);
+    }
+  }
+  o = vec4(got[0], got[1], got[2], got[3]);
 }`;
 // The push on each particle: flocking and personal space (at most 14
 // flockmates), particle life and water (at most PAIR_K neighbours each), as
@@ -1743,8 +1805,9 @@ export class GpuSim {
     return { t, f };
   }
 
-  // Flocking's pushes for the resident particles (state a), into fOut.
-  private flock(n: number, W: ResSwarm, a: number) {
+  // The grid of the resident particles (state a): their (cell, number) keys
+  // sorted into fKey[cur], and each cell's span in fSpan. Units 0, 4, 5 are left bound.
+  private grid(n: number, range: number, cols: number, rows: number, a: number, clip = false) {
     const gl = this.gl!;
     if (!this.fProg) {
       const sh = (type: number, src: string) => {
@@ -1754,13 +1817,13 @@ export class GpuSim {
         return o;
       };
       const P: Record<string, { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> }> = {};
-      for (const [k, fs] of Object.entries({ key: KEY_FS, sort: SORT_FS, span: SPAN_FS, swarm: SWARM_FS })) {
+      for (const [k, fs] of Object.entries({ key: KEY_FS, sort: SORT_FS, span: SPAN_FS, swarm: SWARM_FS, pairs: PAIRS_FS })) {
         const p = gl.createProgram()!;
         gl.attachShader(p, sh(gl.VERTEX_SHADER, VS));
         gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
         gl.bindAttribLocation(p, 0, 'p');
         gl.linkProgram(p);
-        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return false;
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
         const u = new Map<string, WebGLUniformLocation | null>();
         const nU = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number;
         for (let q = 0; q < nU; q++) {
@@ -1781,16 +1844,12 @@ export class GpuSim {
       this.fKW = KW;
       this.fKH = KH;
     }
-    const NC = W.cols * W.rows;
+    const NC = cols * rows;
     const SW = Math.min(NC, 2048);
     const SH = Math.ceil(NC / SW);
     if (!this.fSpan || this.fSpan.w !== SW || this.fSpan.h < SH) {
       if (this.fSpan) (gl.deleteTexture(this.fSpan.t), gl.deleteFramebuffer(this.fSpan.f));
       this.fSpan = { ...this.fTarget(SW, SH, gl.RG32F), w: SW, h: SH };
-    }
-    if (!this.fOut || this.fOut.side !== this.side) {
-      if (this.fOut) (gl.deleteTexture(this.fOut.t), gl.deleteFramebuffer(this.fOut.f));
-      this.fOut = { ...this.fTarget(this.side, this.side, gl.RGBA32F), side: this.side };
     }
     const T = 1 << m;
     const use = (k: string) => {
@@ -1803,9 +1862,9 @@ export class GpuSim {
       gl.uniform1i(U('uSide'), this.side);
       gl.uniform1i(U('uKW'), KW);
       gl.uniform1i(U('uN'), n);
-      gl.uniform1f(U('uRange'), W.range);
-      gl.uniform1i(U('uCols'), W.cols);
-      gl.uniform1i(U('uRows'), W.rows);
+      gl.uniform1f(U('uRange'), range);
+      gl.uniform1i(U('uCols'), cols);
+      gl.uniform1i(U('uRows'), rows);
       return U;
     };
     gl.activeTexture(gl.TEXTURE0);
@@ -1823,7 +1882,7 @@ export class GpuSim {
       gl.bindTexture(gl.TEXTURE_2D, this.fKey[k].t);
     };
     bindK(1);
-    use('key');
+    gl.uniform1i(use('key')('uClip'), clip ? 1 : 0);
     pass(this.fKey[0].f, KW, KH);
     let cur = 0;
     let U = use('sort');
@@ -1840,11 +1899,23 @@ export class GpuSim {
     gl.uniform1i(U('uT'), T);
     gl.uniform1i(U('uSW'), SW);
     pass(this.fSpan.f, SW, SH);
-    U = use('swarm');
     gl.activeTexture(gl.TEXTURE6);
     gl.bindTexture(gl.TEXTURE_2D, this.fSpan.t);
+    return { use, pass, SW, KW, key: this.fKey[cur].t };
+  }
+
+  // Flocking's pushes for the resident particles (state a), into fOut.
+  private flock(n: number, W: ResSwarm, a: number) {
+    const gl = this.gl!;
+    const g = this.grid(n, W.range, W.cols, W.rows, a);
+    if (!g) return false;
+    if (!this.fOut || this.fOut.side !== this.side) {
+      if (this.fOut) (gl.deleteTexture(this.fOut.t), gl.deleteFramebuffer(this.fOut.f));
+      this.fOut = { ...this.fTarget(this.side, this.side, gl.RGBA32F), side: this.side };
+    }
+    const U = g.use('swarm');
     gl.uniform1i(U('uSpan'), 6);
-    gl.uniform1i(U('uSW'), SW);
+    gl.uniform1i(U('uSW'), g.SW);
     gl.uniform1f(U('uFl'), W.fl);
     gl.uniform1f(U('uSp'), W.sp);
     gl.uniform1f(U('uFr2'), W.fr * W.fr);
@@ -1862,8 +1933,103 @@ export class GpuSim {
       gl.uniform1f(U('uWh'), Pr.wh);
       gl.uniform1f(U('uThick'), Pr.thick);
     }
-    pass(this.fOut.f, this.side, Math.ceil(n / this.side));
+    g.pass(this.fOut.f, this.side, Math.ceil(n / this.side));
     return true;
+  }
+
+  /**
+   * Each resident particle's near neighbours, for drawing lines between them:
+   * up to four numbers per particle (-1: none) in the texture returned.
+   * mode 0 constellation links (half the cells round it, two of its own),
+   * 1 threads (two), 2 lightning (one, each candidate kept 55% of frames).
+   */
+  pairs(n: number, mode: 0 | 1 | 2, range: number, cols: number, rows: number, seed: number) {
+    if (!this.resident || !this.gl || n <= 0) return null;
+    const gl = this.gl;
+    const done = this.state();
+    const g = this.grid(n, range, cols, rows, this.rCur);
+    let out: WebGLTexture | null = null;
+    if (g) {
+      let T = this.pOut[mode];
+      if (!T || T.side !== this.side) {
+        if (T) (gl.deleteTexture(T.t), gl.deleteFramebuffer(T.f));
+        T = this.pOut[mode] = { ...this.fTarget(this.side, this.side, gl.RGBA32F), side: this.side };
+      }
+      const U = g.use('pairs');
+      gl.uniform1i(U('uSpan'), 6);
+      gl.uniform1i(U('uSW'), g.SW);
+      gl.uniform1i(U('uMode'), mode);
+      gl.uniform1f(U('uSeed'), seed);
+      g.pass(T.f, this.side, Math.ceil(n / this.side));
+      out = T.t;
+    }
+    done();
+    return out;
+  }
+  private pOut: ({ t: WebGLTexture; f: WebGLFramebuffer; side: number } | undefined)[] = [];
+
+  /**
+   * The resident particles sorted into a grid of cells (halftone, big pixels):
+   * span holds each cell's [start, end) in key, whose y is a particle's number.
+   * Good until the next step.
+   */
+  cells(n: number, cell: number, cols: number, rows: number) {
+    if (!this.resident || !this.gl || n <= 0) return null;
+    const done = this.state();
+    const g = this.grid(n, cell, cols, rows, this.rCur, true);
+    done();
+    return g ? { key: g.key, keyW: g.KW, span: this.fSpan!.t, spanW: g.SW } : null;
+  }
+
+  // Ribbons: a ring of each particle's last L places (layer hHead the newest),
+  // as main.ts recordHistory() keeps them for the CPU.
+  private hTex: WebGLTexture | null = null;
+  private hFbo: WebGLFramebuffer | null = null;
+  private hL = 0;
+  private hSide = 0;
+  private hHead = 0;
+  /** Add the resident particles' places to the ribbon history (L 0: drop it). */
+  history(L: number) {
+    const gl = this.gl;
+    if (!gl || !this.resident || L < 2) {
+      if (gl && this.hTex) (gl.deleteTexture(this.hTex), gl.deleteFramebuffer(this.hFbo));
+      this.hTex = this.hFbo = null;
+      this.hL = 0;
+      return;
+    }
+    const done = this.state();
+    const fresh = !this.hTex || this.hL !== L || this.hSide !== this.side;
+    if (fresh) {
+      if (this.hTex) (gl.deleteTexture(this.hTex), gl.deleteFramebuffer(this.hFbo));
+      this.hTex = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.hTex);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.RG32F, this.side, this.side, L);
+      this.hFbo = gl.createFramebuffer()!;
+      this.hL = L;
+      this.hSide = this.side;
+      this.hHead = 0;
+    } else this.hHead = (this.hHead + 1) % L;
+    const U = this.use('hcopy', VS, HCOPY_FS);
+    if (U) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.rS[this.rCur]);
+      gl.uniform1i(U('uS'), 0);
+      gl.bindVertexArray(this.quad);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.hFbo);
+      gl.viewport(0, 0, this.side, this.side);
+      for (let k = 0; k < L; k++) {
+        if (!fresh && k !== this.hHead) continue;
+        gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, this.hTex, 0, k);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+    }
+    done();
+  }
+  /** The ribbon history to draw from: its texture array, length and newest layer. */
+  histTex() {
+    return this.hTex ? { t: this.hTex, L: this.hL, head: this.hHead } : null;
   }
 
   // The Fluid flow's grid on unit 7 (sent again when it has moved on).

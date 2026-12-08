@@ -511,8 +511,75 @@ const RES_SHAPES: Record<string, [number, (k: number) => HTMLCanvasElement][]> =
   glyphs: [[13, () => glSprite('white', 0)]],
   sprite: [[14, () => glSprite('white', 0)]],
 };
-// A style the GPU draws one mark per particle.
-const resStyleOk = (st: string) => RES_STYLES.has(st) || st in RES_SHAPES;
+// Lines between near neighbours, found on the GPU (gpusim.ts pairs): their kind there.
+const RES_PAIRS: Record<string, 0 | 1 | 2 | 3 | 4 | 5> = { links: 0, threads: 1, lightning: 2, ribbons: 3, halftone: 4, bigpixels: 5 };
+// A style the GPU draws itself.
+const resStyleOk = (st: string) => RES_STYLES.has(st) || st in RES_SHAPES || st in RES_PAIRS;
+// Constellation, threads and lightning on the GPU: the lines (under), then the
+// dots each draws at its particles (threads: none).
+function resPairs(st: string, f0: Record<string, number | number[]>, s: number, K: WebGLTexture | null) {
+  const S = settings;
+  const pm = RES_PAIRS[st];
+  if (pm >= 4) {
+    // Halftone and big pixels: a mark per grid cell, sized by its count (drawGrid()).
+    const spacing = Math.sqrt((w * h) / Math.max(1, gpuSim.alive || resN));
+    const cell = pm === 4 ? Math.max(6, s * 4, Math.min(28, spacing * 1.4)) : Math.max(4, s * 3.2);
+    const cols = Math.ceil(w / cell);
+    const rows = Math.ceil(h / cell);
+    const g = gpuSim.cells(resN, cell, cols, rows);
+    if (!g) return;
+    const full: HTMLCanvasElement[] = [];
+    for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+    glr!.pushResident({
+      tex: gpuSim.tex(), n: cols * rows, part: 0, kind: 2, full, core: full, halo: full, K,
+      tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+      f: { ...f0, cellPx: cell, gcols: cols, keyW: g.keyW, spanW: g.spanW },
+      pairs: { N: g.span, key: g.key, pmode: pm, per: 1, seg: 1 },
+    });
+    return;
+  }
+  if (pm === 3) {
+    // Ribbons: from the GPU's history of places (gpusim.ts history).
+    const H = gpuSim.histTex();
+    if (!H) return;
+    const half = H.L >> 1;
+    const stride = Math.max(1, Math.round(H.L / 9));
+    const sub = 4;
+    const full: HTMLCanvasElement[] = [];
+    for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+    glr!.pushResident({
+      tex: gpuSim.tex(), n: resN, part: 0, kind: 2, full, core: full, halo: full, K,
+      tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+      f: { ...f0, lineW: s, histL: H.L, histHead: H.head, stride, sub },
+      pairs: { N: null, H: H.t, pmode: 3, per: 2, seg: Math.ceil(half / stride) * sub },
+    });
+    return;
+  }
+  // The reach: Link distance, or as buildPairs() works it out from the spacing.
+  const spacing = Math.sqrt((w * h) / Math.max(1, gpuSim.alive || resN));
+  const D = pm === 0 ? S.linkDist : Math.max(pm === 1 ? 24 + s * 8 : 36 + s * 10, Math.min(160, spacing * (pm === 1 ? 1.5 : 1.3)));
+  const seed = Math.random() * 97;
+  const N = gpuSim.pairs(resN, pm as 0 | 1 | 2, D, Math.ceil(w / D) + 1, Math.ceil(h / D) + 1, seed);
+  const tex = gpuSim.tex();
+  const full: HTMLCanvasElement[] = [];
+  for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+  if (N) {
+    const stops = pal().stops;
+    const [hh, ss, ll] = stops[Math.floor(stops.length / 2)];
+    const lc = hslToRgb(hh, ss, ll);
+    glr!.pushResident({
+      tex, n: resN, part: 0, kind: 2, full, core: full, halo: full, K,
+      tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+      f: { ...f0, lineW: pm === 0 ? 0.8 : pm === 1 ? Math.max(0.5, s * 0.3) : Math.max(0.7, s * 0.45), lineA: pm === 2 ? 0.9 : 1, maxD: D, seed, linkCol: [lc[0] / 255, lc[1] / 255, lc[2] / 255] },
+      pairs: { N, pmode: pm, per: pm === 2 ? 1 : 2, seg: pm === 0 ? 1 : pm === 1 ? 8 : 4 },
+    });
+  }
+  if (pm === 1) return;
+  // Constellation: a dot at each (its size); lightning: a small bright square.
+  const f: Record<string, number | number[]> = { ...f0, d0: pm === 0 ? s : s * 0.8, alphaK: 1, splitPx: 0, coreF: 1, haveCore: 1, mb: 0, mbS: 0, fadeQ: 1, shp: 0 };
+  if (pm === 2) f.uniformSz = 1;
+  glr!.pushResident({ tex, n: resN, part: 0, kind: 2, full, core: full, halo: full, f, K });
+}
 // Colours the CPU works out per particle from its own data (homes, face
 // groups, the spectrum shape), sent with the extras (K.x).
 function resColK() {
@@ -577,6 +644,7 @@ function resDraw(s: number) {
   const tex = gpuSim.tex();
   mix.forEach((st, m) => {
     const f0 = { ...base, mixSel: m };
+    if (st in RES_PAIRS) return resPairs(st, f0, s, K);
     const shapes = RES_SHAPES[st];
     if (shapes) {
       const glyph = st === 'glyphs';
@@ -2451,6 +2519,7 @@ function step(dt: number) {
       hunt: hunters > 0 ? huntPlan(hunters) : null,
       pile: pile ? { cell: pileCell, grain: pileGrain } : null,
     });
+    gpuSim.history(usesRibbons() ? ribbonSteps() : 0);
     simFrame++;
     return;
   }
@@ -3427,14 +3496,20 @@ function usesRibbons() {
   return settings.render === 'ribbons' || (settings.render === 'mixed' && mixStyles().includes('ribbons'));
 }
 
+// Rounded: while a look morphs, ribbonLen glides through fractions, and a
+// fractional length left the ring index fractional (nothing drew).
+const ribbonSteps = () => Math.max(2, Math.round(settings.ribbonLen * macro.ribbon));
 function recordHistory() {
   if (!usesRibbons()) {
     histLen = 0;
     return;
   }
-  // Rounded: while a look morphs, ribbonLen glides through fractions, and a
-  // fractional length left the ring index fractional (nothing drew).
-  const L = Math.max(2, Math.round(settings.ribbonLen * macro.ribbon));
+  // Resident: the GPU keeps it (gpusim.ts history).
+  if (gpuSim.resident) {
+    histLen = 0;
+    return;
+  }
+  const L = ribbonSteps();
   if (histLen !== L || histCap < cap) {
     histLen = L;
     histCap = cap;
