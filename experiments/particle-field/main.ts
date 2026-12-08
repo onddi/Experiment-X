@@ -13,7 +13,7 @@ import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
 import { Recorder, canRecord, paintField, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
 import { Projector } from './projector.ts';
-import { GLSprites, ResField, RES_SHADES, type Blend } from './webgl.ts';
+import { GLSprites, ResField, RES_SHADES, type Blend, type ResJob } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
 import { TIPS as ABOUT, LENSES } from './tips.ts';
 import { GpuFx, type GpuFxParams, type GpuFxFrame } from './gpufx.ts';
@@ -251,11 +251,10 @@ let gpuSimOn = simParam !== 'cpu';
 gpuSim.force = simParam === 'gpu' || simParam === 'resident';
 let simElig = false;
 let resN = 0;
-let lastLight = false;
 const RES_EMIT: Record<string, number> = { none: 0, point: 1, pointer: 2, line: 3, circle: 4, ring: 5, edges: 6 };
 // Styles drawn straight from the GPU's copy, one mark each (webgl.ts RVS).
 const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles', 'marbles']);
-const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12 };
+const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12, speed: 13, face: 14, spectrum: 14, camera: 14, image: 14 };
 // Surfaces built from a grid the particles add themselves to (in any order),
 // not from each particle: splatted on the GPU, and only the grid comes back.
 const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia']);
@@ -268,16 +267,9 @@ function resLook() {
 function resLookWhy() {
   const S = settings;
   if (!glr || !glOnly) return 'no gl';
-  if (resSurface()) return facingOn ? 'facing' : S.colorBy in RES_COLOR || (S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image')) ? '' : `colour ${S.colorBy}`;
-  if (!RES_STYLES.has(S.render)) return `style ${S.render}`;
-  if (S.render !== 'marbles' && !S.glow) return 'no glow';
-  if (S.render !== 'marbles' && lastLight) return 'light bg';
-  if (S.render === 'bokeh' && S.bokehShape !== 'round') return 'bokeh shape';
-  if (S.render === 'bubbles' && S.lifespan > 0) return 'bubbles life';
-  if (lightOn) return 'solid light';
-  // Image colours only differ from the palette's with an image shape.
-  if (!(S.colorBy in RES_COLOR) && !(S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image'))) return `colour ${S.colorBy}`;
-  if (S.predLook === 'bigger' && huntersNow() > 0) return 'hunters bigger';
+  if (resSurface()) return facingOn ? 'facing' : S.colorBy in RES_COLOR || S.colorBy === 'speed' || resColK() || S.colorBy === 'image' ? '' : `colour ${S.colorBy}`;
+  const mix = S.render === 'mixed' ? mixStyles() : [S.render];
+  for (const st of mix) if (!resStyleOk(st)) return `style ${st}`;
   return '';
 }
 // The flags the GPU step reads from A.w: a child's generation, and 16 for a face spark.
@@ -503,53 +495,168 @@ function simSync() {
     rnd[i] = C[q + 3];
   }
 }
+// Shapes the GPU draws itself (webgl.ts RVS kind 4), as glShape() would: their
+// number there, and the sprite each is stamped with (by shade).
+const RES_SHAPES: Record<string, [number, (k: number) => HTMLCanvasElement][]> = {
+  arrows: [[1, (k) => glSprite('tri', k)]],
+  streaks: [[2, (k) => glSprite('disc', k)]],
+  comets: [[3, (k) => glSprite('disc', k)], [4, (k) => spriteFor('glow', k)]],
+  embers: [[5, (k) => spriteFor('glow', k)], [6, (k) => glSprite('ember', k)]],
+  hair: [[7, (k) => glSprite('strand', k)]],
+  squares: [[8, (k) => glSprite('square', k)]],
+  crosses: [[9, (k) => glSprite('cross', k)]],
+  shards: [[10, (k) => glSprite('shard', k)]],
+  petals: [[11, (k) => glSprite('disc', k)]],
+  fireflies: [[12, (k) => spriteFor('glow', k)]],
+  glyphs: [[13, () => glSprite('white', 0)]],
+  sprite: [[14, () => glSprite('white', 0)]],
+};
+// A style the GPU draws one mark per particle.
+const resStyleOk = (st: string) => RES_STYLES.has(st) || st in RES_SHAPES;
+// Colours the CPU works out per particle from its own data (homes, face
+// groups, the spectrum shape), sent with the extras (K.x).
+function resColK() {
+  const c = settings.colorBy;
+  return c === 'face' || c === 'spectrum' || c === 'camera' || (c === 'image' && !!(imgCol && imgShades && settings.shape === 'image'));
+}
+// The extras the GPU draws with (gpusim.ts extras): a colour of its own, the
+// light on a solid, a firefly's phase. Null when none is needed.
+function resExtras() {
+  const col = resColK();
+  const ff = settings.render === 'fireflies' || (settings.render === 'mixed' && mixStyles().includes('fireflies'));
+  if (!col && !lightOn && !ff) return null;
+  if (ff) fireflyStep();
+  const K = gpuSim.kRoom();
+  const m = Math.min(resN, n);
+  for (let i = 0, q = 0; i < m; i++, q += 4) {
+    K[q] = col ? (shadeIndex(i) + 0.5) / SHADES : -1;
+    K[q + 1] = lightOn ? shadeLit[i] : 1;
+    K[q + 2] = ff ? ffPh[i] : 0;
+  }
+  return gpuSim.extras(m);
+}
+// Glyphs picked at random (gl): a set first, then a character in it; as a
+// table the GPU looks up by gl (512 steps).
+function glyphPickCells() {
+  const out: HTMLCanvasElement[] = [];
+  for (let e = 0; e < 512; e++) {
+    const f = ((e + 0.5) / 512) * glyphSpans.length;
+    const [start, len] = glyphSpans[f | 0];
+    out.push(glyphSprite(glyphChars[start + (((f % 1) * len) | 0)]));
+  }
+  return out;
+}
 // Queue the resident particles for drawing, as drawStyle would (s: size).
 function resDraw(s: number) {
-  const st = settings.render as SpriteStyle | 'dots';
-  const dots = st === 'dots';
-  const sprite = dots ? null : SPRITES[st];
-  const sphere = st === 'marbles';
-  const kind = dots ? 2 : sphere ? 3 : FLICKER.has(st) ? 1 : 0;
-  const full: HTMLCanvasElement[] = [];
-  for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : sphere ? glSprite('disc', k) : spriteFor(st as SpriteStyle, k));
-  let core = full;
-  let halo = full;
-  let splitPx = 0;
-  let coreF = 1;
-  let haveCore = 1;
-  if (kind === 0 && glOnly && halfHalos && HALO_CUT[st as SpriteStyle] !== undefined) {
-    const sp = full.map((img) => splitFor(img)!);
-    halo = sp.map((e) => e.halo);
-    core = sp.map((e, k) => e.core ?? full[k]);
-    haveCore = sp[0].core ? 1 : 0;
-    coreF = sp[0].f;
-    splitPx = 14 / dpr;
-  }
   const S = settings;
+  const mix = S.render === 'mixed' ? mixStyles() : [S.render];
+  const K = resExtras();
   const ls = S.lifespan > 0 ? S.lifeSize : 'none';
   const bands = reacting() ? S.audioBands : 0;
   const L = audio.levels;
-  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0 && !showSz;
-  const f: Record<string, number | number[]> = {
+  const kids = kidTo > kidFrom;
+  const hunt = S.predLook === 'bigger' ? huntersNow() : 0;
+  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0 && !showSz && !kids && !lightOn && hunt <= 0;
+  if (gpuSim.resident) meanSpeed = meanSpeed * 0.9 + gpuSim.meanV * 0.1;
+  const base: Record<string, number | number[]> = {
     ...resLookU(),
-    d0: dots ? s : s * sprite!.scale,
-    alphaK: sprite ? sprite.alpha : 1,
-    splitPx,
-    coreF,
-    haveCore,
-    mb: S.motionBlur * 6,
-    mbS: kind === 0 && S.motionBlur > 0 ? 6 * S.motionBlur : 0,
     tNow: t,
     uniformSz: uni ? 1 : 0,
     sizeVar: S.sizeVar,
     lifeSz: ls === 'none' ? 0 : ls === 'grow' ? 1 : ls === 'shrink' ? 2 : 3,
     bandSize: bands > 0 ? [1 + (0.5 + L.bass * 0.8) * bands, 1 + (L.mid - 0.3) * 0.6 * bands, 1 + (L.treble * 0.8 - 0.45) * bands] : [1, 1, 1],
-    fadeQ: dots ? 1 : 0,
+    meanV: meanSpeed,
+    mixN: mix.length > 1 ? mix.length : 0,
+    hunt,
+    kidsOn: kids ? 1 : 0,
+    kidSz: S.spawnSize,
+    litK: lightOn ? S.solidLight : 0,
+    sBase: s,
     ...showResU(),
   };
   const tex = gpuSim.tex();
-  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2 | 3, full, core, halo, f });
-  if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f });
+  mix.forEach((st, m) => {
+    const f0 = { ...base, mixSel: m };
+    const shapes = RES_SHAPES[st];
+    if (shapes) {
+      const glyph = st === 'glyphs';
+      const spr = st === 'sprite';
+      const extra: Partial<ResJob> = {};
+      const f: Record<string, number | number[]> = { ...f0, fadeQ: 1 };
+      if (glyph) {
+        extra.cells = glyphChars.slice(0, 512).map((ch) => glyphSprite(ch));
+        extra.tints = shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]);
+        const pick = S.glyphPick;
+        f.glyphPick = pick === 'speed' ? 1 : pick === 'heading' ? 2 : pick === 'size' ? 3 : pick === 'sequence' ? 4 : 0;
+        f.glyphN = Math.min(512, glyphChars.length);
+        f.glyphRot = S.glyphRotate === 'none' ? 0 : S.glyphRotate === 'heading' ? 1 : 2;
+        f.glyphSz = Math.max(6, s * 5 * S.glyphScale) * (SPRITE_PX / GLYPH_PX);
+        // The random pick (gl) takes a set first, then a character in it.
+        if (f.glyphPick === 0) {
+          extra.cells = glyphPickCells();
+          f.glyphN = 512;
+        }
+      } else if (spr) {
+        const frames = spriteFramesNow();
+        const R = spriteRowsIdx.length;
+        const cells: HTMLCanvasElement[] = [];
+        const rows: number[] = [];
+        for (const row of spriteRowsIdx) {
+          rows.push(cells.length, row.length);
+          for (const fi of row) cells.push(S.spriteTint ? spriteGrey[fi] : frames[fi]);
+        }
+        extra.cells = cells;
+        extra.rows = rows;
+        if (S.spriteTint) extra.tints = shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]);
+        f.frames = R;
+        f.oneRow = S.spriteRow > 0 ? Math.min(R, S.spriteRow) - 1 : -1;
+        f.fps = S.spriteFps;
+        f.glyphRot = S.spriteTurn === 'heading' ? 1 : S.spriteTurn === 'spin' ? 2 : 0;
+        f.d0 = s * S.spriteScale;
+      }
+      for (const [shp, img] of shapes) {
+        const full: HTMLCanvasElement[] = [];
+        for (let k = 0; k < RES_SHADES; k++) full.push(img(k));
+        glr!.pushResident({ tex, n: resN, part: 0, kind: 4, full, core: full, halo: full, f: { ...f, shp }, K, ...extra });
+      }
+      return;
+    }
+    const sp = st as SpriteStyle | 'dots';
+    const dots = sp === 'dots';
+    const sprite = dots ? null : SPRITES[sp];
+    const sphere = sp === 'marbles';
+    const bub = sp === 'bubbles' && S.lifespan > 0;
+    const kind = bub ? 4 : dots ? 2 : sphere ? 3 : FLICKER.has(sp) ? 1 : 0;
+    const full: HTMLCanvasElement[] = [];
+    for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : sphere ? glSprite('disc', k) : spriteFor(sp as SpriteStyle, k));
+    let core = full;
+    let halo = full;
+    let splitPx = 0;
+    let coreF = 1;
+    let haveCore = 1;
+    if (kind === 0 && glOnly && halfHalos && HALO_CUT[sp as SpriteStyle] !== undefined) {
+      const spl = full.map((img) => splitFor(img)!);
+      halo = spl.map((e) => e.halo);
+      core = spl.map((e, k) => e.core ?? full[k]);
+      haveCore = spl[0].core ? 1 : 0;
+      coreF = spl[0].f;
+      splitPx = 14 / dpr;
+    }
+    const f: Record<string, number | number[]> = {
+      ...f0,
+      d0: dots ? s : s * sprite!.scale,
+      alphaK: sprite ? sprite.alpha : 1,
+      splitPx,
+      coreF,
+      haveCore,
+      mb: S.motionBlur * 6,
+      mbS: kind === 0 && S.motionBlur > 0 ? 6 * S.motionBlur : 0,
+      fadeQ: dots ? 1 : 0,
+      shp: bub ? 15 : 0,
+    };
+    glr!.pushResident({ tex, n: resN, part: 0, kind: kind as ResJob['kind'], full, core, halo, f, K });
+    if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f, K });
+  });
 }
 // What both resident drawings need: the fade, the colour and where it's drawn.
 function resLookU(): Record<string, number | number[]> {
@@ -588,7 +695,8 @@ let resField: ResField | null = null;
 function resSplat() {
   if (!resField) resField = new ResField(glr!.gl);
   const { gw, gh, c } = fieldR;
-  const go = () => resField!.splat(gpuSim.tex(), resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h] });
+  const K = resExtras();
+  const go = () => resField!.splat({ ...gpuSim.tex(), K }, resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h], meanV: gpuSim.meanV });
   if (!resField.has() && !go()) return;
   const g = resField.take();
   go();
@@ -10978,7 +11086,6 @@ function draw() {
   for (const bk of buckets) bk.length = 0;
   for (const lv of fadeBuckets) for (const bk of lv) bk.length = 0;
   fadeClock = performance.now() / 1000;
-  lastLight = light;
   // Drawn from the GPU's copy where it can; else the CPU draws from a copy it fetches.
   const res = gpuSim.resident && resLook();
   if (gpuSim.resident && !res) resMirror();

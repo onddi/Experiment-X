@@ -2333,6 +2333,33 @@ export class GpuSim {
     return ok;
   }
 
+  // The CPU's extras per particle for drawing (webgl.ts rK): K staging.
+  K = new Float32Array(0);
+  private texK: WebGLTexture | null = null;
+  private kSide = 0;
+  /** Send K (4 floats a particle) for n particles; the texture to draw with. */
+  extras(n: number) {
+    if (!this.resident || n <= 0) return null;
+    const gl = this.gl!;
+    const side = this.rSide;
+    if (this.kSide !== side) {
+      if (this.texK) gl.deleteTexture(this.texK);
+      this.texK = this.mkTex(side);
+      this.kSide = side;
+    }
+    if (this.K.length < side * side * 4) return null;
+    const done = this.state();
+    this.upload(this.texK!, this.K, 5, side, Math.ceil(n / side));
+    done();
+    return this.texK;
+  }
+  /** Room in K for the resident textures. */
+  kRoom() {
+    const len = this.rSide * this.rSide * 4;
+    if (this.K.length < len) this.K = new Float32Array(len);
+    return this.K;
+  }
+
   /** The resident particles' textures, to draw from. */
   tex() {
     return { S: this.rS[this.rCur]!, C: this.rC[this.rCur]!, A: this.texA!, G: this.rG[this.rCur]!, side: this.side };

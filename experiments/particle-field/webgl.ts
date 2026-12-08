@@ -56,12 +56,19 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap']);
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow']);
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
-const RES_COMMON = `uniform sampler2D rS, rC, rA, rG;
+const RES_COMMON = `uniform sampler2D rS, rC, rA, rG, rK;
 uniform int side;
+// The CPU's extras per particle (rK, when useK): x a colour of its own (0..1,
+// or below 0 for none), y the light on a solid (1: none), z a firefly's phase.
+uniform int useK;
+uniform float meanV; // the crowd's mean speed (colour by speed)
+// Mixed: each particle keeps one of mixN styles; this batch draws style mixSel.
+uniform int mixN, mixSel;
+float styleHash(int i){ return fract(sin(float(i) * 12.9898 + 78.233) * 43758.5453); }
 uniform vec2 view; // canvas size in CSS px
 uniform int fadeQ, lifeOn, lifeFade;
 uniform float fadeIn, fadeOut, nowSec, outSec;
@@ -77,11 +84,14 @@ uniform vec3 orb; // orbit: cos and sin × reach of its angle, on
 float depthK(float base, float d){ return d <= 1. ? 1. + (base - 1.) * d : pow(base, d); }
 float loopU(float u){ return cyclic == 1 ? u : 1. - abs(u * 2. - 1.); }
 // fadeOf and shadeIndex for particle i: false when it isn't drawn.
+vec4 K;
 bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a, out int k){
   ivec2 ip = ivec2(i % side, i / side);
   S = texelFetch(rS, ip, 0); C = texelFetch(rC, ip, 0); A = texelFetch(rA, ip, 0); G = texelFetch(rG, ip, 0);
+  K = useK == 1 ? texelFetch(rK, ip, 0) : vec4(-1., 1., 0., 0.);
   a = 0.; k = 0;
   if (G.z > .5) return false; // waiting to be born
+  if (mixN > 1 && min(mixN - 1, int(styleHash(i) * float(mixN))) != mixSel) return false;
   float age = C.x, span = C.y;
   // fadeOf: leaving (fewer particles) and the life fade.
   float out_ = G.y > 0. ? max(0., 1. - (nowSec - G.y) / outSec) : 1.;
@@ -97,7 +107,7 @@ bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a,
       else if (lifeFade == 3) f = min(f, lt < .05 ? 1. : .3 + .7 * exp(-(lt - .05) * 8.));
     }
   }
-  a = out_ * f;
+  a = out_ * f * K.y;
   if (depth > 0.) {
     a *= depthK(.3 + A.z * .7, depth);
     if (fog > 0.) { float ff = clamp((1. - A.z - .2) / .55, 0., 1.); a *= 1. - fog * .95 * ff * ff * (3. - 2. * ff); }
@@ -118,6 +128,8 @@ bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a,
   else if (colorBy == 10) { int b = i - (i / 3) * 3; u = (b == 0 ? .08 + bandL.x * .2 : b == 1 ? .4 + bandL.y * .2 : .72 + bandL.z * .25) + C.z * .06; }
   else if (colorBy == 11) u = (float(i % max(1, kinds)) + .5) / float(max(1, kinds));
   else if (colorBy == 12) u = pitchMap == 1 ? clamp(p.x / view.x, 0., 1.) : pitchMap == 2 ? min(1., length(p - view * .5) / (length(view) * .5)) : fract(float(i) * .6180339887);
+  else if (colorBy == 13) u = sqrt(min(1., length(v) / (meanV * 2.5 + 1e-3)));
+  else if (colorBy == 14) u = K.x >= 0. ? K.x : C.z;
   k = clamp(int(floor(u * ${RES_SHADES}.)), 0, ${RES_SHADES - 1});
   return true;
 }
@@ -139,11 +151,24 @@ in vec2 corner;
 ${RES_COMMON}
 uniform vec2 light;
 uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
-uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots, 3 lit spheres
+uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots, 3 lit spheres, 4 a shape (shp)
 uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
 uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
 uniform int uniformSz;
 uniform float sizeVar, lifeSz;
+// Shapes (kind 4), as main.ts glShape() pushes them: 1 arrows, 2 streaks, 3 a
+// comet's tail, 4 its head, 5 an ember's glow, 6 its core, 7 hair, 8 squares,
+// 9 crosses, 10 shards, 11 petals, 12 fireflies, 13 glyphs, 14 your sprite,
+// 15 bubbles that grow and pop.
+uniform int shp;
+uniform float sBase; // the size (s), before each particle's own
+// Glyphs and your sprite: cells from rL (row 0), tinted by shade (row 1).
+uniform sampler2D rL;
+uniform int tintK, glyphPick, glyphN, glyphRot, frames, oneRow;
+uniform float glyphSz, fps;
+// Bigger hunters (the first few), children's size.
+uniform int hunt, kidsOn;
+uniform float kidSz, litK;
 uniform vec3 bandSize;
 // Show the instruments: 1 Sections (a crowd per instrument), 2 Size (round the notes, the bass band, the kick).
 uniform int shMode, shN;
@@ -182,6 +207,13 @@ void main(){
     }
     int b = i - (i / 3) * 3;
     z *= bandSize[b];
+    int kd = int(A.w) & 15;
+    if (kidsOn == 1 && kd > 0 && kd < 3 && span > 0.) {
+      float lt = min(1., age / span);
+      z *= kd == 2 ? kidSz * (1. + lt * 1.5) : kidSz * (1. - lt * .6);
+    }
+    if (useK == 1 && litK > 0.) z *= 1. + (min(1.3, K.y) * .9 - .55) * litK;
+    if (i < hunt) z *= 2.4;
     if (shMode == 1) {
       float A = shSec.w;
       int c = i - (i / 4) * 4;
@@ -207,7 +239,83 @@ void main(){
   vec4 inst = vec4(p, d, d);
   float ang = 0., al = alphaK;
   vec2 cell = cellF[k];
-  if (kind == 2) {
+  if (kind == 4) {
+    // Shapes: what glShape() pushes for each, from its place, speed and its own numbers.
+    if (part != 0) return;
+    float sz = sBase * z, sp = length(v);
+    vec2 u = v / (sp + 1e-6);
+    float rn = C.w, gg = G.x;
+    al = A0;
+    if (shp == 1) {
+      float L = sBase * 2.2 * z;
+      inst = vec4(p + u * L * .2, L * 1.6, L * 1.1); ang = atan(v.y, v.x);
+    } else if (shp == 2 || shp == 3) {
+      float back = shp == 2 ? 3. : 9., lw = shp == 2 ? sBase : max(.5, sBase * .5);
+      inst = vec4(p - v * back * .5, sp * back + lw, lw); ang = atan(v.y, v.x);
+      if (shp == 3) al = A0 * .55;
+    } else if (shp == 4) {
+      float dd = sBase * 3. * z; inst = vec4(p, dd, dd);
+    } else if (shp == 5 || shp == 6) {
+      float fl = .7 + .3 * sin(tNow * 9. + gg * 40.) * sin(tNow * 3.1 + rn * 20.);
+      if (shp == 5) { float dd = sBase * 4.5 * z * fl; inst = vec4(p, dd, dd); al = A0 * (.55 + .45 * fl); }
+      else {
+        float lt = span > 0. ? min(1., age / span) : .2;
+        if (lt > .5) return;
+        float r = sBase * .9 * (1. - lt * 2.); inst = vec4(p, r, r);
+      }
+    } else if (shp == 7) {
+      float L = sBase * 5. * z; inst = vec4(p, L * 1.1, L * .3); ang = atan(v.y, v.x);
+    } else if (shp == 8) {
+      ang = tNow * (1. + rn * 3.) * (gg < .5 ? -1. : 1.) + gg * 6.28;
+      float h2 = sz * 2.6, sq = abs(cos(tNow * (.8 + rn) + gg * 9.));
+      inst = vec4(p, h2, h2 * sq);
+    } else if (shp == 9) {
+      float dd = sz * 3.2; inst = vec4(p, dd, dd);
+    } else if (shp == 10) {
+      float L = sz * (2.4 + rn * 2.), W = sz * (.25 + gg * .4);
+      inst = vec4(p + u * L * .1 + vec2(-u.y, u.x) * W * .3, L * 1.8, W * 1.4); ang = atan(u.y, u.x);
+    } else if (shp == 11) {
+      ang = tNow * .6 * (gg < .5 ? -1. : 1.) + gg * 6.28;
+      float r = sz * 1.6; inst = vec4(p, r * 2., r * .9);
+    } else if (shp == 12) {
+      // Fireflies: a quick flash just after the phase (K.z) passes zero, then dark.
+      float fl = exp(-K.z * 1.1);
+      float dd = max(3., sBase) * 6. * z * (.3 + .9 * fl); inst = vec4(p, dd, dd);
+      al = A0 * (.22 + .78 * fl);
+    } else if (shp == 13) {
+      // Glyphs: which one (glyphFor), turned (none, heading, spinning), in the shade's colour.
+      int L = max(1, glyphN), g;
+      if (glyphPick == 1) g = min(L - 1, int(min(1., sp / (meanV * 2.2 + 1e-3)) * float(L)));
+      else if (glyphPick == 2) g = int(round(mod(atan(v.y, v.x) + 6.28318531, 6.28318531) / 6.28318531 * float(L))) % L;
+      else if (glyphPick == 3) { float zz = uniformSz == 1 ? exp((rn * 2. - 1.) * .8) : z; g = clamp(int((log(zz) / log(3.) + 1.) / 2. * float(L)), 0, L - 1); }
+      else if (glyphPick == 4) g = i % L;
+      else g = min(L - 1, int(gg * float(L)));
+      cell = texelFetch(rL, ivec2(g, 0), 0).xy;
+      ang = glyphRot == 0 ? 0. : glyphRot == 1 ? atan(v.y, v.x) : tNow * (1. + C.z * 2.) * (C.z < .5 ? -1. : 1.) + gg * 6.28;
+      float zz = uniformSz == 1 ? 1. : exp(clamp(round(log(z) / log(1.25)), -8., 8.) * log(1.25));
+      inst = vec4(p, glyphSz * zz, glyphSz * zz);
+    } else if (shp == 14) {
+      // Your sprite: each particle plays one row (the chosen one, or its
+      // own); its frames from rL row 2 (start, count), the cells in row 0.
+      int R = max(1, frames);
+      int row = oneRow >= 0 ? oneRow : R > 1 ? int((uint(i) * 2654435761u) % uint(R)) : 0;
+      vec2 rw = texelFetch(rL, ivec2(row, 2), 0).xy;
+      int F = max(1, int(rw.y)), f = 0;
+      if (F > 1) {
+        if (fps > 0.) f = int(floor(tNow * fps + rn * float(F))) % F;
+        else f = span > 0. ? min(F - 1, int(floor(age / span * float(F)))) : int(floor(tNow * 8. + rn * float(F))) % F;
+      }
+      cell = texelFetch(rL, ivec2(int(rw.x) + f, 0), 0).xy;
+      float dd = d0 * z; inst = vec4(p, dd, dd);
+      ang = glyphRot == 1 ? atan(v.y, v.x) : glyphRot == 2 ? tNow * 1.5 * (gg < .5 ? -1. : 1.) + gg * 6.28 : 0.;
+    } else if (shp == 15) {
+      // Bubbles grow a little with age and pop (vanish) at the end.
+      float lt = span > 0. ? min(1., age / span) : .5;
+      if (lt > .97) return;
+      float dd = d0 * z * (.7 + .5 * lt); inst = vec4(p, dd, dd);
+      al = alphaK;
+    }
+  } else if (kind == 2) {
     // Dots (with motion blur).
     al = A0;
     float sp = mb > 0. ? length(v) : 0., len = sp * mb;
@@ -242,7 +350,7 @@ void main(){
   gl_Position = vec4(q / view * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
   uv = cell + corner * ${(CELL / ATLAS).toFixed(8)};
   alpha = al;
-  tcol = vec3(1.);
+  tcol = tintK == 1 ? texelFetch(rL, ivec2(k, 1), 0).rgb : vec3(1.);
 }`;
 
 function resUniforms(gl: WebGL2RenderingContext, U: (k: string) => WebGLUniformLocation | null, f: Record<string, number | number[]>) {
@@ -403,7 +511,7 @@ export class ResField {
   }
 
   /** Splat n resident particles into a gw × gh grid of c px cells; read back by take(). */
-  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>) {
+  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number; K?: WebGLTexture | null }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>) {
     if (!this.init()) return false;
     const gl = this.gl;
     this.drop();
@@ -431,6 +539,10 @@ export class ResField {
       gl.bindTexture(gl.TEXTURE_2D, T[u]);
       gl.uniform1i(U(k), u);
     });
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, tex.K ?? T[0]);
+    gl.uniform1i(U('rK'), 4);
+    gl.uniform1i(U('useK'), tex.K ? 1 : 0);
     gl.uniform1i(U('side'), tex.side);
     gl.uniform1f(U('cellPx'), c);
     gl.uniform2i(U('grid'), gw, gh);
@@ -495,13 +607,20 @@ export type ResJob = {
   tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number };
   n: number;
   part: 0 | 1;
-  kind: 0 | 1 | 2 | 3;
+  kind: 0 | 1 | 2 | 3 | 4;
   /** Cells by shade: full, core and halo sprites (core and halo may repeat full). */
   full: HTMLCanvasElement[];
   core: HTMLCanvasElement[];
   halo: HTMLCanvasElement[];
   f: Record<string, number | number[]>;
+  /** The CPU's extras per particle (see RES_COMMON's rK). */
+  K?: WebGLTexture | null;
+  /** Glyphs and your sprite: their cells (rL row 0), the shades' colours 0..1 (row 1), sprite rows as start, count (row 2). */
+  cells?: HTMLCanvasElement[];
+  tints?: number[][];
+  rows?: number[];
 };
+const LUT_W = 512;
 
 const FS = `#version 300 es
 precision mediump float;
@@ -852,8 +971,42 @@ export class GLSprites {
     gl.uniform3f(U('envBot'), this.env[4], this.env[5], this.env[6]);
     gl.uniform1i(U('part'), j.part);
     gl.uniform1i(U('kind'), j.kind);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, j.K ?? this.lutTex());
+    gl.uniform1i(U('rK'), 5);
+    gl.uniform1i(U('useK'), j.K ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTex());
+    if (j.cells || j.tints || j.rows) {
+      const L = this.lutBuf;
+      L.fill(0);
+      j.cells?.slice(0, LUT_W).forEach((c, k) => L.set(this.cellUV(c), k * 4));
+      j.tints?.slice(0, LUT_W).forEach((c, k) => L.set(c, (LUT_W + k) * 4));
+      if (j.rows) for (let k = 0; k * 2 < j.rows.length && k < LUT_W; k++) L.set([j.rows[k * 2], j.rows[k * 2 + 1]], (LUT_W * 2 + k) * 4);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_W, 3, gl.RGBA, gl.FLOAT, L);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    }
+    gl.uniform1i(U('rL'), 6);
+    gl.uniform1i(U('tintK'), j.tints ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
     resUniforms(gl, U, j.f);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, j.n);
+  }
+
+  // A small float table for the resident shaders (glyph and sprite cells, tints).
+  private lut: WebGLTexture | null = null;
+  private lutBuf = new Float32Array(LUT_W * 3 * 4);
+  private lutTex() {
+    const gl = this.gl;
+    if (!this.lut) {
+      this.lut = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, this.lut);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, LUT_W, 3);
+    }
+    return this.lut;
   }
 
   private fit(cw: number, ch: number) {
