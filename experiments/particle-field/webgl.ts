@@ -60,7 +60,7 @@ const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'c
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
-const RES_COMMON = `uniform sampler2D rS, rC, rA, rG, rK, rM;
+const RES_COMMON = `uniform sampler2D rS, rC, rA, rG, rK, rM, rL;
 uniform int side;
 // The GPU's memory per particle (gpusim.ts memTex, when useM): x a firefly's phase.
 uniform int useM;
@@ -223,7 +223,6 @@ uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
 uniform int shp;
 uniform float sBase; // the size (s), before each particle's own
 // Glyphs and your sprite: cells from rL (row 0), tinted by shade (row 1).
-uniform sampler2D rL;
 uniform int tintK, glyphPick, glyphN, glyphRot, frames, oneRow;
 uniform float glyphSz, fps;
 out vec2 uv;
@@ -372,7 +371,7 @@ precision highp int;
 in vec2 corner;
 ${RES_COMMON}
 ${RES_SIZE}
-uniform sampler2D rL, rN;
+uniform sampler2D rN;
 uniform highp sampler2DArray rH; // ribbons (pmode 3): each particle's last histL places, layer histHead the newest
 uniform int pmode, per, seg, histL, histHead, stride, sub;
 uniform float lineW, lineA, maxD, seed, sBase;
@@ -1002,6 +1001,56 @@ export class ResSample {
   }
 }
 
+// Sand (fieldstyles.ts SandLayer) on the GPU: a layer kept between frames
+// (colour × amount, amount; amount over 1 scaled back down), faded each frame,
+// each particle adding a grain of its colour where it is, then laid on the picture.
+const SAND_DEP_VS = `#version 300 es
+precision highp float;
+precision highp int;
+${RES_COMMON}
+uniform vec2 layer; // the layer's size in its pixels
+uniform float layerK, dep0;
+flat out vec4 g;
+void main(){
+  int i = gl_VertexID;
+  gl_Position = vec4(2., 2., 2., 1.);
+  gl_PointSize = 1.;
+  g = vec4(0.);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  vec2 q = floor(resPlace(S.xy, A) * layerK) + .5;
+  if (q.x < 0. || q.y < 0. || q.x >= layer.x || q.y >= layer.y) return;
+  float d = dep0 * a;
+  g = vec4(texelFetch(rL, ivec2(k, 1), 0).rgb * d, d);
+  gl_Position = vec4(q / layer * vec2(2., -2.) + vec2(-1., 1.), 0., 1.);
+}`;
+const SAND_DEP_FS = `#version 300 es
+precision highp float;
+flat in vec4 g;
+out vec4 o;
+void main(){ o = g; }`;
+const SAND_FADE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D tex;
+uniform float keep;
+out vec4 o;
+void main(){
+  vec4 c = texelFetch(tex, ivec2(gl_FragCoord.xy), 0);
+  o = c * (c.a > 1. ? 1. / c.a : 1.) * keep;
+}`;
+const SAND_SHOW_FS = `#version 300 es
+precision highp float;
+in vec2 uv;
+uniform sampler2D tex;
+out vec4 o;
+void main(){
+  vec4 c = texture(tex, uv);
+  float a = min(1., c.a);
+  o = c.a > 1e-4 ? vec4(c.rgb / c.a * a, a) : vec4(0.);
+}`;
+
 /** One resident batch: drawn straight from the simulation's textures. */
 export type ResJob = {
   tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number };
@@ -1017,6 +1066,8 @@ export type ResJob = {
   K?: WebGLTexture | null;
   /** The GPU's memory per particle (RES_COMMON's rM): the fireflies' phases. */
   M?: WebGLTexture | null;
+  /** Sand: the layer the grains build up on (its pixels per CSS px, the fade's dt and memory in seconds). */
+  sand?: { k: number; dt: number; memory: number; clear: boolean };
   /** Glyphs and your sprite: their cells (rL row 0), the shades' colours 0..1 (row 1), sprite rows as start, count (row 2). */
   cells?: HTMLCanvasElement[];
   tints?: number[][];
@@ -1343,6 +1394,7 @@ export class GLSprites {
   // A resident batch, into whatever is bound (the picture or the halo layer).
   private drawJob(j: ResJob, vw: number, vh: number) {
     const gl = this.gl;
+    if (j.sand) return this.drawSand(j, vw, vh);
     const P = j.pairs;
     gl.useProgram(P ? this.lprog : this.rprog);
     gl.bindVertexArray(this.quadVao);
@@ -1424,6 +1476,138 @@ export class GLSprites {
       return;
     }
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, j.n);
+  }
+
+  // Sand: fade the layer, add this frame's grains, lay it on what's bound.
+  private sandP: { dep: WebGLProgram; fade: WebGLProgram; show: WebGLProgram; du: Map<string, WebGLUniformLocation | null> } | null = null;
+  private sandT: { t: WebGLTexture[]; f: WebGLFramebuffer[]; w: number; h: number; cur: number } | null = null;
+  private drawSand(j: ResJob, vw: number, vh: number) {
+    const gl = this.gl;
+    const sd = j.sand!;
+    if (!this.sandP) {
+      const sh = (type: number, src: string) => {
+        const o = gl.createShader(type)!;
+        gl.shaderSource(o, src);
+        gl.compileShader(o);
+        return o;
+      };
+      const link = (vs: string, fs: string) => {
+        const p = gl.createProgram()!;
+        gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+        gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+        gl.bindAttribLocation(p, 0, 'corner');
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.warn('sand:', gl.getProgramInfoLog(p));
+        return p;
+      };
+      const dep = link(SAND_DEP_VS, SAND_DEP_FS);
+      const du = new Map<string, WebGLUniformLocation | null>();
+      const nU = gl.getProgramParameter(dep, gl.ACTIVE_UNIFORMS) as number;
+      for (let k = 0; k < nU; k++) {
+        const info = gl.getActiveUniform(dep, k)!;
+        du.set(info.name.replace(/\[0\]$/, ''), gl.getUniformLocation(dep, info.name));
+      }
+      this.sandP = { dep, fade: link(QUAD_VS, SAND_FADE_FS), show: link(QUAD_VS, SAND_SHOW_FS), du };
+    }
+    const P = this.sandP;
+    const lw = Math.max(1, Math.round(vw * sd.k));
+    const lh = Math.max(1, Math.round(vh * sd.k));
+    let T = this.sandT;
+    if (!T || T.w !== lw || T.h !== lh) {
+      if (T) for (let k = 0; k < 2; k++) (gl.deleteTexture(T.t[k]), gl.deleteFramebuffer(T.f[k]));
+      const t: WebGLTexture[] = [];
+      const f: WebGLFramebuffer[] = [];
+      for (let k = 0; k < 2; k++) {
+        const tx = gl.createTexture()!;
+        gl.bindTexture(gl.TEXTURE_2D, tx);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, lw, lh);
+        const fb = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tx, 0);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        t.push(tx);
+        f.push(fb);
+      }
+      T = this.sandT = { t, f, w: lw, h: lh, cur: 0 };
+    }
+    const fb0 = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const vp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+    const blend = gl.isEnabled(gl.BLEND);
+    const bf = [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map((k) => gl.getParameter(k) as number);
+    const nx = 1 - T.cur;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.f[nx]);
+    gl.viewport(0, 0, lw, lh);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(this.quadVao);
+    if (sd.clear) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    } else {
+      gl.useProgram(P.fade);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, T.t[T.cur]);
+      gl.uniform1i(gl.getUniformLocation(P.fade, 'tex'), 0);
+      gl.uniform1f(gl.getUniformLocation(P.fade, 'keep'), Math.exp(-sd.dt / sd.memory));
+      gl.uniform1f(gl.getUniformLocation(P.fade, 'flip'), 0);
+      gl.uniform2f(gl.getUniformLocation(P.fade, 'scale'), 1, 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    // This frame's grains, added.
+    gl.useProgram(P.dep);
+    const U = (k: string) => P.du.get(k) ?? null;
+    const Tx = j.tex;
+    [Tx.S, Tx.C, Tx.A, Tx.G].forEach((t, k) => {
+      gl.activeTexture(gl.TEXTURE1 + k);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+    });
+    gl.uniform1i(U('rS'), 1);
+    gl.uniform1i(U('rC'), 2);
+    gl.uniform1i(U('rA'), 3);
+    gl.uniform1i(U('rG'), 4);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, j.K ?? this.lutTex());
+    gl.uniform1i(U('rK'), 5);
+    gl.uniform1i(U('useK'), j.K ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTex());
+    const L = this.lutBuf;
+    L.fill(0);
+    j.tints?.slice(0, LUT_W).forEach((c, k) => L.set(c, (LUT_W + k) * 4));
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_W, 3, gl.RGBA, gl.FLOAT, L);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.uniform1i(U('rL'), 6);
+    gl.uniform1i(U('rM'), 6);
+    gl.uniform1i(U('side'), Tx.side);
+    gl.uniform2f(U('view'), vw, vh);
+    gl.uniform2f(U('layer'), lw, lh);
+    gl.uniform1f(U('layerK'), lw / vw);
+    gl.uniform1f(U('dep0'), 0.09);
+    resUniforms(gl, U, j.f);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.bindVertexArray(null);
+    gl.drawArrays(gl.POINTS, 0, j.n);
+    T.cur = nx;
+    // Onto the picture.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb0);
+    gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(P.show);
+    gl.bindVertexArray(this.quadVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, T.t[nx]);
+    gl.uniform1i(gl.getUniformLocation(P.show, 'tex'), 0);
+    gl.uniform1f(gl.getUniformLocation(P.show, 'flip'), 0);
+    gl.uniform2f(gl.getUniformLocation(P.show, 'scale'), 1, 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.blendFuncSeparate(bf[0], bf[1], bf[2], bf[3]);
+    if (!blend) gl.disable(gl.BLEND);
   }
 
   // A small float table for the resident shaders (glyph and sprite cells, tints).

@@ -257,7 +257,7 @@ const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkl
 const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12, speed: 13, face: 14, spectrum: 14, camera: 14, image: 14 };
 // Surfaces built from a grid the particles add themselves to (in any order),
 // not from each particle: splatted on the GPU, and only the grid comes back.
-const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia', 'marbling', 'frost', 'rain', 'slime', 'rivals', 'mycelium', 'ants', 'termites', 'cells', 'stained', 'colonise', 'glass']);
+const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia', 'marbling', 'frost', 'rain', 'slime', 'rivals', 'mycelium', 'ants', 'termites', 'cells', 'stained', 'colonise', 'glass', 'sand']);
 // Looks drawn from a few hundred of the particles (seeds, drops, corners):
 // those few come back from the GPU each frame (resSample), not the crowd.
 const RES_SAMPLE = new Set(['cells', 'stained', 'colonise', 'glass', 'lowpoly', 'fieldlines']);
@@ -9615,7 +9615,10 @@ function drawSubstance(style: string, s: number, light: boolean) {
     fieldR.forget();
     sandClear = true;
   }
-  if (style === 'sand') drawSand(dt);
+  if (style === 'sand') {
+    if (gpuSim.resident && resLook()) resSand(dt, s);
+    else drawSand(dt);
+  }
   else {
     fieldR.soft = settings.fieldSoft;
     fieldR.gpu = fieldGL;
@@ -9744,6 +9747,22 @@ function drawGlass(s: number) {
 const sandL = new SandLayer();
 let sandClear = true;
 const sandLists: number[][] = [];
+// Sand from the resident particles: the layer builds up on the GPU (webgl.ts drawSand), the moving grains on top.
+function resSand(dt: number, s: number) {
+  const full: HTMLCanvasElement[] = [];
+  for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+  const tex = gpuSim.tex();
+  const K = resExtras();
+  const base = resBaseU(s);
+  glr!.pushResident({
+    tex, n: resN, part: 0, kind: 2, full, core: full, halo: full, K,
+    tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+    f: { ...base, view: [w, h] },
+    sand: { k: w * h > 800000 ? 0.5 : 1, dt, memory: settings.shape === 'solid' ? 1.2 : 90, clear: sandClear },
+  });
+  sandClear = false;
+  glr!.pushResident({ tex, n: resN, part: 0, kind: 2, full, core: full, halo: full, K, f: { ...base, d0: 1, uniformSz: 1, alphaK: 1, splitPx: 0, coreF: 1, haveCore: 1, mb: 0, mbS: 0, fadeQ: 1, shp: 0 } });
+}
 function drawSand(dt: number) {
   if (sandClear) sandL.clear();
   sandClear = false;
