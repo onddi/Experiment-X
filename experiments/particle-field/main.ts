@@ -13,7 +13,7 @@ import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
 import { Recorder, canRecord, paintField, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
 import { Projector } from './projector.ts';
-import { GLSprites, ResField, RES_SHADES, type Blend, type ResJob } from './webgl.ts';
+import { GLSprites, ResField, ResSample, RES_SHADES, type Blend, type ResJob } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
 import { TIPS as ABOUT, LENSES } from './tips.ts';
 import { GpuFx, type GpuFxParams, type GpuFxFrame } from './gpufx.ts';
@@ -257,7 +257,11 @@ const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkl
 const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12, speed: 13, face: 14, spectrum: 14, camera: 14, image: 14 };
 // Surfaces built from a grid the particles add themselves to (in any order),
 // not from each particle: splatted on the GPU, and only the grid comes back.
-const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia', 'marbling', 'frost', 'rain', 'slime', 'rivals', 'mycelium', 'ants', 'termites']);
+const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia', 'marbling', 'frost', 'rain', 'slime', 'rivals', 'mycelium', 'ants', 'termites', 'cells', 'stained', 'colonise', 'glass']);
+// Looks drawn from a few hundred of the particles (seeds, drops, corners):
+// those few come back from the GPU each frame (resSample), not the crowd.
+const RES_SAMPLE = new Set(['cells', 'stained', 'colonise', 'glass', 'lowpoly', 'fieldlines']);
+const SEED_STYLES = new Set(['cells', 'stained', 'colonise']);
 const resSurface = () => RES_FIELD.has(settings.render);
 // The look can be drawn from the GPU's copy. Otherwise the CPU draws it from
 // a copy fetched each frame (resMirror), and the particles still stay put.
@@ -267,6 +271,8 @@ function resLook() {
 function resLookWhy() {
   const S = settings;
   if (!glr || !glOnly) return 'no gl';
+  // Drawn on the CPU from a sample (resSample): the crowd stays put.
+  if (SCENE_STYLES.has(S.render)) return 'sample';
   if (resSurface()) return facingOn ? 'facing' : S.colorBy in RES_COLOR || S.colorBy === 'speed' || resColK() || S.colorBy === 'image' ? '' : `colour ${S.colorBy}`;
   const mix = S.render === 'mixed' ? mixStyles() : [S.render];
   for (const st of mix) if (!resStyleOk(st)) return `style ${st}`;
@@ -629,6 +635,13 @@ function resDraw(s: number) {
   const S = settings;
   const mix = S.render === 'mixed' ? mixStyles() : [S.render];
   const K = resExtras();
+  const base = resBaseU(s, mix.length);
+  const tex = gpuSim.tex();
+  resDrawMix(mix, base, s, K, tex);
+}
+// What every resident drawing takes: the look, the sizes, the music.
+function resBaseU(s: number, mixN = 1): Record<string, number | number[]> {
+  const S = settings;
   const ls = S.lifespan > 0 ? S.lifeSize : 'none';
   const bands = reacting() ? S.audioBands : 0;
   const L = audio.levels;
@@ -644,7 +657,7 @@ function resDraw(s: number) {
     lifeSz: ls === 'none' ? 0 : ls === 'grow' ? 1 : ls === 'shrink' ? 2 : 3,
     bandSize: bands > 0 ? [1 + (0.5 + L.bass * 0.8) * bands, 1 + (L.mid - 0.3) * 0.6 * bands, 1 + (L.treble * 0.8 - 0.45) * bands] : [1, 1, 1],
     meanV: meanSpeed,
-    mixN: mix.length > 1 ? mix.length : 0,
+    mixN: mixN > 1 ? mixN : 0,
     hunt,
     kidsOn: kids ? 1 : 0,
     kidSz: S.spawnSize,
@@ -652,7 +665,10 @@ function resDraw(s: number) {
     sBase: s,
     ...showResU(),
   };
-  const tex = gpuSim.tex();
+  return base;
+}
+function resDrawMix(mix: string[], base: Record<string, number | number[]>, s: number, K: WebGLTexture | null, tex: ReturnType<typeof gpuSim.tex>) {
+  const S = settings;
   mix.forEach((st, m) => {
     const f0 = { ...base, mixSel: m };
     if (st in RES_PAIRS) return resPairs(st, f0, s, K);
@@ -784,6 +800,38 @@ function resSplat() {
   const g = resField.take();
   go();
   if (g && g.gw === gw && g.gh === gh && g.c === c) fieldR.addGrid(g.d, g.z, g.x);
+}
+
+// A sample of the resident particles for the looks drawn from a few
+// (RES_SAMPLE): last frame's, put into the CPU's copy and the buckets, and
+// this frame's started.
+let resSampler: ResSample | null = null;
+function resSample(s: number) {
+  if (!glr) return;
+  if (!resSampler) resSampler = new ResSample(glr.gl);
+  const st = settings.render;
+  const live = Math.max(1, gpuSim.alive || n);
+  const stride = SEED_STYLES.has(st) ? FieldRender.seedStride(st, w, h, n) : Math.max(1, Math.ceil(live / (st === 'fieldlines' ? 3000 : st === 'lowpoly' ? (settings.depth > 0 ? 760 : 380) : 350)));
+  const got = resSampler.take();
+  resSampler.start({ ...gpuSim.tex(), K: resExtras() }, resN, stride, { ...resBaseU(s), view: [w, h] });
+  if (!got) return;
+  uniformSize = false;
+  const { s0, s1 } = got;
+  for (let q = 0; q < got.m; q++) {
+    const o = q * 4;
+    if (s1[o + 3] < 0.5) continue;
+    const i = q * got.stride;
+    if (i >= n) break;
+    px[i] = s0[o];
+    py[i] = s0[o + 1];
+    vx[i] = s0[o + 2];
+    vy[i] = s0[o + 3];
+    psz[i] = s1[o + 2];
+    const k = s1[o] | 0;
+    const a = s1[o + 1];
+    if (a >= 0.99) buckets[k].push(i);
+    else if (a > 0) fadeBuckets[Math.min(FADE_LEVELS - 1, (a * FADE_LEVELS) | 0)][k].push(i);
+  }
 }
 
 // The particle count with the Density macro applied.
@@ -2498,7 +2546,7 @@ function step(dt: number) {
     A.frames++;
     if (resGo) A.res++;
     else auditWhy(simElig ? 'GPU refused' : 'no GPU');
-    if (resGo && !resLook()) auditWhy(`mirror:${resLookWhy()}`);
+    if (resGo && !resLook()) auditWhy(RES_SAMPLE.has(settings.render) && glr ? 'sample' : `mirror:${resLookWhy()}`);
   }
   if (resGo) {
     resPulled = false;
@@ -9590,8 +9638,11 @@ function drawSubstance(style: string, s: number, light: boolean) {
     }
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
-    if (gpuSim.resident && resLook()) resSplat();
-    else {
+    if (gpuSim.resident && glr && (resLook() || RES_SAMPLE.has(style))) {
+      resSplat();
+      // Cells, Stained glass and Colonise: their seeds from the sample.
+      if (SEED_STYLES.has(style)) for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1);
+    } else {
       for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
       for (let L = 0; L < FADE_LEVELS; L++) for (let k = 0; k < SHADES; k++) fieldR.add(px, py, fadeBuckets[L][k], k, (L + 0.5) / FADE_LEVELS, vx, vy);
     }
@@ -11188,7 +11239,7 @@ function draw() {
   glTake2d('over');
   ctx.globalCompositeOperation = settings.glow ? (light ? 'multiply' : 'lighter') : 'source-over';
 
-  if (settings.colorBy === 'speed' || (settings.render === 'glyphs' && settings.glyphPick === 'speed')) {
+  if (!gpuSim.resident && (settings.colorBy === 'speed' || (settings.render === 'glyphs' && settings.glyphPick === 'speed'))) {
     let sum = 0;
     for (let i = 0; i < n; i++) sum += Math.hypot(vx[i], vy[i]);
     meanSpeed = meanSpeed * 0.9 + (sum / Math.max(1, n)) * 0.1;
@@ -11198,8 +11249,11 @@ function draw() {
   fadeClock = performance.now() / 1000;
   // Drawn from the GPU's copy where it can; else the CPU draws from a copy it fetches.
   const res = gpuSim.resident && resLook();
-  if (gpuSim.resident && !res) resMirror();
-  if (!res) {
+  // A few of them, already placed (parallax, orbit, spin) by the GPU.
+  const sam = gpuSim.resident && RES_SAMPLE.has(settings.render) && !!glr;
+  if (gpuSim.resident && !res && !sam) resMirror();
+  if (sam) resSample(settings.size * audioSizeBoost() * handDial.size * linkRun.out.amounts.size * macro.size);
+  else if (!res) {
     updateSizes();
     for (let i = 0; i < n; i++) {
       const a = fadeOf(i);
@@ -11216,7 +11270,7 @@ function draw() {
   // the far ones (with 3D depth); drawn from moved copies, put back after.
   const orbit = settings.depth > 0 && settings.depthOrbit > 0;
   if (orbit) orbitT += (1 / 60) * settings.depthOrbit;
-  const spin = (camA !== 0 || orbit) && !res;
+  const spin = (camA !== 0 || orbit) && !res && !sam;
   if (spin) {
     // Camera spin: rotate positions about the centre just for drawing.
     if (spinX.length < n) {
@@ -11233,13 +11287,13 @@ function draw() {
     camX += (tx - camX) * 0.05;
     camY += (ty - camY) * 0.05;
     parAmt = 40 * settings.depthParallax * macro.parallax * settings.depth;
-    if (!res) for (let i = 0; i < n; i++) {
+    if (!res && !sam) for (let i = 0; i < n; i++) {
       const k = (pz[i] - 0.5) * parAmt;
       px[i] -= camX * k;
       py[i] -= camY * k;
     }
   } else parAmt = 0;
-  if (orbit && !res) {
+  if (orbit && !res && !sam) {
     const a = Math.sin(orbitT * 0.5) * 0.75;
     const c = Math.cos(a);
     const sn = Math.sin(a);
@@ -11250,7 +11304,7 @@ function draw() {
       px[i] = cx + dx * c + (pz[i] - 0.5) * D * sn;
     }
   }
-  if (camA !== 0 && !res) {
+  if (camA !== 0 && !res && !sam) {
     const c = Math.cos(camA);
     const sn = Math.sin(camA);
     const cx = w / 2;
@@ -11296,7 +11350,7 @@ function draw() {
   if (spin) {
     px.set(spinX.subarray(0, n));
     py.set(spinY.subarray(0, n));
-  } else if (par && !res) {
+  } else if (par && !res && !sam) {
     for (let i = 0; i < n; i++) {
       const k = (pz[i] - 0.5) * parAmt;
       px[i] += camX * k;

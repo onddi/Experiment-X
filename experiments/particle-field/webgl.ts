@@ -56,7 +56,7 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow', 'pmode', 'per', 'seg', 'histL', 'histHead', 'stride', 'sub', 'keyW', 'spanW', 'gcols', 'xMode', 'every', 'useM']);
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow', 'pmode', 'per', 'seg', 'histL', 'histHead', 'stride', 'sub', 'keyW', 'spanW', 'gcols', 'xMode', 'every', 'useM', 'outW', 'outH']);
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
@@ -832,6 +832,173 @@ export class ResField {
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.drop();
     return { gw: at.gw, gh: at.gh, c: at.c, d, z, x };
+  }
+}
+
+// A few resident particles brought back to the CPU, every stride-th: where
+// they're drawn and how fast (s0), their shade, fade and size (s1). For looks
+// drawn from a handful (Cells' seeds, Glass drops, Low-poly, Field lines).
+const SAMPLE_VS = `#version 300 es
+precision highp float;
+precision highp int;
+${RES_COMMON}
+${RES_SIZE}
+uniform int stride, outW, outH;
+flat out vec4 s0, s1;
+void main(){
+  int q = gl_VertexID, i = q * stride;
+  gl_PointSize = 1.;
+  gl_Position = vec4((float(q % outW) + .5) / float(outW) * 2. - 1., (float(q / outW) + .5) / float(outH) * 2. - 1., 0., 1.);
+  s0 = vec4(0.); s1 = vec4(0.);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  s0 = vec4(resPlace(S.xy, A), S.zw);
+  s1 = vec4(float(k), a, resZ(i, S, C, A), 1.);
+}`;
+const SAMPLE_FS = `#version 300 es
+precision highp float;
+flat in vec4 s0, s1;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+void main(){ o0 = s0; o1 = s1; }`;
+const SAMPLE_W = 1024;
+
+/** A sample of the resident particles: started each frame, taken the next. */
+export class ResSample {
+  private prog: WebGLProgram | null = null;
+  private U = new Map<string, WebGLUniformLocation | null>();
+  private failed = false;
+  private fbo: WebGLFramebuffer | null = null;
+  private tex: WebGLTexture[] = [];
+  private h = 0;
+  private pbo: WebGLBuffer | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
+  private at: { m: number; stride: number } | null = null;
+  private out = new Float32Array(0);
+  constructor(private gl: WebGL2RenderingContext) {}
+
+  private init() {
+    if (this.prog || this.failed) return !this.failed;
+    const gl = this.gl;
+    const sh = (type: number, src: string) => {
+      const o = gl.createShader(type)!;
+      gl.shaderSource(o, src);
+      gl.compileShader(o);
+      return o;
+    };
+    const pr = gl.createProgram()!;
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, SAMPLE_VS));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, SAMPLE_FS));
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS) || !gl.getExtension('EXT_color_buffer_float')) {
+      console.warn('ResSample:', gl.getProgramInfoLog(pr));
+      this.failed = true;
+      return false;
+    }
+    this.prog = pr;
+    const nU = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS) as number;
+    for (let k = 0; k < nU; k++) {
+      const name = gl.getActiveUniform(pr, k)!.name;
+      this.U.set(name.replace(/\[0\]$/, ''), gl.getUniformLocation(pr, name));
+    }
+    this.vao = gl.createVertexArray();
+    this.pbo = gl.createBuffer();
+    return true;
+  }
+
+  /** Start a sample of every stride-th of n particles (taken by take(), next frame). */
+  start(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number; K?: WebGLTexture | null }, n: number, stride: number, f: Record<string, number | number[]>) {
+    if (!this.init()) return false;
+    const gl = this.gl;
+    const m = Math.ceil(n / stride);
+    const H = Math.max(1, Math.ceil(m / SAMPLE_W));
+    const vp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+    const blend = gl.isEnabled(gl.BLEND);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    const cc = gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array;
+    const fb = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const prog = gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null;
+    const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null;
+    const unit = gl.getParameter(gl.ACTIVE_TEXTURE) as number;
+    if (H > this.h) {
+      for (const t of this.tex) gl.deleteTexture(t);
+      if (this.fbo) gl.deleteFramebuffer(this.fbo);
+      this.fbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      this.tex = [0, 1].map((k) => {
+        const t = gl.createTexture()!;
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, SAMPLE_W, H);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, t, 0);
+        return t;
+      });
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, SAMPLE_W * H * 32, gl.STREAM_READ);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this.h = H;
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.prog);
+    gl.bindVertexArray(this.vao);
+    const U = (k: string) => this.U.get(k) ?? null;
+    const T = [tex.S, tex.C, tex.A, tex.G];
+    ['rS', 'rC', 'rA', 'rG'].forEach((k, u) => {
+      gl.activeTexture(gl.TEXTURE0 + u);
+      gl.bindTexture(gl.TEXTURE_2D, T[u]);
+      gl.uniform1i(U(k), u);
+    });
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, tex.K ?? T[0]);
+    gl.uniform1i(U('rK'), 4);
+    gl.uniform1i(U('rM'), 4);
+    gl.uniform1i(U('useK'), tex.K ? 1 : 0);
+    gl.uniform1i(U('side'), tex.side);
+    resUniforms(gl, U, { ...f, stride, outW: SAMPLE_W, outH: this.h });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.viewport(0, 0, SAMPLE_W, this.h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.POINTS, 0, m);
+    const rows = Math.ceil(m / SAMPLE_W);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    for (let k = 0; k < 2; k++) {
+      gl.readBuffer(gl.COLOR_ATTACHMENT0 + k);
+      gl.readPixels(0, 0, SAMPLE_W, rows, gl.RGBA, gl.FLOAT, k * SAMPLE_W * rows * 16);
+    }
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    this.at = { m, stride };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+    gl.clearColor(cc[0], cc[1], cc[2], cc[3]);
+    if (blend) gl.enable(gl.BLEND);
+    if (scissor) gl.enable(gl.SCISSOR_TEST);
+    gl.useProgram(prog);
+    gl.bindVertexArray(vao);
+    gl.activeTexture(unit);
+    return true;
+  }
+
+  /** The last sample: m entries, every stride-th particle; s0 then s1, each m × 4 (rows of SAMPLE_W). */
+  take() {
+    const at = this.at;
+    if (!at) return null;
+    const gl = this.gl;
+    const rows = Math.ceil(at.m / SAMPLE_W);
+    const N = SAMPLE_W * rows * 4;
+    if (this.out.length < N * 2) this.out = new Float32Array(N * 2);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.out, 0, N * 2);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.at = null;
+    return { m: at.m, stride: at.stride, s0: this.out.subarray(0, N), s1: this.out.subarray(N, N * 2) };
   }
 }
 

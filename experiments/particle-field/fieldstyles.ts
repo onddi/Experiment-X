@@ -296,10 +296,16 @@ export class FieldRender {
     this.total = total;
     this.dropP = Math.min(0.5, 0.7 / Math.max(1, total));
     this.sx.length = this.sy.length = this.sk.length = 0;
-    // A cell about 40 px across on a phone; fewer, bigger cells for a crowd.
-    this.maxSeeds = Math.round(Math.min(700, Math.max(120, (w * h) / 1500)) * (style === 'stained' ? 0.45 : 1));
-    if (style === 'colonise') this.maxSeeds = 500;
+    this.maxSeeds = FieldRender.maxSeeds(style, w, h);
     this.stride = Math.max(1, Math.ceil(total / this.maxSeeds));
+  }
+  // A cell about 40 px across on a phone; fewer, bigger cells for a crowd.
+  static maxSeeds(style: string, w: number, h: number) {
+    return style === 'colonise' ? 500 : Math.round(Math.min(700, Math.max(120, (w * h) / 1500)) * (style === 'stained' ? 0.45 : 1));
+  }
+  /** Which particles are seeds (every stride-th), for a crowd of total. */
+  static seedStride(style: string, w: number, h: number, total: number) {
+    return Math.max(1, Math.ceil(total / FieldRender.maxSeeds(style, w, h)));
   }
 
   /**
