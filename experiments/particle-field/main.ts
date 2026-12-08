@@ -512,7 +512,7 @@ const RES_SHAPES: Record<string, [number, (k: number) => HTMLCanvasElement][]> =
   sprite: [[14, () => glSprite('white', 0)]],
 };
 // Lines between near neighbours, found on the GPU (gpusim.ts pairs): their kind there.
-const RES_PAIRS: Record<string, 0 | 1 | 2 | 3 | 4 | 5> = { links: 0, threads: 1, lightning: 2, ribbons: 3, halftone: 4, bigpixels: 5 };
+const RES_PAIRS: Record<string, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7> = { links: 0, threads: 1, lightning: 2, ribbons: 3, halftone: 4, bigpixels: 5, sketch: 6, brush: 7 };
 // A style the GPU draws itself.
 const resStyleOk = (st: string) => RES_STYLES.has(st) || st in RES_SHAPES || st in RES_PAIRS;
 // Constellation, threads and lightning on the GPU: the lines (under), then the
@@ -520,6 +520,18 @@ const resStyleOk = (st: string) => RES_STYLES.has(st) || st in RES_SHAPES || st 
 function resPairs(st: string, f0: Record<string, number | number[]>, s: number, K: WebGLTexture | null) {
   const S = settings;
   const pm = RES_PAIRS[st];
+  if (pm >= 6) {
+    // Pencil sketch and brush strokes: a few strokes drawn round each particle.
+    const full: HTMLCanvasElement[] = [];
+    for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+    glr!.pushResident({
+      tex: gpuSim.tex(), n: resN, part: 0, kind: 2, full, core: full, halo: full, K,
+      tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+      f: { ...f0, sBase: s },
+      pairs: { N: null, pmode: pm, per: pm === 6 ? 5 : 3, seg: pm === 6 ? 1 : 6 },
+    });
+    return;
+  }
   if (pm >= 4) {
     // Halftone and big pixels: a mark per grid cell, sized by its count (drawGrid()).
     const spacing = Math.sqrt((w * h) / Math.max(1, gpuSim.alive || resN));

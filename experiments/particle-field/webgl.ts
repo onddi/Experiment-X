@@ -144,28 +144,9 @@ vec2 resPlace(vec2 p, vec4 A){
   return p;
 }
 `;
-const RVS = `#version 300 es
-precision highp float;
-precision highp int;
-in vec2 corner;
-${RES_COMMON}
-uniform vec2 light;
-uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
-uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots, 3 lit spheres, 4 a shape (shp)
-uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
-uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
-uniform int uniformSz;
+// Each particle's size (main.ts updateSizes), for the marks and the strokes.
+const RES_SIZE = `uniform int uniformSz;
 uniform float sizeVar, lifeSz;
-// Shapes (kind 4), as main.ts glShape() pushes them: 1 arrows, 2 streaks, 3 a
-// comet's tail, 4 its head, 5 an ember's glow, 6 its core, 7 hair, 8 squares,
-// 9 crosses, 10 shards, 11 petals, 12 fireflies, 13 glyphs, 14 your sprite,
-// 15 bubbles that grow and pop.
-uniform int shp;
-uniform float sBase; // the size (s), before each particle's own
-// Glyphs and your sprite: cells from rL (row 0), tinted by shade (row 1).
-uniform sampler2D rL;
-uniform int tintK, glyphPick, glyphN, glyphRot, frames, oneRow;
-uniform float glyphSz, fps;
 // Bigger hunters (the first few), children's size.
 uniform int hunt, kidsOn;
 uniform float kidSz, litK;
@@ -175,25 +156,9 @@ uniform int shMode, shN;
 uniform vec4 shP[${SHOW_PTS}];
 uniform vec4 shB; // Size: the bass band (y 0..1 up, half-width, strength). Sections: (w) the pad crowd's level.
 uniform vec4 shSec; // Sections: the notes, drums and bass crowds' levels, (w) the strength. Size: (w) the whole field's swell.
-out vec2 uv;
-out float alpha;
-out vec3 tcol;
-out vec2 lc;
-flat out vec3 ldir;
-void main(){
-  int i = gl_InstanceID;
-  gl_Position = vec4(2., 2., 2., 1.);
-  uv = vec2(0.); alpha = 0.; tcol = vec3(1.); lc = vec2(0.); ldir = vec3(0., 0., 1.);
-  vec4 S, C, A, G;
-  float a;
-  int k;
-  if (!resPart(i, S, C, A, G, a, k)) return;
-  float age = C.x, span = C.y;
-  // The CPU draws faders in six steps of alpha (sprites keep their own).
-  float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
-  vec2 p = S.xy, v = S.zw;
-  // updateSizes
-  float z = 1.;
+float resZ(int i, vec4 S, vec4 C, vec4 A){
+  float z = 1., age = C.x, span = C.y;
+  vec2 p = S.xy;
   if (uniformSz == 0) {
     float uu = C.w * 2. - 1.;
     if (sizeVar > 0.) z = exp(uu * abs(uu) * sizeVar * 1.2);
@@ -215,9 +180,9 @@ void main(){
     if (useK == 1 && litK > 0.) z *= 1. + (min(1.3, K.y) * .9 - .55) * litK;
     if (i < hunt) z *= 2.4;
     if (shMode == 1) {
-      float A = shSec.w;
+      float sa = shSec.w;
       int c = i - (i / 4) * 4;
-      z *= 1. - .5 * A + (c == 0 ? shSec.x : c == 1 ? shSec.y : c == 2 ? shSec.z : shB.w) * 2.5 * A;
+      z *= 1. - .5 * sa + (c == 0 ? shSec.x : c == 1 ? shSec.y : c == 2 ? shSec.z : shB.w) * 2.5 * sa;
     } else if (shMode == 2) {
       float g = 0.;
       for (int k = 0; k < ${SHOW_PTS}; k++) {
@@ -234,6 +199,48 @@ void main(){
       z *= (1. + min(4., g * 1.5)) * shSec.w;
     }
   }
+  return z;
+}
+`;
+const RVS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 corner;
+${RES_COMMON}
+${RES_SIZE}
+uniform vec2 light;
+uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
+uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots, 3 lit spheres, 4 a shape (shp)
+uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
+uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
+// Shapes (kind 4), as main.ts glShape() pushes them: 1 arrows, 2 streaks, 3 a
+// comet's tail, 4 its head, 5 an ember's glow, 6 its core, 7 hair, 8 squares,
+// 9 crosses, 10 shards, 11 petals, 12 fireflies, 13 glyphs, 14 your sprite,
+// 15 bubbles that grow and pop.
+uniform int shp;
+uniform float sBase; // the size (s), before each particle's own
+// Glyphs and your sprite: cells from rL (row 0), tinted by shade (row 1).
+uniform sampler2D rL;
+uniform int tintK, glyphPick, glyphN, glyphRot, frames, oneRow;
+uniform float glyphSz, fps;
+out vec2 uv;
+out float alpha;
+out vec3 tcol;
+out vec2 lc;
+flat out vec3 ldir;
+void main(){
+  int i = gl_InstanceID;
+  gl_Position = vec4(2., 2., 2., 1.);
+  uv = vec2(0.); alpha = 0.; tcol = vec3(1.); lc = vec2(0.); ldir = vec3(0., 0., 1.);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  float age = C.x, span = C.y;
+  // The CPU draws faders in six steps of alpha (sprites keep their own).
+  float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  vec2 p = S.xy, v = S.zw;
+  float z = resZ(i, S, C, A);
   p = resPlace(p, A);
   float d = d0 * z;
   vec4 inst = vec4(p, d, d);
@@ -361,10 +368,11 @@ precision highp float;
 precision highp int;
 in vec2 corner;
 ${RES_COMMON}
+${RES_SIZE}
 uniform sampler2D rL, rN;
 uniform highp sampler2DArray rH; // ribbons (pmode 3): each particle's last histL places, layer histHead the newest
 uniform int pmode, per, seg, histL, histHead, stride, sub;
-uniform float lineW, lineA, maxD, seed;
+uniform float lineW, lineA, maxD, seed, sBase;
 uniform vec3 linkCol;
 out vec2 lp; // where in the mark, in px from its middle line (lines) or centre
 flat out float halfW;
@@ -431,12 +439,49 @@ bool ribbon(int i, int slot, int sg, vec4 A, out vec2 p0, out vec2 p1){
   }
   return true;
 }
+// Pencil sketch (pmode 6, drawSketch): three hatching lines, and two across
+// for some; brush strokes (7, drawBrush): a wide see-through stroke and two
+// bristle lines, bent a little, along its heading. Stroke slot, piece sg.
+bool stroke(int i, int slot, int sg, vec4 S, vec4 C, vec4 A, vec4 G, out vec2 p0, out vec2 p1, out float lw, out float al){
+  vec2 p = resPlace(S.xy, A);
+  float rn = C.w, z0 = resZ(i, S, C, A);
+  if (pmode == 6) {
+    bool two = slot >= 3;
+    if (two && G.x <= .6) return false;
+    int q = two ? slot - 3 : slot, m = two ? 2 : 3;
+    float an = (two ? .75 : -.85) + (rn - .5) * .2;
+    vec2 u = vec2(cos(an), sin(an));
+    float z = max(2.2, sBase) * z0, L = z * 4.5;
+    float off = (float(q) - float(m - 1) * .5) * z * .8;
+    float jj = (styleHash(i * 7 + q) - .5) * L * .4;
+    float len = L * (.7 + .5 * styleHash(i * 13 + q));
+    vec2 c = p + vec2(-u.y, u.x) * off + u * jj;
+    p0 = c - u * len * .5; p1 = c + u * len * .5;
+    lw = max(.6, sBase * .25); al = .7;
+    return true;
+  }
+  float z = max(2.5, sBase) * z0;
+  vec2 v = S.zw;
+  float an = length(v) > .05 ? atan(v.y, v.x) : G.x * 6.28;
+  vec2 u = vec2(cos(an), sin(an)), nr = vec2(-u.y, u.x);
+  float side = slot == 0 ? 0. : slot == 1 ? -1. : 1.;
+  float L = z * 7. * (.7 + .5 * rn) * (slot == 0 ? 1. : slot == 1 ? .85 : .7);
+  float bend = (rn - .5) * L * .45;
+  vec2 X = p + nr * side * max(1.4, z * .5);
+  vec2 a = X - u * L, c = X - u * L * .5 + nr * bend;
+  float t0 = float(sg) / float(seg), t1 = float(sg + 1) / float(seg);
+  p0 = mix(mix(a, c, t0), mix(c, X, t0), t0);
+  p1 = mix(mix(a, c, t1), mix(c, X, t1), t1);
+  lw = slot == 0 ? max(4., sBase * 2.2) : max(.8, sBase * .35);
+  al = slot == 0 ? .4 : .85;
+  return true;
+}
 void main(){
   int id = gl_InstanceID;
   int sg = id % seg, r = id / seg, slot = r % per, i = r / per;
   gl_Position = vec4(2., 2., 2., 1.);
   lp = vec2(0.); halfW = 0.; lcol = vec4(0.); lk = 0;
-  if (pmode >= 4) { gridMark(id); return; }
+  if (pmode == 4 || pmode == 5) { gridMark(id); return; }
   vec4 S, C, A, G;
   float a;
   int k;
@@ -449,6 +494,10 @@ void main(){
     // Thinner and fainter towards the tail; colours in groups of four, as the CPU merges them.
     lw = max(.5, lineW * (1. - float(slot) * .45));
     lcol = vec4(texelFetch(rL, ivec2(min(${RES_SHADES - 1}, k / 4 * 4 + 2), 1), 0).rgb, A0 * (1. - float(slot) * .45));
+  } else if (pmode >= 6) {
+    float al;
+    if (!stroke(i, slot, sg, S, C, A, G, p0, p1, lw, al)) return;
+    lcol = vec4(texelFetch(rL, ivec2(k, 1), 0).rgb, A0 * al);
   } else {
   vec4 nb = texelFetch(rN, ivec2(i % side, i / side), 0);
   float jf = slot == 0 ? nb.x : slot == 1 ? nb.y : slot == 2 ? nb.z : nb.w;
@@ -488,7 +537,7 @@ void main(){
   float L = length(dir);
   vec2 u = L > 1e-4 ? dir / L : vec2(1., 0.), nr = vec2(-u.y, u.x);
   // Round-ish caps at the ends only, so see-through joins don't double up.
-  float ext = pmode == 3 ? (sg == 0 ? halfW : 0.) : seg == 1 || sg == 0 || sg == seg - 1 ? halfW : 0.;
+  float ext = pmode == 3 || pmode == 7 ? (sg == 0 || (pmode == 7 && sg == seg - 1) ? halfW : 0.) : seg == 1 || sg == 0 || sg == seg - 1 ? halfW : 0.;
   float sy = corner.y * 2. - 1.;
   vec2 q = p0 + u * (corner.x * (L + ext * 2.) - ext) + nr * sy * hw;
   lp = vec2(0., sy * hw);
@@ -774,7 +823,7 @@ export type ResJob = {
   tints?: number[][];
   rows?: number[];
   /** Lines between neighbours instead of marks: their numbers (gpusim.ts pairs), the kind (pmode), lines per particle, pieces per line. */
-  pairs?: { N: WebGLTexture | null; pmode: 0 | 1 | 2 | 3 | 4 | 5; per: number; seg: number; H?: WebGLTexture; key?: WebGLTexture };
+  pairs?: { N: WebGLTexture | null; pmode: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7; per: number; seg: number; H?: WebGLTexture; key?: WebGLTexture };
 };
 const LUT_W = 512;
 
