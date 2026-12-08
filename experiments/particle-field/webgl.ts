@@ -56,7 +56,7 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN']);
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap']);
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
@@ -66,6 +66,7 @@ uniform vec2 view; // canvas size in CSS px
 uniform int fadeQ, lifeOn, lifeFade;
 uniform float fadeIn, fadeOut, nowSec, outSec;
 uniform int colorBy, cyclic, ptrOn;
+uniform int kinds, pitchMap; // Particle life's kinds; Pitches' map (0 mixed, 1 across, 2 rings)
 uniform vec3 ptr; // x, y, reach
 uniform float tCol, level;
 uniform vec3 bandL;
@@ -115,6 +116,8 @@ bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a,
   else if (colorBy == 8) u = span > 0. ? min(1., age / span) : C.z;
   else if (colorBy == 9) u = min(1., C.z * .3 + level * .85);
   else if (colorBy == 10) { int b = i - (i / 3) * 3; u = (b == 0 ? .08 + bandL.x * .2 : b == 1 ? .4 + bandL.y * .2 : .72 + bandL.z * .25) + C.z * .06; }
+  else if (colorBy == 11) u = (float(i % max(1, kinds)) + .5) / float(max(1, kinds));
+  else if (colorBy == 12) u = pitchMap == 1 ? clamp(p.x / view.x, 0., 1.) : pitchMap == 2 ? min(1., length(p - view * .5) / (length(view) * .5)) : fract(float(i) * .6180339887);
   k = clamp(int(floor(u * ${RES_SHADES}.)), 0, ${RES_SHADES - 1});
   return true;
 }
@@ -136,7 +139,7 @@ in vec2 corner;
 ${RES_COMMON}
 uniform vec2 light;
 uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
-uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots
+uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots, 3 lit spheres
 uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
 uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
 uniform int uniformSz;
@@ -210,6 +213,10 @@ void main(){
     float sp = mb > 0. ? length(v) : 0., len = sp * mb;
     if (len > d * .12) { inst = vec4(p - v / sp * len * .5, d + len, d); ang = atan(v.y, v.x); al = A0 * sqrt(d / (d + len)); }
     if (part != 0) return;
+  } else if (kind == 3) {
+    // Lit spheres (Marbles): the disc, shaded by the light in FS (alpha negative).
+    if (part != 0) return;
+    al = -alphaK;
   } else {
     if (kind == 1) d *= .6 + .5 * (.55 + .45 * sin(tNow * (2. + C.w * 4.) + G.x * 6.28));
     float sp = length(v), len = sp * mbS;
@@ -488,7 +495,7 @@ export type ResJob = {
   tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number };
   n: number;
   part: 0 | 1;
-  kind: 0 | 1 | 2;
+  kind: 0 | 1 | 2 | 3;
   /** Cells by shade: full, core and halo sprites (core and halo may repeat full). */
   full: HTMLCanvasElement[];
   core: HTMLCanvasElement[];
@@ -505,7 +512,7 @@ in vec2 lc;
 flat in vec3 ldir;
 uniform sampler2D atlas;
 uniform vec3 lightC;
-uniform int sphMat; // 0 plain, 1 chrome, 2 glass
+uniform int sphMat; // 0 gloss, 1 chrome, 2 glass, 3 pearl, 4 velvet, 5 ceramic, 6 ice, 7 matte, 8 soap film, 9 mixed by colour
 uniform vec3 envTop, envBot; // what a mirror sphere reflects: the sky's top and bottom
 out vec4 col;
 void main() {
@@ -520,9 +527,13 @@ void main() {
     float dif = max(dot(n, ldir), 0.0);
     float sp = pow(max(dot(reflect(-ldir, n), vec3(0.0, 0.0, 1.0)), 0.0), 36.0);
     float edge = smoothstep(1.0, 0.86, r2);
-    vec3 c = (base * (0.12 + 0.95 * dif) + sp * 0.85) * lightC + base * pow(1.0 - n.z, 3.0) * 0.25;
+    float rim = pow(1.0 - n.z, 3.0);
+    int m = sphMat;
+    // Mixed by colour: each colour its own material, the same one every time.
+    if (m == 9) { int q = int(floor(fract(dot(floor(base * 7.0), vec3(0.31, 0.53, 0.17))) * 6.0)); m = q == 0 ? 0 : q == 1 ? 1 : q == 2 ? 3 : q == 3 ? 4 : q == 4 ? 5 : 2; }
+    vec3 c = (base * (0.12 + 0.95 * dif) + sp * 0.85) * lightC + base * rim * 0.25;
     float a = 1.0;
-    if (sphMat > 0) {
+    if (m == 1 || m == 2 || m == 6) {
       // A mirror ball: the world above and below it, bent round the sphere,
       // with a crisp horizon line; glass shows it only at the rim.
       vec3 R = reflect(vec3(0.0, 0.0, -1.0), n);
@@ -530,14 +541,36 @@ void main() {
       // Above the horizon: from the sky's glow at the horizon up to its top.
       // Below: a dark ground that catches a little of the glow near the line.
       vec3 skyc = mix(envBot * 1.3, envTop * 1.1, pow(clamp(y, 0.0, 1.0), 0.6)) + smoothstep(0.6, 1.0, R.y) * 0.2;
-      vec3 ground = mix(envBot, envTop, 0.4) * (0.28 + 0.45 * exp(y * 6.0)) + pow(1.0 - n.z, 3.0) * envBot * 0.6;
+      vec3 ground = mix(envBot, envTop, 0.4) * (0.28 + 0.45 * exp(y * 6.0)) + rim * envBot * 0.6;
       vec3 env = mix(ground, skyc, smoothstep(-0.03, 0.03, y));
       float fr = 0.04 + 0.96 * pow(1.0 - n.z, 4.0);
-      if (sphMat == 1) c = env * mix(base, vec3(1.0), 0.6) * (0.75 + 0.35 * dif) + pow(sp, 3.0) * 1.2 * lightC;
-      else {
+      if (m == 1) c = env * mix(base, vec3(1.0), 0.6) * (0.75 + 0.35 * dif) + pow(sp, 3.0) * 1.2 * lightC;
+      else if (m == 2) {
         c = base * 0.25 + env * fr * 1.1 + pow(sp, 2.5) * 1.1 * lightC;
         a = clamp(0.35 + fr * 0.9 + sp * 0.5, 0.0, 1.0);
+      } else {
+        // Ice: frosted glass, pale blue in its body, a soft glint, frost at the rim.
+        float frost = 0.5 + 0.5 * sin(lc.x * 23.0 + lc.y * 31.0) * sin(lc.x * 41.0 - lc.y * 17.0);
+        c = mix(base, vec3(0.75, 0.9, 1.0), 0.55) * (0.3 + 0.5 * dif) + env * fr * 0.8 + pow(sp, 1.5) * 0.9 * lightC + rim * frost * 0.35;
+        a = clamp(0.55 + fr * 0.6 + sp * 0.4, 0.0, 1.0);
       }
+    } else if (m == 3 || m == 8) {
+      // Pearl (soap film: stronger and thinner): a soft sheen whose colour turns with the angle.
+      float th = (1.0 - n.z) * (m == 8 ? 9.0 : 4.0) + dot(n.xy, ldir.xy) * 2.0;
+      vec3 irid = 0.5 + 0.5 * cos(6.2832 * (th + vec3(0.0, 0.33, 0.67)));
+      vec3 body = m == 8 ? base * 0.15 : mix(base, vec3(0.95, 0.93, 0.9), 0.45) * (0.35 + 0.7 * dif);
+      c = (body + irid * (m == 8 ? 0.8 : 0.35) * (0.3 + rim * 1.5) + pow(sp, 0.5) * 0.35) * lightC;
+      if (m == 8) a = clamp(0.25 + rim * 1.2 + sp, 0.0, 1.0);
+    } else if (m == 4) {
+      // Velvet: dark where it faces you, a bright sheen round the edge, no hard shine.
+      c = (base * (0.08 + 0.35 * dif) + base * pow(1.0 - n.z, 1.6) * 1.1 * (0.4 + 0.6 * dif)) * lightC;
+    } else if (m == 5) {
+      // Ceramic: a smooth glaze, bright and even, with a tight white shine and its soft halo.
+      float sp2 = pow(max(dot(reflect(-ldir, n), vec3(0.0, 0.0, 1.0)), 0.0), 120.0);
+      c = (base * (0.3 + 0.75 * dif) + sp2 * 1.4 + sp * 0.25) * lightC + rim * 0.12;
+    } else if (m == 7) {
+      // Matte: light and shade only.
+      c = base * (0.1 + 0.95 * dif) * lightC;
     }
     col = vec4(c * a, a) * edge * -alpha;
     return;
@@ -725,7 +758,7 @@ export class GLSprites {
   private uEnvTop!: WebGLUniformLocation;
   private uEnvBot!: WebGLUniformLocation;
   private env: [number, number, number, number, number, number, number] = [0, 1, 1, 1, 0.1, 0.1, 0.1];
-  /** Lit spheres' surface: 0 plain, 1 chrome, 2 glass; and what they reflect (sky top, bottom; 0..1). */
+  /** Lit spheres' surface (0 gloss, 1 chrome, 2 glass, 3 pearl, 4 velvet, 5 ceramic, 6 ice, 7 matte, 8 soap film, 9 mixed by colour), and what they reflect (sky top, bottom; 0..1). */
   setSphere(mat: number, top: readonly number[], bot: readonly number[]) {
     this.env = [mat, top[0], top[1], top[2], bot[0], bot[1], bot[2]];
   }
@@ -815,6 +848,8 @@ export class GLSprites {
     gl.uniform2f(U('light'), this.lightAt[0], this.lightAt[1]);
     gl.uniform3f(U('lightC'), this.lightAt[2], this.lightAt[3], this.lightAt[4]);
     gl.uniform1i(U('sphMat'), this.env[0]);
+    gl.uniform3f(U('envTop'), this.env[1], this.env[2], this.env[3]);
+    gl.uniform3f(U('envBot'), this.env[4], this.env[5], this.env[6]);
     gl.uniform1i(U('part'), j.part);
     gl.uniform1i(U('kind'), j.kind);
     resUniforms(gl, U, j.f);

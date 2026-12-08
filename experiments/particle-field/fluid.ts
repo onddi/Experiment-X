@@ -19,6 +19,8 @@ export type FluidIn = {
   ptr: { x: number; y: number; dx: number; dy: number; r: number; k?: number }[];
   /** A beat landed: kick in swirls this strong (0 for none). */
   kick: number;
+  /** The particles push back this hard (k, 0..1): each cell is drawn towards the average speed of the particles in it. */
+  push?: { k: number; n: number; px: Float32Array; py: Float32Array; vx: Float32Array; vy: Float32Array; dead: Float32Array } | null;
 };
 
 const ITER = 20;
@@ -34,6 +36,7 @@ export class Fluid {
   private p = new Float32Array(0);
   private div = new Float32Array(0);
   private curl = new Float32Array(0);
+  private cnt = new Float32Array(0);
   private wrap = false;
   /** Bumped each step, so a copy elsewhere knows to refresh. */
   gen = 0;
@@ -51,7 +54,7 @@ export class Fluid {
     this.H = H;
     this.cell = c;
     const N = W * H;
-    for (const k of ['u', 'v', 'u0', 'v0', 'p', 'div', 'curl'] as const) this[k] = new Float32Array(N);
+    for (const k of ['u', 'v', 'u0', 'v0', 'p', 'div', 'curl', 'cnt'] as const) this[k] = new Float32Array(N);
   }
 
   private at(x: number, y: number) {
@@ -145,6 +148,32 @@ export class Fluid {
             u[o] += (-dy / r) * turn * e;
             v[o] += (dx / r) * turn * e;
           }
+      }
+    }
+    // The particles push back (as fluidgl.ts): add up each cell's speeds, then draw the cell towards their average.
+    const Q = P.push;
+    if (Q && Q.k > 0) {
+      const { u0, v0, cnt } = this;
+      u0.fill(0);
+      v0.fill(0);
+      cnt.fill(0);
+      for (let i = 0; i < Q.n; i++) {
+        if (Q.dead[i]) continue;
+        const ci = Math.floor(Q.px[i] / cell);
+        const cj = Math.floor(Q.py[i] / cell);
+        if (ci < 0 || cj < 0 || ci >= W || cj >= H) continue;
+        const o = cj * W + ci;
+        u0[o] += Q.vx[i];
+        v0[o] += Q.vy[i];
+        cnt[o]++;
+      }
+      const k = Q.k * 0.15;
+      for (let o = 0; o < W * H; o++) {
+        const c = cnt[o];
+        if (c <= 0) continue;
+        const f = Math.min(1, c * k);
+        u[o] += (u0[o] / c - u[o]) * f;
+        v[o] += (v0[o] / c - v[o]) * f;
       }
     }
     this.confine(0.25 * dt);

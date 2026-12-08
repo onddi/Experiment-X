@@ -7,6 +7,8 @@
 // the move (edges, floors, obstacles), so nothing else has to change.
 
 import { SCOPE_PTS } from './showinst.ts';
+import { FluidGL } from './fluidgl.ts';
+import type { FluidIn } from './fluid.ts';
 
 /** One frame of forces, in the CPU step's units (CSS px, per 60 fps tick). */
 export type SimForces = {
@@ -89,6 +91,8 @@ export type SimForces = {
   coast?: boolean;
   /** Flocking pushes are in B.xy. */
   swarm: boolean;
+  /** Pitches: strength, map (0 mixed, 1 across, 2 rings), move (0 jump, 1 burst, 2 shiver), and how hard each of the PITCH_N pitches is coming in. */
+  pitch?: { k: number; map: number; move: number; hit: Float32Array } | null;
   /** B was filled this frame (flocking pushes, or a launched particle's own friction in B.z). */
   aux: boolean;
 };
@@ -98,7 +102,7 @@ export const EXP_MAX = 8;
 export type ExpForces = { pk: Float32Array; pkN: number; pkW: number; sp: Float32Array; spN: number; path: [number, number, number, number]; lift: number; eq: Float32Array; eqN: number; eqK: number };
 export const SIM_FLOWS: Record<string, number> = { curl: 0, tide: 1, waves: 2, vortex: 3, wind: 4, cells: 5, rise: 6, spiral: 7, fluid: 8, fractal: 9 };
 /** The Fluid flow's grid (fluid.ts): velocities per cell, cell size in px, wrapping or walled. */
-export type SimFluid = { W: number; H: number; cell: number; wrap: boolean; u: Float32Array; v: Float32Array; gen: number };
+export type SimFluid = { W: number; H: number; cell: number; wrap: boolean; u: Float32Array; v: Float32Array; gen: number; /** The grid is the GPU's (fluidStep()): read its texture, nothing to send. */ gl?: boolean };
 export const SIM_WAVES: Record<string, number> = { shockwave: 0, ripple: 1, implode: 2, twist: 3, star: 4, sweep: 5 };
 export const SIM_MAX_WAVES = 16;
 export const SIM_MAX_WELLS = 8;
@@ -145,7 +149,19 @@ export type ResStep = {
   swarm: ResSwarm | null;
 };
 /** The swarm's settings: as swarmForces() uses them. */
-export type ResSwarm = { range: number; cols: number; rows: number; fl: number; sp: number; fr: number; sd: number; align: number; coh: number; sep: number };
+export type ResSwarm = { range: number; cols: number; rows: number; fl: number; sp: number; fr: number; sd: number; align: number; coh: number; sep: number; pair?: PairRules | null };
+/** Particle life and water (main.ts pairRules()): life's strength, kinds, reach and 6 × 6 rules; water's strength, reach and thickness. */
+export type PairRules = { life: number; kinds: number; reach: number; rules: Float32Array; water: number; wh: number; thick: number };
+/** Pitches: how many pitches the spectrum is cut into. */
+export const PITCH_N = 32;
+/** Particle life and water: most neighbours each looks at, most kinds, the close-in push's share of the reach, and the water's resting crowd. */
+export const PAIR_K = 32;
+export const PLIFE_MAX = 6;
+export const PLIFE_BETA = 0.3;
+export const WATER_REST = 1.6;
+/** Water: how stiffly it keeps its spacing, and how hard very close ones push apart. */
+export const WATER_K = 0.2;
+export const WATER_KN = 0.6;
 /** Most stones a resident step can take. */
 export const RES_MAX_STONES = 128;
 /** A resting particle that stayed put comes back with this speed (it's really 0). */
@@ -184,6 +200,18 @@ uniform int uSwallow, uCoast;
 uniform vec2 uScope[${SCOPE_PTS}]; uniform float uScopeK; uniform vec4 uCh;
 // Show the instruments' experimental ones (see SimForces.exp).
 uniform vec4 uPk[${EXP_MAX}], uSp[${EXP_MAX}], uPath, uExp; uniform int uPkN, uSpN; uniform float uEq[${EXP_MAX}];
+// Pitches (see SimForces.pitch).
+uniform float uPit[${PITCH_N}]; uniform float uPitK; uniform int uPitMap, uPitMove;
+float pitchPos(int i, vec2 p){
+  if (uPitMap == 1) return clamp(p.x / uView.x, 0., 1.);
+  if (uPitMap == 2) return min(1., length(p - uView * .5) / (length(uView) * .5));
+  return fract(float(i) * .6180339887);
+}
+float pitchAt(float u){
+  float f = clamp(u * ${PITCH_N - 1}., 0., ${PITCH_N - 2}.999);
+  int k = int(f);
+  return mix(uPit[k], uPit[k + 1], f - float(k));
+}
 vec2 placed(vec2 q){ vec2 d = q - uPl.xy; return uPl.xy + uPl.zw + vec2(d.x * uPlCS.x - d.y * uPlCS.y, d.x * uPlCS.y + d.y * uPlCS.x); }
 
 uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
@@ -277,6 +305,14 @@ bool simMove(int i, inout vec2 p, inout vec2 v, vec4 A, vec4 B, inout uint st, i
   }
   if (uSwarm == 1) a += B.xy;
   vec2 c = uView * .5;
+  if (uPitK > 0.) {
+    float e = pitchAt(pitchPos(i, p)) * uPitK;
+    if (e > .003) {
+      if (uPitMove == 0) a.y -= e * .4;
+      else if (uPitMove == 1) { vec2 d = p - c; a += d / (length(d) + 1.) * e * .4; }
+      else a += (vec2(rnd(st), rnd(st)) - .5) * e * 1.5;
+    }
+  }
   if (uHomeK > 0. && homed) {
     vec2 tg = uWordScale == 1. ? A.xy : c + (A.xy - c) * uWordScale;
     if (uPlace == 1) tg = placed(tg);
@@ -760,11 +796,17 @@ void main(){
   int c = ip.y * uSW + ip.x;
   o = vec4(float(lower(float(c))), float(lower(float(c + 1))), 0., 0.);
 }`;
-// The push on each particle.
+// The push on each particle: flocking and personal space (at most 14
+// flockmates), particle life and water (at most PAIR_K neighbours each), as
+// main.ts's swarmForces() works them out.
 const SWARM_FS = FLOCK_HEAD + `
 uniform sampler2D uSpan;
 uniform int uSW;
 uniform float uFl, uSp, uFr2, uSd, uAlign, uCoh, uSep;
+uniform float uLife, uReach, uWater, uWh, uThick;
+uniform int uKinds;
+uniform float uRules[${PLIFE_MAX * PLIFE_MAX}];
+int ring9(int k){ return k == 0 ? 0 : k == 1 ? 1 : k == 2 ? 2 : k == 3 ? 5 : k == 4 ? 8 : k == 5 ? 7 : k == 6 ? 6 : 3; }
 void main(){
   ivec2 ip = ivec2(gl_FragCoord.xy);
   int i = ip.y * uSide + ip.x;
@@ -773,32 +815,54 @@ void main(){
   vec4 P = texelFetch(uS, ip, 0);
   int cx = min(uCols - 1, max(0, int(P.x / uRange)));
   int cy = min(uRows - 1, max(0, int(P.y / uRange)));
-  float sd2 = uSd * uSd, sepD2 = uFr2 * .12;
-  int cnt = 0;
-  vec2 av = vec2(0.), m = vec2(0.), sp = vec2(0.), r = vec2(0.);
-  for (int oy = -1; oy <= 1 && cnt < 14; oy++) {
-    int yy = cy + oy;
+  float sd2 = uSd * uSd, sepD2 = uFr2 * .12, R2 = uReach * uReach, wh2 = uWh * uWh;
+  bool flOn = uFl > 0. || uSp > 0.;
+  int cnt = 0, lc = 0, wc = 0, ki = i % uKinds;
+  vec2 av = vec2(0.), m = vec2(0.), sp = vec2(0.), r = vec2(0.), lf = vec2(0.);
+  float rho = 0., rhoN = 0.;
+  // With particle life or water: own cell first, then round the ring from a different place each (see swarmForces()).
+  int rot = uLife > 0. || uWater > 0. ? i % 8 : -1;
+  for (int c9 = 0; c9 < 9; c9++) {
+    int o9 = rot < 0 ? c9 : c9 == 0 ? 4 : ring9((c9 - 1 + rot) % 8);
+    int yy = cy + o9 / 3 - 1;
     if (yy < 0 || yy >= uRows) continue;
-    for (int ox = -1; ox <= 1 && cnt < 14; ox++) {
-      int xx = cx + ox;
+    {
+      int xx = cx + o9 % 3 - 1;
       if (xx < 0 || xx >= uCols) continue;
       int c = yy * uCols + xx;
       vec2 se = texelFetch(uSpan, ivec2(c % uSW, c / uSW), 0).xy;
-      for (int k = int(se.x); k < int(se.y) && cnt < 14; k++) {
+      for (int k = int(se.x); k < int(se.y); k++) {
+        bool flDone = !flOn || cnt >= 14;
+        bool prDone = (uLife <= 0. || lc >= ${PAIR_K}) && (uWater <= 0. || wc >= ${PAIR_K});
+        if (flDone && prDone) break;
         int j = int(kAt(k).y);
         if (j == i) continue;
         vec4 Q = sAt(j);
         vec2 d = Q.xy - P.xy;
         float d2 = d.x * d.x + d.y * d.y;
-        if (uSp > 0. && d2 < sd2 && d2 > .01) {
-          float dd = sqrt(d2);
-          r -= d * ((1. - dd / uSd) / dd);
+        if (cnt < 14) {
+          if (uSp > 0. && d2 < sd2 && d2 > .01) {
+            float dd = sqrt(d2);
+            r -= d * ((1. - dd / uSd) / dd);
+          }
+          if (uFl > 0. && d2 < uFr2) {
+            cnt++;
+            av += Q.zw;
+            m += d;
+            if (d2 < sepD2 && d2 > .01) sp -= d / d2;
+          }
         }
-        if (uFl > 0. && d2 < uFr2) {
-          cnt++;
-          av += Q.zw;
-          m += d;
-          if (d2 < sepD2 && d2 > .01) sp -= d / d2;
+        if (uLife > 0. && lc < ${PAIR_K} && d2 < R2 && d2 > .01) {
+          lc++;
+          float dd = sqrt(d2), rr = dd / uReach;
+          float f = rr < ${PLIFE_BETA} ? rr / ${PLIFE_BETA} - 1. : uRules[ki * ${PLIFE_MAX} + j % uKinds] * (1. - abs(2. * rr - 1. - ${PLIFE_BETA}) / (1. - ${PLIFE_BETA}));
+          lf += d / dd * f;
+        }
+        if (uWater > 0. && wc < ${PAIR_K} && d2 < wh2 && d2 > .01) {
+          wc++;
+          float q = 1. - sqrt(d2) / uWh;
+          rho += q * q;
+          rhoN += q * q * q;
         }
       }
     }
@@ -809,6 +873,37 @@ void main(){
     // Boids keep cruising: ease every bird towards a steady speed.
     float v = length(P.zw) + 1e-6;
     a += P.zw * (((1.6 - v) / v) * .03 * uFl);
+  }
+  if (uLife > 0.) a += lf * uLife * .25;
+  if (uWater > 0. && wc > 0) {
+    // Push apart where crowded, pull in where sparse, drag the neighbours' speed: the same neighbours again.
+    float Pr = (rho - ${WATER_REST}) * ${WATER_K}, PN = rhoN * ${WATER_KN};
+    vec2 wv = vec2(0.);
+    int k2 = 0;
+    for (int c9 = 0; c9 < 9; c9++) {
+      int o9 = c9 == 0 ? 4 : ring9((c9 - 1 + rot) % 8);
+      int yy = cy + o9 / 3 - 1;
+      if (yy < 0 || yy >= uRows) continue;
+      {
+        int xx = cx + o9 % 3 - 1;
+        if (xx < 0 || xx >= uCols) continue;
+        int c = yy * uCols + xx;
+        vec2 se = texelFetch(uSpan, ivec2(c % uSW, c / uSW), 0).xy;
+        for (int k = int(se.x); k < int(se.y) && k2 < wc; k++) {
+          int j = int(kAt(k).y);
+          if (j == i) continue;
+          vec4 Q = sAt(j);
+          vec2 d = Q.xy - P.xy;
+          float d2 = dot(d, d);
+          if (!(d2 < wh2 && d2 > .01)) continue;
+          k2++;
+          float dd = sqrt(d2), q = 1. - dd / uWh;
+          a -= d / dd * ((Pr * q + PN * q * q) * uWh * .12 * uWater);
+          wv += (Q.zw - P.zw) * q;
+        }
+      }
+    }
+    a += wv * (uThick * .25 / max(1., float(wc) * .25));
   }
   o = vec4(a, 0., 0.);
 }`;
@@ -1052,10 +1147,14 @@ export class GpuSim {
     gl.uniform1i(U('uS'), 0);
     gl.uniform1i(U('uA'), 1);
     gl.uniform1i(U('uB'), 2);
-    this.fluid(F.flowType === 8 ? F.fluid ?? null : null);
+    const fgl = F.flowType === 8 && F.fluid?.gl && this.fgl?.tex ? this.fgl : null;
+    if (fgl) {
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, fgl.tex);
+    } else this.fluid(F.flowType === 8 ? F.fluid ?? null : null);
     gl.uniform1i(U('uFluid'), 7);
     if (F.fluid) {
-      gl.uniform1f(U('uFluidC'), F.fluid.cell);
+      gl.uniform1f(U('uFluidC'), fgl ? fgl.cell : F.fluid.cell);
       gl.uniform1i(U('uFluidWrap'), F.fluid.wrap ? 1 : 0);
     }
     gl.uniform1i(U('uC'), 3);
@@ -1159,6 +1258,13 @@ export class GpuSim {
     }
     gl.uniform4fv(U('uPath'), E ? E.path : [0, 0, 0, 0]);
     gl.uniform4f(U('uExp'), E ? E.lift : 0, E ? E.eqN : 0, E ? E.eqK : 0, E ? E.pkW : 1);
+    const Pt = F.pitch;
+    gl.uniform1f(U('uPitK'), Pt ? Pt.k : 0);
+    if (Pt) {
+      gl.uniform1fv(U('uPit[0]'), Pt.hit);
+      gl.uniform1i(U('uPitMap'), Pt.map);
+      gl.uniform1i(U('uPitMove'), Pt.move);
+    }
     gl.uniform1f(U('uRestHold'), F.restHold);
     gl.uniform1i(U('uAux'), F.aux ? 1 : 0);
     gl.uniform1f(U('uLife'), F.life ?? 0);
@@ -1470,6 +1576,16 @@ export class GpuSim {
     gl.uniform1f(U('uAlign'), W.align);
     gl.uniform1f(U('uCoh'), W.coh);
     gl.uniform1f(U('uSep'), W.sep);
+    const Pr = W.pair;
+    gl.uniform1f(U('uLife'), Pr ? Pr.life : 0);
+    gl.uniform1f(U('uWater'), Pr ? Pr.water : 0);
+    gl.uniform1i(U('uKinds'), Pr ? Pr.kinds : 1);
+    if (Pr) {
+      gl.uniform1f(U('uReach'), Pr.reach);
+      gl.uniform1fv(U('uRules[0]'), Pr.rules);
+      gl.uniform1f(U('uWh'), Pr.wh);
+      gl.uniform1f(U('uThick'), Pr.thick);
+    }
     pass(this.fOut.f, this.side, Math.ceil(n / this.side));
     return true;
   }
@@ -1599,6 +1715,24 @@ export class GpuSim {
     gl.readPixels(0, 0, CNT_W, 1, gl.RGBA, gl.FLOAT, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.cSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  }
+
+  // The Fluid flow on the GPU (fluidgl.ts), in this context.
+  private fgl: FluidGL | null = null;
+  /** The GPU fluid's grid (cell size, cells across and down), once it has stepped. */
+  get fluidGrid() {
+    return this.fgl && this.fgl.tex ? { W: this.fgl.W, H: this.fgl.H, cell: this.fgl.cell, gen: this.fgl.gen } : null;
+  }
+  /** Step the Fluid flow on the GPU; the particles (resident, or last sent) push it by `push` (0..1). False: it can't run here. */
+  fluidStep(P: FluidIn, push: number, n: number) {
+    if (!this.init()) return false;
+    const gl = this.gl!;
+    if (!this.fgl) this.fgl = new FluidGL(gl);
+    const done = this.state();
+    const parts = n <= 0 ? null : this.resident ? { S: this.rS[this.rCur]!, G: this.rG[this.rCur]!, n, side: this.side } : this.texS && this.side * this.side >= n ? { S: this.texS, G: null, n, side: this.side } : null;
+    const ok = this.fgl.step(P, parts, push);
+    done();
+    return ok;
   }
 
   /** The resident particles' textures, to draw from. */

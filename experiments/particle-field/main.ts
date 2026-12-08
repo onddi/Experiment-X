@@ -35,7 +35,7 @@ import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
 import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
-import { GpuSim, type SimForces, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES } from './gpusim.ts';
+import { GpuSim, type SimForces, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -246,6 +246,8 @@ const simParam = new URLSearchParams(location.search).get('sim');
 let gpuSimOn = simParam !== 'cpu';
 gpuSim.force = simParam === 'gpu';
 const GPU_SIM_MIN = simParam === 'gpu' ? 1 : 1500;
+// From this many the GPU step is taken without timing (see simWantGpu).
+const GPU_SURE = 30000;
 // GPUs range from far quicker than the CPU to slower, so each device is timed:
 // 20 steps on the CPU, then 20 on the GPU (given up at once if it's much
 // slower), and the quicker one is kept. Timed again when the count changes a lot.
@@ -254,7 +256,12 @@ let simElig = false;
 function simWantGpu() {
   const P = simPick;
   if (simParam === 'gpu') return true;
-  if (!P.n || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msG: 0 });
+  if (!P.n || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) {
+    // A big crowd needn't be timed: the CPU can't win, and a second of CPU
+    // frames would only pull the resolution down.
+    if (n >= GPU_SURE) Object.assign(P, { phase: 'done', n, k: 0, msC: 0, msG: 0, gpu: true });
+    else Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msG: 0 });
+  }
   return P.phase === 'gpu' || (P.phase === 'done' && P.gpu);
 }
 function simNote(ms: number) {
@@ -276,15 +283,23 @@ function simNote(ms: number) {
 // first calls simSync(), which brings them back. Timed like the GPU step:
 // 40 frames each way, and kept only where it's quicker. ?sim=resident forces it.
 const RES_MIN = simParam === 'resident' ? 1 : 20000;
+// From this many particles stay on the GPU without timing (see resWanted).
+const RES_SURE = 50000;
+const RES_MIN_PAIRS = simParam === 'resident' ? 1 : 2000;
 if (simParam === 'resident') gpuSim.force = true;
 let resN = 0;
 const resPick = { phase: 'off' as 'off' | 'cpu' | 'res' | 'done', n: 0, k: 0, msC: 0, msR: 0, res: false };
 function resWanted() {
-  if (simParam === 'cpu' || n < RES_MIN || !resLook()) return false;
+  // Particle life and water are many times dearer on the CPU: on the GPU from far fewer.
+  if (simParam === 'cpu' || n < (pairRules() ? RES_MIN_PAIRS : RES_MIN) || !resLook()) return false;
   if (simParam === 'resident') return true;
   if (performance.now() < resHold) return false;
   const P = resPick;
-  if (P.phase === 'off' || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msR: 0 });
+  if (P.phase === 'off' || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) {
+    // As simWantGpu: a big crowd (or particle life or water, many times dearer on the CPU) goes straight to the GPU.
+    if (n >= RES_SURE || pairRules()) Object.assign(P, { phase: 'done', n, k: 0, msC: 0, msR: 0, res: true });
+    else Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msR: 0 });
+  }
   return P.phase === 'res' || (P.phase === 'done' && P.res);
 }
 // Whole frames are timed: on the GPU the work shows up as painting, not script.
@@ -300,13 +315,13 @@ function resNote(ms: number) {
     if (P.k >= 45) Object.assign(P, { phase: 'res', k: 0, msC: P.msC / 40 });
   } else {
     P.msR += ms;
-    if (P.k >= 45) Object.assign(P, { phase: 'done', msR: P.msR / 40, res: P.msR / 40 < P.msC * 0.95 });
+    if (P.k >= 45) Object.assign(P, { phase: 'done', msR: P.msR / 40, res: P.msR / 40 < P.msC * 1.05 }); // a tie (both at the screen's rate) stays on the GPU: it frees the CPU
   }
 }
 let lastLight = false;
 const RES_EMIT: Record<string, number> = { none: 0, point: 1, pointer: 2, line: 3, circle: 4, ring: 5, edges: 6 };
-const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles']);
-const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10 };
+const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles', 'marbles']);
+const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12 };
 // Surfaces built from a grid the particles add themselves to (in any order),
 // not from each particle: splatted on the GPU, and only the grid comes back.
 const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia']);
@@ -317,7 +332,8 @@ function resLook() {
   const S = settings;
   if (!glr || !glOnly) return false;
   if (resSurface()) return !facingOn && (S.colorBy in RES_COLOR || (S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image')));
-  if (!RES_STYLES.has(S.render) || !S.glow || lastLight) return false;
+  // Marbles are solid lit spheres: drawn in any order they look the same, glow or not, on any background.
+  if (!RES_STYLES.has(S.render) || (S.render !== 'marbles' && (!S.glow || lastLight))) return false;
   if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
   if (S.render === 'bubbles' && S.lifespan > 0) return false;
   if (lightOn) return false;
@@ -395,9 +411,10 @@ function resDraw(s: number) {
   const st = settings.render as SpriteStyle | 'dots';
   const dots = st === 'dots';
   const sprite = dots ? null : SPRITES[st];
-  const kind = dots ? 2 : FLICKER.has(st) ? 1 : 0;
+  const sphere = st === 'marbles';
+  const kind = dots ? 2 : sphere ? 3 : FLICKER.has(st) ? 1 : 0;
   const full: HTMLCanvasElement[] = [];
-  for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : spriteFor(st as SpriteStyle, k));
+  for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : sphere ? glSprite('disc', k) : spriteFor(st as SpriteStyle, k));
   let core = full;
   let halo = full;
   let splitPx = 0;
@@ -434,7 +451,7 @@ function resDraw(s: number) {
     ...showResU(),
   };
   const tex = gpuSim.tex();
-  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2, full, core, halo, f });
+  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2 | 3, full, core, halo, f });
   if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f });
 }
 // What both resident drawings need: the fade, the colour and where it's drawn.
@@ -449,6 +466,8 @@ function resLookU(): Record<string, number | number[]> {
     nowSec: fadeClock,
     outSec: OUT_SEC,
     colorBy: RES_COLOR[S.colorBy] ?? 0,
+    kinds: plifeK(),
+    pitchMap: PITCH_MAPS[S.pitchMap] ?? 0,
     cyclic: pal().cyclic ? 1 : 0,
     ptrOn: pointer.active ? 1 : 0,
     ptr: [pointer.x, pointer.y, S.radius * 3],
@@ -499,6 +518,8 @@ function growCap(full: number) {
   return Math.round(growFx.from * Math.pow(Math.max(1, full / growFx.from), u));
 }
 function ensureCount(want = countNow()) {
+  // Already this many: nothing to do (and resident particles stay on the GPU).
+  if (want === n && want <= cap) return;
   simSync();
   if (want > cap) {
     const grow = (a: Float32Array) => {
@@ -634,7 +655,8 @@ try {
   autoQuality = localStorage.getItem('pf-autoq') !== '0';
 } catch {}
 function resize() {
-  simSync();
+  // Only a new field size moves the particles: a new resolution leaves them on the GPU.
+  if (canvas.clientWidth !== w || canvas.clientHeight !== h) simSync();
   // Auto: phones at their native density (a stretched canvas measured slower
   // on iPhones than drawing every pixel), desktop at most 2× as before.
   const cap = densityPref || (PHONE ? 3 : 2);
@@ -657,9 +679,10 @@ function resize() {
       oy[i] *= sy;
     }
   }
-  for (let i = 0; i < n; i++) {
-    if (px[i] > w || py[i] > h) spawn(i, Math.random() * w, Math.random() * h);
-  }
+  if (!gpuSim.resident)
+    for (let i = 0; i < n; i++) {
+      if (px[i] > w || py[i] > h) spawn(i, Math.random() * w, Math.random() * h);
+    }
   ensureCount();
   buildShape();
   clear();
@@ -1423,6 +1446,14 @@ if (import.meta.env.DEV)
     step: (frames: number) => {
       for (let k = 0; k < frames; k++) step(1);
     },
+    // Change settings as a control would, and see which path the step took.
+    apply: (p: Partial<Settings>) => {
+      Object.assign(settings, p);
+      changed(new Set(Object.keys(p) as (keyof Settings)[]));
+      refresh();
+    },
+    open: (id: string) => openSection(id),
+    path: () => ({ n, resident: gpuSim.resident, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, simPick: { ...simPick }, look: resLook(), pick: { ...resPick }, fluidGl, grid: gpuSim.fluidGrid }),
     spread: () => {
       const used = new Set<number>();
       let alive = 0;
@@ -1550,8 +1581,14 @@ function fluidStep(dt: number, kick: number) {
     if (at && was) ptr.push({ x: at.x, y: at.y, dx: cap(at.x - was.x), dy: cap(at.y - was.y), r: S.camHandReach * 0.6, k: S.camHandForce });
     fluidHand[k] = at;
   }
-  fluid.step({ w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2], wrap: S.edges === 'wrap', ptr, kick });
+  const P = { w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2] as [number, number, number, number], wrap: S.edges === 'wrap', ptr, kick };
+  // On the GPU while the particles move there: a finer grid, read there directly.
+  fluidGl = (gpuSim.resident || (simElig && simWantGpu())) && gpuSim.fluidStep(P, S.fluidPush, n);
+  if (fluidGl) return;
+  fluid.step({ ...P, push: S.fluidPush > 0 ? { k: S.fluidPush, n, px, py, vx, vy, dead } : null });
 }
+/** The Fluid flow ran on the GPU this frame (gpuSim.fluidStep). */
+let fluidGl = false;
 function flowVec(x: number, y: number) {
   const type = settings.flowType;
   if (type === 'fluid') {
@@ -1972,7 +2009,11 @@ function step(dt: number) {
   // Flocking and personal space: on the GPU for resident particles, else here (below).
   const swFl = S.flock * macro.flock;
   const hunters = huntersNow();
-  const swarmWant = swFl > 0 || S.space > 0 || hunters > 0;
+  const pairR = pairRules();
+  pitchUpdate();
+  const pitchK = S.pitch > 0 && reacting() ? S.pitch : 0;
+  const pitchMove = PITCH_MOVES[S.pitchMove] ?? 0;
+  const swarmWant = swFl > 0 || S.space > 0 || hunters > 0 || !!pairR;
   let swarm = false;
   const depthOn = settings.depth > 0;
   // The forces and the move run on the GPU when they can (gpusim.ts), the
@@ -1982,7 +2023,8 @@ function step(dt: number) {
   simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
   // Everything the GPU step needs to know this frame.
   const simF = (aux = false): SimForces => {
-    const fl = S.flowType === 'fluid' ? fluid : null;
+    const fg = fluidGl ? gpuSim.fluidGrid : null;
+    const fl = S.flowType !== 'fluid' ? null : fg ? { ...fg, u: fluid.u, v: fluid.v, gl: true } : fluid;
     const wv: number[] = [];
     for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
     const wl: number[] = [];
@@ -2027,8 +2069,9 @@ function step(dt: number) {
       exp: expF,
       restHold: sticky && blastK === 0 ? restHold : 0,
       swarm: !!swarm,
+      pitch: pitchK > 0 ? { k: pitchK, map: PITCH_MAPS[S.pitchMap] ?? 0, move: pitchMove, hit: pitchHit } : null,
       aux,
-      fluid: fl && { W: fl.W, H: fl.H, cell: fl.cell, wrap: S.edges === 'wrap', u: fl.u, v: fl.v, gen: fl.gen },
+      fluid: fl && { W: fl.W, H: fl.H, cell: fl.cell, wrap: S.edges === 'wrap', u: fl.u, v: fl.v, gen: fl.gen, gl: 'gl' in fl && fl.gl },
     };
   };
   // Resident: nothing here needs the CPU to touch each particle, so they
@@ -2057,7 +2100,7 @@ function step(dt: number) {
     }
     const S2 = settings;
     swarm = swarmWant;
-    const swR = Math.max(swFl > 0 ? S2.flockRange : 0, S2.space > 0 ? S2.spaceDist : 0);
+    const swR = Math.max(swFl > 0 ? S2.flockRange : 0, S2.space > 0 ? S2.spaceDist : 0, pairR && pairR.life > 0 ? pairR.reach : 0, pairR && pairR.water > 0 ? pairR.wh : 0);
     gpuSim.step(n, { ...simF(), life: S2.lifespan * 60, swallow: S2.shape === 'none' && !emitting, coast }, {
       edge: S2.edges === 'bounce' ? 1 : 0,
       enter: S2.edges === 'enter' && flow > 0,
@@ -2088,7 +2131,7 @@ function step(dt: number) {
       obIn: settings.obsInside ? 1.8 : 1,
       stones,
       stoneM: OB_MARGIN,
-      swarm: swarmWant ? { range: swR, cols: Math.ceil(w / swR) + 1, rows: Math.ceil(h / swR) + 1, fl: swFl, sp: S2.space, fr: S2.flockRange, sd: S2.spaceDist, align: S2.flockAlign * macro.align, coh: S2.flockCohesion, sep: S2.flockSep } : null,
+      swarm: swarmWant ? { range: swR, cols: Math.ceil(w / swR) + 1, rows: Math.ceil(h / swR) + 1, fl: swFl, sp: S2.space, fr: S2.flockRange, sd: S2.spaceDist, align: S2.flockAlign * macro.align, coh: S2.flockCohesion, sep: S2.flockSep, pair: pairR } : null,
     });
     return;
   }
@@ -2308,6 +2351,23 @@ function step(dt: number) {
       if (swarm) {
         ax += swx[i];
         ay += swy[i];
+      }
+      if (pitchK > 0) {
+        // Pitches: moved when its own pitch comes in.
+        const e = pitchAt(pitchPos(i, px[i], py[i])) * pitchK;
+        if (e > 0.003) {
+          if (pitchMove === 0) ay -= e * 0.4;
+          else if (pitchMove === 1) {
+            const dx = px[i] - cxW;
+            const dy = py[i] - cyH;
+            const d = Math.hypot(dx, dy) + 1;
+            ax += (dx / d) * e * 0.4;
+            ay += (dy / d) * e * 0.4;
+          } else {
+            ax += (Math.random() - 0.5) * e * 1.5;
+            ay += (Math.random() - 0.5) * e * 1.5;
+          }
+        }
       }
       if (homeK > 0 && !free[i] && !kid[i]) {
         // Spring towards the home position, with a little extra damping so it
@@ -2776,23 +2836,119 @@ function simLand() {
 // checking at most SWARM_K neighbours each, so the cost stays linear.
 
 const SWARM_K = 14;
+// The eight cells round a particle's own (cell 4 of 0..8, row by row), in a ring.
+const RING9 = [0, 1, 2, 5, 8, 7, 6, 3];
 let sHead = new Int32Array(0);
 let sNext = new Int32Array(0);
 let swx = new Float32Array(0); // swarm acceleration, worked out before the move
 let swy = new Float32Array(0);
+
+// --- particle life, water and pitches ----------------------------------------
+// Particle life: each particle is one of a few kinds (its number mod kinds),
+// and each kind pulls or pushes each other kind by the rules. Water: every
+// particle keeps its neighbours at a set spacing and drags them along. Both
+// go through the swarm's neighbour grid (here, or gpusim.ts's on the GPU).
+
+const plifeK = () => Math.max(2, Math.min(PLIFE_MAX, Math.round(settings.plifeKinds)));
+let plifeCache = { src: '\0', m: new Float32Array(PLIFE_MAX * PLIFE_MAX) };
+/** The rules as a 6 × 6 table (row: the one pulled, column: the one it looks at), -1..1. */
+function plifeRules(): Float32Array {
+  if (plifeCache.src === settings.plifeRules) return plifeCache.m;
+  const m = new Float32Array(PLIFE_MAX * PLIFE_MAX);
+  const v = settings.plifeRules.split(',').map(Number);
+  if (v.length === m.length && v.every((x) => Number.isFinite(x))) v.forEach((x, k) => (m[k] = Math.max(-1, Math.min(1, x))));
+  else m.set(plifeRoll(7));
+  plifeCache = { src: settings.plifeRules, m };
+  return m;
+}
+/** New rules from a seed: mostly gentle pulls and pushes, each kind a little drawn to its own. */
+function plifeRoll(seed: number) {
+  let r = seed >>> 0 || 1;
+  const rnd = () => ((r = (r * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const m: number[] = [];
+  for (let a = 0; a < PLIFE_MAX; a++) for (let b = 0; b < PLIFE_MAX; b++) m.push(Math.round((a === b ? 0.2 + rnd() * 0.6 : rnd() * 2 - 1) * 100) / 100);
+  return m;
+}
+function plifeNewRules() {
+  const m = plifeRoll((Math.random() * 4294967296) >>> 0);
+  settings.plifeRules = m.join(',');
+  settings.plifePull = m[plifePairIdx()];
+  changed(new Set(['plifeRules', 'plifePull']));
+  refresh();
+}
+/** The pair the Pull slider edits, as an index into the 6 × 6 table. */
+function plifePairIdx() {
+  const k = plifeK();
+  const p = Math.max(0, Math.min(k * k - 1, Math.round(settings.plifePair)));
+  return Math.floor(p / k) * PLIFE_MAX + (p % k);
+}
+const KIND_NAMES = ['1', '2', '3', '4', '5', '6'];
+const plifePairLabel = (p: number) => {
+  const k = plifeK();
+  const q = Math.max(0, Math.min(k * k - 1, Math.round(p)));
+  return `${KIND_NAMES[Math.floor(q / k)]} → ${KIND_NAMES[q % k]}`;
+};
+// The Pull slider starts on the chosen pair's rule.
+settings.plifePull = plifeRules()[plifePairIdx()];
+// The settings as the step uses them (shared with the GPU's swarm pass).
+function pairRules(): PairRules | null {
+  const S = settings;
+  const life = S.plife * macro.flock;
+  const water = S.water;
+  if (life <= 0 && water <= 0) return null;
+  return { life, kinds: plifeK(), reach: S.plifeReach, rules: plifeRules(), water, wh: S.waterSize * 2, thick: S.waterThick };
+}
+
+// Pitches: each particle hears one pitch (where it sits on the spectrum:
+// fixed at random, or its place left to right, or how far out from the
+// centre) and is moved when that pitch comes in.
+const PITCH_MAPS: Record<string, number> = { mixed: 0, across: 1, rings: 2 };
+const PITCH_MOVES: Record<string, number> = { jump: 0, burst: 1, shiver: 2 };
+const PITCH_MOVE_OPTS: [string, string][] = [['jump', 'Jump'], ['burst', 'Burst out'], ['shiver', 'Shiver']];
+const PITCH_MAP_OPTS: [string, string][] = [['mixed', 'Mixed'], ['across', 'Low to high'], ['rings', 'From the centre']];
+const pitchFast = new Float32Array(PITCH_N);
+const pitchSlow = new Float32Array(PITCH_N);
+/** Per pitch: how hard it is coming in now (a rise over its recent level, plus a little of the level). */
+const pitchHit = new Float32Array(PITCH_N);
+const pitchRaw = new Float32Array(PITCH_N);
+function pitchPos(i: number, x: number, y: number) {
+  const m = settings.pitchMap;
+  if (m === 'across') return Math.max(0, Math.min(1, x / w));
+  if (m === 'rings') return Math.min(1, Math.hypot(x - w / 2, y - h / 2) / (Math.hypot(w, h) / 2));
+  return (i * 0.6180339887) % 1;
+}
+function pitchUpdate() {
+  if (settings.pitch <= 0) return;
+  if (audio.source === 'off' && snd && sndOn) snd.spectrum(pitchRaw);
+  else audio.spectrum(pitchRaw);
+  for (let b = 0; b < PITCH_N; b++) {
+    const r = Math.min(1, pitchRaw[b] * 1.4);
+    pitchFast[b] += (r - pitchFast[b]) * (r > pitchFast[b] ? 0.6 : 0.25);
+    pitchSlow[b] += (pitchFast[b] - pitchSlow[b]) * 0.06;
+    pitchHit[b] = Math.max(0, pitchFast[b] - pitchSlow[b]) * 2.5 + pitchFast[b] * 0.12;
+  }
+}
+function pitchAt(u: number) {
+  const f = Math.max(0, Math.min(PITCH_N - 1.001, u * (PITCH_N - 1)));
+  const k = f | 0;
+  return pitchHit[k] + (pitchHit[k + 1] - pitchHit[k]) * (f - k);
+}
 
 function swarmForces() {
   const S = settings;
   const fl = S.flock * macro.flock;
   const sp = S.space;
   const pred = huntersNow();
-  if (fl <= 0 && sp <= 0 && pred <= 0) return false;
+  const pr = pairRules();
+  if (fl <= 0 && sp <= 0 && pred <= 0 && !pr) return false;
   if (swx.length < n) {
     swx = new Float32Array(cap);
     swy = new Float32Array(cap);
     sNext = new Int32Array(cap);
   }
-  const range = Math.max(fl > 0 ? S.flockRange : 0, sp > 0 ? S.spaceDist : 0, pred > 0 && fl <= 0 && sp <= 0 ? predSee() : 0);
+  const life = pr ? pr.life : 0;
+  const water = pr ? pr.water : 0;
+  const range = Math.max(fl > 0 ? S.flockRange : 0, sp > 0 ? S.spaceDist : 0, pred > 0 && fl <= 0 && sp <= 0 ? predSee() : 0, life > 0 ? pr!.reach : 0, water > 0 ? pr!.wh : 0);
   const cols = Math.ceil(w / range) + 1;
   const rows = Math.ceil(h / range) + 1;
   if (sHead.length < cols * rows) sHead = new Int32Array(cols * rows);
@@ -2809,44 +2965,76 @@ function swarmForces() {
   const sd = S.spaceDist;
   const sd2 = sd * sd;
   const sepD2 = fr2 * 0.12;
-  if (fl <= 0 && sp <= 0) {
+  const K = pr ? pr.kinds : 1;
+  const R = pr ? pr.reach : 1;
+  const R2 = R * R;
+  const M = pr ? pr.rules : null;
+  const wh = pr ? pr.wh : 1;
+  const wh2 = wh * wh;
+  if (fl <= 0 && sp <= 0 && !pr) {
     swx.fill(0, 0, n);
     swy.fill(0, 0, n);
   }
-  for (let i = 0; i < n && (fl > 0 || sp > 0); i++) {
+  for (let i = 0; i < n && (fl > 0 || sp > 0 || pr); i++) {
     swx[i] = swy[i] = 0;
     if (dead[i]) continue;
     const cx = Math.min(cols - 1, Math.max(0, (px[i] / range) | 0));
     const cy = Math.min(rows - 1, Math.max(0, (py[i] / range) | 0));
     let cnt = 0;
     let avx = 0, avy = 0, mx = 0, my = 0, sx = 0, sy = 0, rx = 0, ry = 0;
-    for (let oy2 = -1; oy2 <= 1 && cnt < SWARM_K; oy2++) {
-      const yy = cy + oy2;
+    // Particle life and water: their own neighbour counts, the water's crowd (near and very near) and its drag.
+    let lc = 0, wc = 0, lx = 0, ly = 0, rho = 0, rhoN = 0, wvx = 0, wvy = 0;
+    const ki = i % K;
+    const flDone = () => !(fl > 0 || sp > 0) || cnt >= SWARM_K;
+    const prDone = () => !pr || ((life <= 0 || lc >= PAIR_K) && (water <= 0 || wc >= PAIR_K));
+    // With particle life or water, the nine cells are walked from its own
+    // outwards, starting each one round the ring at a different place, so
+    // when the neighbours run out (PAIR_K) no side is favoured across the crowd.
+    const rot = pr ? i % 8 : -1;
+    for (let c9 = 0; c9 < 9 && !(flDone() && prDone()); c9++) {
+      const o9 = rot < 0 ? c9 : c9 === 0 ? 4 : RING9[(c9 - 1 + rot) % 8];
+      const yy = cy + ((o9 / 3) | 0) - 1;
       if (yy < 0 || yy >= rows) continue;
-      for (let ox2 = -1; ox2 <= 1 && cnt < SWARM_K; ox2++) {
-        const xx = cx + ox2;
+      {
+        const xx = cx + (o9 % 3) - 1;
         if (xx < 0 || xx >= cols) continue;
-        for (let j = sHead[yy * cols + xx]; j >= 0 && cnt < SWARM_K; j = sNext[j]) {
+        for (let j = sHead[yy * cols + xx]; j >= 0 && !(flDone() && prDone()); j = sNext[j]) {
           if (j === i) continue;
           const dx = px[j] - px[i];
           const dy = py[j] - py[i];
           const d2 = dx * dx + dy * dy;
-          if (sp > 0 && d2 < sd2 && d2 > 0.01) {
-            const d = Math.sqrt(d2);
-            const f = (1 - d / sd) / d;
-            rx -= dx * f;
-            ry -= dy * f;
-          }
-          if (fl > 0 && d2 < fr2) {
-            cnt++;
-            avx += vx[j];
-            avy += vy[j];
-            mx += dx;
-            my += dy;
-            if (d2 < sepD2 && d2 > 0.01) {
-              sx -= dx / d2;
-              sy -= dy / d2;
+          if (cnt < SWARM_K) {
+            if (sp > 0 && d2 < sd2 && d2 > 0.01) {
+              const d = Math.sqrt(d2);
+              const f = (1 - d / sd) / d;
+              rx -= dx * f;
+              ry -= dy * f;
             }
+            if (fl > 0 && d2 < fr2) {
+              cnt++;
+              avx += vx[j];
+              avy += vy[j];
+              mx += dx;
+              my += dy;
+              if (d2 < sepD2 && d2 > 0.01) {
+                sx -= dx / d2;
+                sy -= dy / d2;
+              }
+            }
+          }
+          if (life > 0 && lc < PAIR_K && d2 < R2 && d2 > 0.01) {
+            lc++;
+            const d = Math.sqrt(d2);
+            const r = d / R;
+            const f = r < PLIFE_BETA ? r / PLIFE_BETA - 1 : M![ki * PLIFE_MAX + (j % K)] * (1 - Math.abs(2 * r - 1 - PLIFE_BETA) / (1 - PLIFE_BETA));
+            lx += (dx / d) * f;
+            ly += (dy / d) * f;
+          }
+          if (water > 0 && wc < PAIR_K && d2 < wh2 && d2 > 0.01) {
+            wc++;
+            const q = 1 - Math.sqrt(d2) / wh;
+            rho += q * q;
+            rhoN += q * q * q;
           }
         }
       }
@@ -2863,6 +3051,44 @@ function swarmForces() {
       const k = ((1.6 - v) / v) * 0.03 * fl;
       ax += vx[i] * k;
       ay += vy[i] * k;
+    }
+    if (life > 0) {
+      ax += lx * life * 0.25;
+      ay += ly * life * 0.25;
+    }
+    if (water > 0 && wc > 0) {
+      // Push apart where crowded, pull in where sparse (the pressure), and
+      // drag the neighbours' speed (how thick it is): the same neighbours again.
+      const P = (rho - WATER_REST) * WATER_K;
+      const PN = rhoN * WATER_KN;
+      let k2 = 0;
+      for (let c9 = 0; c9 < 9 && k2 < wc; c9++) {
+        const o9 = c9 === 0 ? 4 : RING9[(c9 - 1 + rot) % 8];
+        const yy = cy + ((o9 / 3) | 0) - 1;
+        if (yy < 0 || yy >= rows) continue;
+        {
+          const xx = cx + (o9 % 3) - 1;
+          if (xx < 0 || xx >= cols) continue;
+          for (let j = sHead[yy * cols + xx]; j >= 0 && k2 < wc; j = sNext[j]) {
+            if (j === i) continue;
+            const dx = px[j] - px[i];
+            const dy = py[j] - py[i];
+            const d2 = dx * dx + dy * dy;
+            if (!(d2 < wh2 && d2 > 0.01)) continue;
+            k2++;
+            const d = Math.sqrt(d2);
+            const q = 1 - d / wh;
+            const push = (P * q + PN * q * q) * wh * 0.12 * water;
+            ax -= (dx / d) * push;
+            ay -= (dy / d) * push;
+            wvx += (vx[j] - vx[i]) * q;
+            wvy += (vy[j] - vy[i]) * q;
+          }
+        }
+      }
+      const th = (pr!.thick * 0.25) / Math.max(1, wc * 0.25);
+      ax += wvx * th;
+      ay += wvy * th;
     }
     swx[i] = ax;
     swy[i] = ay;
@@ -7074,6 +7300,14 @@ function shadeIndex(i: number) {
       u = Math.min(1, f * 0.85 + spec[Math.min(specN() - 1, (f * specN()) | 0)] * 0.15);
       break;
     }
+    case 'kind':
+      // Particle life: one colour per kind, spread over the palette.
+      u = ((i % plifeK()) + 0.5) / plifeK();
+      break;
+    case 'pitch':
+      // Pitches: low at the calm end, high at the hot end.
+      u = pitchPos(i, px[i], py[i]);
+      break;
     case 'band': {
       // Bass at the calm end, highs at the hot end; each brightens with its band.
       const L = audio.levels;
@@ -9348,6 +9582,8 @@ function skyParams(): Pick<GpuFxParams, 'sky' | 'skyA' | 'skyB' | 'bgC' | 'horiz
 }
 // Light and material (Look › Light & material): FX shading over the particles.
 const MATERIALS = ['off', 'matte', 'gloss', 'metal', 'glass', 'soap', 'pearl', 'velvet', 'ceramic', 'ice', 'mix'];
+// Marbles' own shading for each material (webgl.ts FS sphMat).
+const SPHERE_MATS: Record<string, number> = { gloss: 0, metal: 1, glass: 2, pearl: 3, velvet: 4, ceramic: 5, ice: 6, matte: 7, soap: 8, mix: 9 };
 // Light colours (Light colour and the second light's colour).
 let maskSig = '';
 let lightNoteT = 0;
@@ -10660,7 +10896,7 @@ function draw() {
     const lc = lit ? LIGHT_TINTS[settings.lightTint] ?? LIGHT_TINTS.white : LIGHT_TINTS.white;
     glr.setLight(lp[0] * w, (1 - lp[1]) * h, lc[0], lc[1], lc[2]);
     // Chrome and glass marbles reflect the sky when one is on, else a pale studio sky over a dark floor.
-    const sm = !lit ? 0 : settings.partMaterial === 'metal' ? 1 : settings.partMaterial === 'glass' || settings.partMaterial === 'ice' ? 2 : 0;
+    const sm = !lit ? 0 : SPHERE_MATS[settings.partMaterial] ?? 0;
     if (sm) {
       const sp = skyParams();
       glr.setSphere(sm, sp.sky === 1 ? sp.skyA : [0.85, 0.88, 0.95], sp.sky === 1 ? sp.skyB : [0.12, 0.11, 0.1]);
@@ -13104,6 +13340,7 @@ const CONTROLS: Control[] = [
   { kind: 'more', label: 'More settings' },
   { kind: 'range', key: 'flowScale', label: 'Scale', min: 0.001, max: 0.02, step: 0.0005, format: (v) => (v * 1000).toFixed(1), show: hasFlow },
   { kind: 'range', key: 'flowSpeed', label: 'Turning', min: 0, max: 2, step: 0.05, format: (v) => v.toFixed(2), show: hasFlow },
+  { kind: 'range', key: 'fluidPush', label: 'Particles push it', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => hasFlow() && settings.flowType === 'fluid' },
   { kind: 'range', key: 'flowOctaves', label: 'Octaves', min: 1, max: 6, step: 1, format: (v) => (v <= 1 ? 'smooth' : `${Math.round(v)}`), show: () => hasFlow() && settings.flowType === 'fractal' },
 
   { kind: 'section', about: 'Gravity, wind and points that pull, push or swirl.', id: 'forces', label: 'Forces', tab: 'motion', lock: ['gravity', 'wind', 'windDir', 'wells', 'wellForce', 'wellRange'],
@@ -13137,6 +13374,26 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'flockSep', label: 'Avoid crowding', min: 0, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => settings.flock > 0 },
   { kind: 'range', key: 'flockRange', label: 'Sees as far as', min: 15, max: 100, step: 1, format: (v) => `${v}px`, show: () => settings.flock > 0 },
   { kind: 'range', key: 'spaceDist', label: 'Spacing', min: 4, max: 40, step: 1, format: (v) => `${v}px`, show: () => settings.space > 0 },
+
+  { kind: 'section', about: 'Kinds of particles that chase, flee and cling to each other by a few simple rules, growing into cells, worms and creatures.', id: 'plife', label: 'Particle life', tab: 'motion', lock: ['plife', 'plifeKinds', 'plifeReach', 'plifeRules', 'plifePair', 'plifePull'],
+    power: { on: () => settings.plife > 0, off: { plife: 0 }, start: { plife: 0.6, colorBy: 'kind' } },
+    summary: () => (settings.plife > 0 ? `${plifeK()} kinds` : 'off') },
+  { kind: 'range', key: 'plife', label: 'Strength', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'range', key: 'plifeKinds', label: 'Kinds', min: 2, max: PLIFE_MAX, step: 1, format: (v) => `${Math.round(v)}` },
+  { kind: 'range', key: 'plifeReach', label: 'Reach', min: 20, max: 150, step: 1, format: (v) => `${v}px` },
+  { kind: 'buttons', buttons: [['New rules', plifeNewRules], ['Colour by kind', () => set('colorBy', settings.colorBy === 'kind' ? 'palette' : 'kind')]], active: (t) => t === 'Colour by kind' && settings.colorBy === 'kind' },
+  { kind: 'note', text: 'Little or no Flow lets the creatures form. Fewer particles with a longer reach make bigger ones.', show: () => settings.plife > 0 && settings.flow > 0.3 },
+  { kind: 'more', label: 'The rules' },
+  { kind: 'range', key: 'plifePair', label: 'Pair', min: 0, get max() { return plifeK() * plifeK() - 1; }, step: 1, format: plifePairLabel },
+  { kind: 'range', key: 'plifePull', label: 'Pull', min: -1, max: 1, step: 0.05, format: (v) => (Math.abs(v) < 0.025 ? 'ignores' : v > 0 ? `chases ${pct(v)}` : `flees ${pct(-v)}`) },
+
+  { kind: 'section', about: 'Particles keep their spacing and drag each other along, so they pour, splash and pool like water.', id: 'water', label: 'Water', tab: 'motion', lock: ['water', 'waterSize', 'waterThick'],
+    power: { on: () => settings.water > 0, off: { water: 0 }, start: { water: 0.7, waterSize: 6, gravity: 0.5, hitWalls: 'box', hitDo: 'slide', renew: 0, jitter: 0 } },
+    summary: () => (settings.water > 0 ? pct(settings.water) : 'off') },
+  { kind: 'range', key: 'water', label: 'Strength', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'range', key: 'waterSize', label: 'Spacing', min: 4, max: 30, step: 1, format: (v) => `${v}px` },
+  { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
+  { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
   { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
@@ -13438,6 +13695,15 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Turn on a sound source in the Audio card first.', show: () => audio.source === 'off' },
   { kind: 'range', key: 'audioBands', label: 'Separation', min: 0.05, max: 1, step: 0.05, format: pct },
   { kind: 'note', text: 'A third of the particles are bass: big, swell with the bass, thrown by kicks. A third are mids: swirl with snares. The rest are highs: small, sparkle with hats. Try Colour by → Frequency group.' },
+
+  { kind: 'section', id: 'pitches', label: 'Pitches', tab: 'music', about: 'Each particle hears one pitch and moves when it plays, so the field becomes a living spectrum.', lock: ['pitch', 'pitchMap', 'pitchMove'],
+    power: { on: () => settings.pitch > 0, off: { pitch: 0 }, start: { pitch: 0.7 } },
+    summary: () => (settings.pitch > 0 ? `${label(PITCH_MOVE_OPTS, settings.pitchMove).toLowerCase()}, ${label(PITCH_MAP_OPTS, settings.pitchMap).toLowerCase()}` : 'off') },
+  { kind: 'note', text: 'Turn on a sound source in the Audio card first.', show: () => audio.source === 'off' && !sndOn },
+  { kind: 'range', key: 'pitch', label: 'Strength', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
+  { kind: 'choice', key: 'pitchMove', label: 'Move', options: PITCH_MOVE_OPTS },
+  { kind: 'choice', key: 'pitchMap', label: 'Who hears what', options: PITCH_MAP_OPTS },
+  { kind: 'buttons', buttons: [['Colour by pitch', () => set('colorBy', settings.colorBy === 'pitch' ? 'palette' : 'pitch')]], active: () => settings.colorBy === 'pitch' },
 
   { kind: 'heading', label: 'Colour', tab: 'music' },
   { kind: 'section', id: 'mcolour', label: 'Music colour', tab: 'music', about: 'Hue shifts, new palettes per section, flashes and colour that drains in a build-up.',
@@ -16236,6 +16502,19 @@ function changed(keys: Set<keyof Settings>, morphing = false) {
   save();
   if (keys.has('adaptScreen') || keys.has('adaptCount') || keys.has('adaptSize')) refit();
   if (keys.has('count')) setCount(countNow());
+  // Particle life: the Pull slider edits the chosen pair's rule.
+  if (keys.has('plifePull') && !keys.has('plifeRules') && !keys.has('plifePair')) {
+    const m = Array.from(plifeRules());
+    m[plifePairIdx()] = Math.round(settings.plifePull * 100) / 100;
+    settings.plifeRules = m.join(',');
+    save();
+  } else if (keys.has('plifePair') || keys.has('plifeKinds') || keys.has('plifeRules') || keys.has('plife')) {
+    const v = plifeRules()[plifePairIdx()];
+    if (settings.plifePull !== v) {
+      settings.plifePull = v;
+      refresh();
+    }
+  }
   if (keys.has('glyphSet') || keys.has('glyphMix') || keys.has('glyphText')) buildGlyphs();
   if (keys.has('shape') && settings.shape === 'solid' && settings.depth === 0) {
     settings.depth = 0.7;
@@ -16324,6 +16603,8 @@ const ESSENTIALS: Record<string, (keyof Settings)[]> = {
   particles: ['speed', 'friction', 'jitter'],
   forces: ['gravity', 'wind', 'windDir'],
   swarm: ['flock', 'space', 'predators'],
+  plife: ['plife', 'plifeKinds', 'plifeReach'],
+  water: ['water', 'waterSize', 'waterThick'],
   obstacles: ['obstacles', 'obsText', 'obsShow', 'obsForce'],
   pointer: ['pointerMode', 'click', 'radius', 'playTwo', 'playPinch', 'tapTwice', 'twistTwo', 'holdTwo', 'swipeThree', 'swipeOne', 'tapThree', 'thumbWall'],
   drums: ['audioKick', 'audioPulse', 'audioSpeed'],
@@ -16340,6 +16621,7 @@ const pins = new Set<string>(readJson<string[]>(PINS_KEY, []));
 const PIN_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4h6l-1 6 4 4H6l4-4-1-6z"/><path d="M12 14v6"/></svg>';
 // Extra words search should find a setting by.
 const SEARCH_WORDS: Partial<Record<keyof Settings, string>> = {
+  plife: 'particle life creatures species cells organisms', water: 'liquid fluid pour splash sph', pitch: 'spectrum frequency notes pitches',
   trail: 'blur fade motion', glow: 'bright bloom', size: 'big small', count: 'number amount many', gravity: 'fall drop down',
   audioCam: 'zoom shake punch', mirrorWorld: 'mirror symmetry reflect', camMirror: 'mirror flip selfie', audioFlip: 'mirror flip',
   audioKaleido: 'mirror symmetry', palette: 'theme', render: 'look shape dots', morph: 'transition fade glide', homeStrength: 'spring',
@@ -27681,7 +27963,6 @@ function stopTyping(keep: boolean) {
 // look runs slowly or forms slowly.
 let debugTimer = 0;
 function toggleDebug() {
-  simSync();
   let el = document.getElementById('debug');
   if (el) {
     el.remove();
@@ -27698,9 +27979,10 @@ function toggleDebug() {
     const lines: string[] = [];
     lines.push(`${Math.round(fps)} fps · ${n.toLocaleString()} particles · ${Math.round(renderScale * 100)}% resolution`);
     lines.push(`sim ${stepMs.toFixed(1)} ms · draw ${drawMs.toFixed(1)} ms  (16.7 ms = 60 fps)`);
+    lines.push(`particles ${gpuSim.resident ? 'live on the GPU' : simElig && simWantGpu() ? 'move on the GPU, sent each frame' : 'move on the CPU'}${!gpuSim.resident && resHold > performance.now() ? ` · back to the GPU in ${((resHold - performance.now()) / 1000).toFixed(0)} s` : ''}`);
     lines.push(`style ${S.render}${S.render === 'mixed' ? ` (${S.mixStyles})` : ''} · size ${S.size} · trails ${pct(S.trail)}${S.glow ? ' · glow' : ''}`);
-    if (S.shape !== 'none') {
-      // How formed the shape is: share of particles near their spot.
+    if (S.shape !== 'none' && !gpuSim.resident) {
+      // How formed the shape is: share of particles near their spot (CPU only: on the GPU they aren't read back).
       let near = 0;
       let dist = 0;
       for (let i = 0; i < n; i++) {

@@ -33,7 +33,7 @@ export type HatAction = 'sparkle' | 'none';
 export type SubAction = 'size' | 'flow' | 'speed' | 'none';
 export type WaveAt = 'centre' | 'pointer' | 'random' | 'orbit' | 'mirror' | 'corners';
 export type BeatAction = 'ripple' | 'shockwave' | 'implode' | 'twist' | 'star' | 'sweep' | 'mix' | 'random' | 'none';
-export type ColorBy = 'face' | 'camera' | 'image' | 'band' | 'depth' | 'age' | 'audio' | 'palette' | 'speed' | 'direction' | 'pointer' | 'horizontal' | 'vertical' | 'radial' | 'cycle' | 'spectrum';
+export type ColorBy = 'face' | 'camera' | 'image' | 'band' | 'depth' | 'age' | 'audio' | 'palette' | 'speed' | 'direction' | 'pointer' | 'horizontal' | 'vertical' | 'radial' | 'cycle' | 'spectrum' | 'kind' | 'pitch';
 export type Palette = keyof typeof PALETTES | 'custom';
 export type GlyphSet = keyof typeof GLYPH_SETS | 'custom';
 export type GlyphPick = 'random' | 'speed' | 'heading' | 'size' | 'sequence';
@@ -101,6 +101,24 @@ export interface Settings {
   predSpeed: number;
   predFear: number;
   spaceDist: number;
+  /** Particle life: how strongly the kinds pull and push each other (0 off). */
+  plife: number;
+  /** How many kinds (2–6), how far each sees (px), the rules (kinds × kinds pulls, -1..1, comma list), and the pair the Pull slider edits. */
+  plifeKinds: number;
+  plifeReach: number;
+  plifeRules: string;
+  plifePair: number;
+  plifePull: number;
+  /** Water: particles keep a set spacing and drag each other along (0 off); the spacing (px) and how thick it is. */
+  water: number;
+  waterSize: number;
+  waterThick: number;
+  /** Pitches: each particle hears one pitch and moves when it plays (0 off). */
+  pitch: number;
+  pitchMap: 'mixed' | 'across' | 'rings';
+  pitchMove: 'jump' | 'burst' | 'shiver';
+  /** Fluid flow: how hard the particles push the fluid back (0: they only ride it). */
+  fluidPush: number;
   shape: Shape;
   shapeText: string;
   shapeFont: FontId; // the Text, Live and Sequence shapes' words
@@ -904,6 +922,19 @@ export const DEFAULTS: Settings = {
   predSpeed: 1,
   predFear: 1,
   spaceDist: 12,
+  plife: 0,
+  plifeKinds: 4,
+  plifeReach: 60,
+  plifeRules: '',
+  plifePair: 0,
+  plifePull: 0,
+  water: 0,
+  waterSize: 6,
+  waterThick: 0.5,
+  pitch: 0,
+  pitchMap: 'mixed',
+  pitchMove: 'jump',
+  fluidPush: 0,
   shape: 'none',
   shapeText: 'HELLO',
   shapeFont: 'bold',
