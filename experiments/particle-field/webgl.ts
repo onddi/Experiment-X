@@ -611,6 +611,8 @@ void main(){
     }
   }
   float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  // Seen edge-on, a surface packs its points tight: thin them back out (K.w: 1 + facing).
+  if (K.w > .5) A0 *= max(.12, K.w - 1.);
   vec2 p = resPlace(S.xy, A);
   if (zPass == 1) {
     ivec2 c = ivec2(p / cellPx);

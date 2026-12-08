@@ -7,7 +7,7 @@ import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
 import { xframe } from './xframe.ts';
 import { GLYPH_SETS, PALETTES, PAL_GROUPS, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type GlyphSet, type Settings, type PaletteDef } from './settings.ts';
 import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, geoPoint, GEO_SPINS, solidPoint, setModel, modelClips, poseModel, hasModel, MODEL_SOLIDS, setTextSolid, textNormal } from './shapes.ts';
-import { setFractal, juliaC, splitPoint, hilbertXY, fractalHasDepth, fractalZooms, FRACTAL_ICONS } from './fractals.ts';
+import { setFractal, juliaC, splitPoint, isFractalGeo, hilbertXY, fractalHasDepth, fractalZooms, FRACTAL_ICONS } from './fractals.ts';
 import { modelFromFile, gltfModel, decodeFrames, sliceSheet, detectGrid, keyBackground, butterflySheet } from './media.ts';
 import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY_OF, ADDED, type VibeFamily, type VibeLead, type VibeDef, type Family } from './scenes.ts';
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
@@ -35,7 +35,7 @@ import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
 import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
-import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules, type ResSteer } from './gpusim.ts';
+import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules, type ResSteer, type ResParam } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -273,7 +273,7 @@ function resLookWhy() {
   if (!glr || !glOnly) return 'no gl';
   // Drawn on the CPU from a sample (resSample): the crowd stays put.
   if (SCENE_STYLES.has(S.render)) return 'sample';
-  if (resSurface()) return facingOn ? 'facing' : S.colorBy in RES_COLOR || S.colorBy === 'speed' || resColK() || S.colorBy === 'image' ? '' : `colour ${S.colorBy}`;
+  if (resSurface()) return facingOn && !resParamNow ? 'facing' : S.colorBy in RES_COLOR || S.colorBy === 'speed' || resColK() || S.colorBy === 'image' ? '' : `colour ${S.colorBy}`;
   const mix = S.render === 'mixed' ? mixStyles() : [S.render];
   for (const st of mix) if (!resStyleOk(st)) return `style ${st}`;
   return '';
@@ -303,6 +303,7 @@ function resEnter() {
     G[q + 3] = rest[i];
   }
   if (!gpuSim.enter(n)) return false;
+  resGen++;
   resN = n;
   resHomesDirty = false;
   resDirty = false;
@@ -314,6 +315,8 @@ function resEnter() {
 // moving: A), particles the CPU set up whole (resPut), ones starting to fade
 // out or back (resGone), or everything (resDirty, after simSync).
 let resHomesDirty = false;
+// Counts the times the particles went to the GPU whole (its own copies start again).
+let resGen = 0;
 function resHomes() {
   if (gpuSim.resident) resHomesDirty = true;
 }
@@ -608,14 +611,17 @@ function resColK() {
 // light on a solid, a firefly's phase. Null when none is needed.
 function resExtras() {
   const col = resColK();
-  if (!col && !lightOn) return null;
-  const K = gpuSim.kRoom();
+  // A shape whose homes the GPU works out brings its light and facing (gpusim.ts extrasLit).
+  const gpuLit = !!resParamNow && resParamNow.kind === 2 && (lightOn || facingOn);
+  if (!col && !lightOn && !gpuLit) return null;
   const m = Math.min(resN, n);
+  if (gpuLit && !col) return gpuSim.extrasLit(m, false);
+  const K = gpuSim.kRoom();
   for (let i = 0, q = 0; i < m; i++, q += 4) {
     K[q] = col ? (shadeIndex(i) + 0.5) / SHADES : -1;
-    K[q + 1] = lightOn ? shadeLit[i] : 1;
+    K[q + 1] = lightOn && !gpuLit ? shadeLit[i] : 1;
   }
-  return gpuSim.extras(m);
+  return gpuLit ? gpuSim.extrasLit(m, true) : gpuSim.extras(m);
 }
 // Fireflies are in the look: their blink clocks run on the GPU (gpusim.ts steerPass).
 const ffOn = () => settings.render === 'fireflies' || (settings.render === 'mixed' && mixStyles().includes('fireflies'));
@@ -1814,7 +1820,7 @@ if (import.meta.env.DEV)
       Object.assign(A, { frames: 0, res: 0, why: {}, syncs: {} });
       return out;
     },
-    path: () => ({ n, resident: gpuSim.resident, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, look: resLook(), why: resLookWhy(), fluidGl, grid: gpuSim.fluidGrid }),
+    path: () => ({ n, resident: gpuSim.resident, homes: resParamNow ? resParamNow.kind : 0, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, look: resLook(), why: resLookWhy(), fluidGl, grid: gpuSim.fluidGrid }),
     spread: () => {
       const used = new Set<number>();
       let alive = 0;
@@ -2600,6 +2606,7 @@ function step(dt: number) {
       pile: pile ? { cell: pileCell, grain: pileGrain } : null,
       steer: resSteer(dt),
       ff: ffOn() ? { dt: Math.min(0.1, dt / 60), beat: reacting() && audio.levels.beat } : null,
+      param: resParamNow,
     });
     gpuSim.history(usesRibbons() ? ribbonSteps() : 0);
     simFrame++;
@@ -6420,6 +6427,7 @@ function paramPoint(kind: string, u: number, v: number, t: number, R: number, ou
 }
 function buildParamShape() {
   resMirror();
+  paramCpuNow();
   resHomes();
   const S = settings;
   const kind = S.shape === 'geo' ? 'geo' : S.shape === 'solid' ? 'solid' : S.shapeLive === 'ring' ? 'ring' : 'bars';
@@ -6455,8 +6463,10 @@ let paramGlide: { fx: Float32Array; fy: Float32Array; start: number; dur: number
 let settingsShapeBefore = '';
 function animateShape(now: number) {
   const S = settings;
-  if (S.shape === 'none') return;
-  resHomes();
+  if (S.shape === 'none') {
+    resParamOff();
+    return resHomes();
+  }
   // Things that change the traced shapes: the next item in a sequence, the
   // clock's seconds, a new tempo.
   if (S.shape === 'sequence') {
@@ -6492,6 +6502,8 @@ function animateShape(now: number) {
   // Curves and solids glide on their own; a traced-shape glide would fight it.
   if (ps && homeGlide) homeGlide = null;
   if (!ps || ps.u.length !== n) {
+    resParamOff();
+    resHomes();
     if (ps) {
       shapeKey = '';
       buildShape();
@@ -6501,7 +6513,6 @@ function animateShape(now: number) {
   if (ps.kind === 'bars' || ps.kind === 'ring') updateSpectrum();
   const R = (Math.min(w, h) / 2) * S.shapeSize;
   const t = shapeTime();
-  const o = [0, 0, 0, 1, 1];
   // Let go of a turned solid and it keeps spinning, slowing over a few seconds.
   if (!orbit.drag && (orbit.vy || orbit.vp)) {
     orbit.yaw += orbit.vy;
@@ -6512,9 +6523,7 @@ function animateShape(now: number) {
   }
   const light = ps.kind === 'solid' && S.solidLight > 0;
   lightOn = light;
-  if (light && shadeLit.length < n) shadeLit = new Float32Array(px.length);
   facingOn = ps.kind === 'solid' && SUBSTANCES.has(S.render) && !MODEL_SOLIDS.includes(S.shapeSolid);
-  if (facingOn && facing.length < n) facing = new Float32Array(px.length);
   const g = paramGlide;
   let e = 1;
   if (g) {
@@ -6522,6 +6531,29 @@ function animateShape(now: number) {
     e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
     if (k >= 1) paramGlide = null;
   }
+  // On the GPU (gpusim.ts homesPass): the homes, light and facing are worked
+  // out there each step, from what each particle keeps (paramSend).
+  if (gpuSim.resident && resN === n) {
+    // The CPU's copies stay the right size for anything drawn from them (a sample).
+    if (lightOn && shadeLit.length < n) shadeLit = new Float32Array(px.length).fill(1);
+    if (facingOn && facing.length < n) facing = new Float32Array(px.length).fill(1);
+    paramSend(ps, t, R);
+    resParamNow = paramGpu(ps, t, R, g ? e : 1);
+    paramCpuStale = true;
+    return;
+  }
+  resParamNow = null;
+  paramSentKey = '';
+  resHomes();
+  paramHomesCpu(ps, t, R, g, e);
+}
+// The shape's homes worked out here, as the GPU would (paramPoint for each).
+function paramHomesCpu(ps: NonNullable<typeof paramShape>, t: number, R: number, g: typeof paramGlide, e: number) {
+  const S = settings;
+  const o = [0, 0, 0, 1, 1];
+  const light = lightOn;
+  if (light && shadeLit.length < n) shadeLit = new Float32Array(px.length);
+  if (facingOn && facing.length < n) facing = new Float32Array(px.length);
   // Split: the shape as copies of itself in a triangle's corners (Fractals).
   const split = (ps.kind === 'geo' || ps.kind === 'solid') && fracSplitNow > 0.002;
   const scx = w / 2;
@@ -6545,6 +6577,145 @@ function animateShape(now: number) {
     if (light) shadeLit[i] = 1 + (o[3] - 1) * S.solidLight;
     if (facingOn) facing[i] = o[4];
   }
+}
+// --- the shape's homes on the GPU ---------------------------------------------
+// What the next GPU step works the homes out with (null: the CPU's, in A).
+let resParamNow: ResParam | null = null;
+// The CPU's hx, hy are behind the GPU's (worked out again when needed: paramCpuNow).
+let paramCpuStale = false;
+let paramSentKey = '';
+let paramSentFor: object | null = null;
+let paramP = new Float32Array(0);
+let paramQ = new Float32Array(0);
+const GEO_T: Record<string, number> = { rose: 1, lissajous: 2, wave: 3 };
+// Points that change by themselves (a fractal zooming, an animated model) are
+// sent again every frame; the rest once, when the shape is built.
+const paramMoves = (ps: NonNullable<typeof paramShape>) => (ps.kind === 'geo' ? isFractalGeo(settings.shapeGeo) : ps.kind === 'solid' && MODEL_SOLIDS.includes(settings.shapeSolid));
+function paramSend(ps: NonNullable<typeof paramShape>, t: number, R: number) {
+  const S = settings;
+  const key = `${resGen}|${gpuSim.capacity}|${n}|${S.shapeGeo}|${S.shapeSolid}|${lightOn || facingOn}|${w}x${h}|${S.shapeSize}`;
+  const moves = paramMoves(ps);
+  if (key === paramSentKey && paramSentFor === ps && !moves) return;
+  const first = paramSentFor !== ps || key !== paramSentKey;
+  paramSentKey = key;
+  paramSentFor = ps;
+  const len = n * 4;
+  if (paramP.length < len) paramP = new Float32Array(len);
+  const P = paramP;
+  let Q: Float32Array | null = null;
+  if (ps.kind === 'geo') {
+    const geoT = GEO_T[S.shapeGeo] ?? 0;
+    const asp = w / 2 / Math.max(1, R);
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      const u = ps.u[i], v = ps.v[i];
+      if (geoT) (P[q] = 0), (P[q + 1] = 0);
+      else {
+        const [x, y] = geoPoint(S.shapeGeo, u, v, t, asp, n);
+        P[q] = x;
+        P[q + 1] = y;
+      }
+      P[q + 2] = u;
+      P[q + 3] = v;
+    }
+  } else if (ps.kind === 'solid') {
+    const nrm = lightOn || facingOn;
+    if (nrm) {
+      if (paramQ.length < len) paramQ = new Float32Array(len);
+      Q = paramQ;
+    }
+    const txt = S.shapeSolid === 'text3d';
+    const e = 0.004;
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      const u = ps.u[i], v = ps.v[i];
+      const [x0, y0, z0] = solidPoint(S.shapeSolid, u, v);
+      P[q] = x0;
+      P[q + 1] = y0;
+      P[q + 2] = z0;
+      P[q + 3] = 0;
+      if (!Q) continue;
+      let nx: number, ny: number, nz: number;
+      if (txt) [nx, ny, nz] = textNormal(u);
+      else {
+        const [ax, ay, az] = solidPoint(S.shapeSolid, (u + e) % 1, v);
+        const [bx, by, bz] = solidPoint(S.shapeSolid, u, Math.min(1, v + e));
+        const ux = ax - x0, uy = ay - y0, uz = az - z0, vx2 = bx - x0, vy2 = by - y0, vz2 = bz - z0;
+        nx = uy * vz2 - uz * vy2;
+        ny = uz * vx2 - ux * vz2;
+        nz = ux * vy2 - uy * vx2;
+      }
+      const l = Math.hypot(nx, ny, nz);
+      if (l < 1e-9) Q[q] = Q[q + 1] = Q[q + 2] = Q[q + 3] = 0;
+      else {
+        Q[q] = nx / l;
+        Q[q + 1] = ny / l;
+        Q[q + 2] = nz / l;
+        Q[q + 3] = 1;
+      }
+    }
+  } else {
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      P[q] = ps.u[i];
+      P[q + 1] = ps.v[i];
+      P[q + 2] = P[q + 3] = 0;
+    }
+  }
+  // Where each glides from: the homes it had when the shape was built.
+  let F: Float32Array | null = null;
+  const gl0 = paramGlide;
+  if (first && gl0) {
+    F = new Float32Array(len);
+    const m = Math.min(n, gl0.fx.length);
+    for (let i = 0, q = 0; i < m; i++, q += 4) {
+      F[q] = gl0.fx[i];
+      F[q + 1] = gl0.fy[i];
+    }
+  }
+  gpuSim.paramSet(n, P.subarray(0, len), Q ? Q.subarray(0, len) : null, F);
+}
+function paramGpu(ps: NonNullable<typeof paramShape>, t: number, R: number, glide: number): ResParam {
+  const S = settings;
+  const kind = ps.kind === 'geo' ? 1 : ps.kind === 'solid' ? 2 : ps.kind === 'bars' ? 3 : 4;
+  const geoT = ps.kind === 'geo' ? GEO_T[S.shapeGeo] ?? 0 : 0;
+  const asp = w / 2 / Math.max(1, R);
+  const spin = ps.kind === 'geo' && GEO_SPINS(S.shapeGeo) && S.shapeSpin > 0 ? shapeT * S.shapeSpin * 0.6 : 0;
+  const yaw = (S.shapeSpin > 0 ? shapeT * (0.15 + S.shapeSpin * 0.9) : 0) + (S.shapeFacing * Math.PI) / 180 + orbit.yaw + (tilt.on ? tilt.x * 0.9 : 0);
+  const pitch = 0.45 + (S.shapeSpin > 0 ? 0.2 * Math.sin(t * 0.3) : 0) + (S.shapeTilt * Math.PI) / 180 + orbit.pitch + (tilt.on ? tilt.y * 0.6 : 0);
+  const split = (ps.kind === 'geo' || ps.kind === 'solid') && fracSplitNow > 0.002 ? fracSplitNow : 0;
+  const lay = S.specLayout === 'line' ? 0 : S.specLayout === 'centre' ? 1 : S.specLayout === 'floor' ? 2 : 3;
+  return {
+    kind,
+    geoT,
+    c: [w / 2, h / 2],
+    R,
+    spin,
+    time: t,
+    span: Math.min(1.6, asp * 0.95),
+    yaw,
+    pitch,
+    light: lightOn ? S.solidLight : 0,
+    facing: facingOn,
+    glide,
+    split,
+    spec: kind >= 3 ? { n: specN(), lay, peaks: !!S.specPeaks, cap: SPEC_CAP, gap: S.specGap, w, spin: shapeT * S.shapeSpin * 0.4, lv: spec, peak: specPeak } : undefined,
+  };
+}
+function resParamOff() {
+  if (resParamNow) paramCpuNow();
+  resParamNow = null;
+}
+// Bring the CPU's homes up to the GPU's (when something on the CPU needs them).
+function paramCpuNow() {
+  const ps = paramShape;
+  if (!paramCpuStale || !ps || ps.u.length !== n) return;
+  paramCpuStale = false;
+  const R = (Math.min(w, h) / 2) * settings.shapeSize;
+  const g = paramGlide;
+  let e = 1;
+  if (g) {
+    const k = Math.min(1, (performance.now() - g.start) / g.dur);
+    e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+  }
+  paramHomesCpu(ps, shapeTime(), R, g, e);
 }
 let seqBars = 0;
 let seqAt = 0;

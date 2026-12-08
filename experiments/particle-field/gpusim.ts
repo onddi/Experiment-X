@@ -163,6 +163,8 @@ export type ResStep = {
   steer?: ResSteer | null;
   /** Fireflies: each one's blink clock, nudged toward the crowd's (fireflyStep). */
   ff?: { dt: number; beat: boolean } | null;
+  /** The moving shape's homes, worked out here (main.ts animateShape). */
+  param?: ResParam | null;
 };
 /**
  * Steering looks: 1 slime, 2 rival slimes, 3 mycelium, 4 ants, 5 termites.
@@ -170,6 +172,32 @@ export type ResStep = {
  * in rgb; mycelium the threads in r; ants home and food scents in r, g;
  * termites the grains in r), gw × gh cells of c px.
  */
+/**
+ * The shape's homes worked out on the GPU each step (main.ts paramPoint): kind
+ * 1 a curve (P: x, y at rest, and u, v), 2 a solid (P: its point, Q: its
+ * normal, w 1 when there is one), 3 spectrum bars, 4 a spectrum ring (P: u, v).
+ * F: where each home glides from. Those with A.w ≥ 16 (face sparks) keep theirs.
+ */
+export type ResParam = {
+  kind: number;
+  /** Curves that move by themselves: 1 rose, 2 Lissajous, 3 wave (else 0). */
+  geoT: number;
+  c: [number, number];
+  R: number;
+  spin: number;
+  time: number;
+  span: number;
+  yaw: number;
+  pitch: number;
+  /** Light on a solid (0: none), and whether its facing is wanted. */
+  light: number;
+  facing: boolean;
+  /** Glide: 0..1 of the way from F (1: there). */
+  glide: number;
+  /** Split into copies (Fractals), its level (0: one). */
+  split: number;
+  spec?: { n: number; lay: number; peaks: boolean; cap: number; gap: number; w: number; spin: number; lv: Float32Array; peak: Float32Array };
+};
 export type ResSteer = { mode: number; trail: Float32Array; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
 /** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
 export type SimWrite = '' | 'gone' | 'gl' | 'tone' | 'move';
@@ -1089,6 +1117,141 @@ precision highp float;
 in vec4 c;
 out vec4 o;
 void main(){ o = c; }`;
+// The moving shapes' homes (main.ts paramPoint, splitPoint, the glide), into
+// A (x, y, depth; its flags kept), and the light on each and how much it faces
+// you into L.
+const SPEC_N = 96;
+const HOMES_FS = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) out vec4 o;
+layout(location = 1) out vec4 oL;
+uniform sampler2D uA, uP, uQ, uF;
+uniform int uSide, uN, uKind, uGeoT, uFacing, uSpecN, uLay, uPeaks;
+uniform float uR, uSpin, uTime, uSpan, uYaw, uPitch, uLight, uGlide, uSplit, uCap, uGap, uW, uRingSpin;
+uniform vec2 uC;
+uniform float uSpec[${SPEC_N}], uPeak[${SPEC_N}];
+const float TAU = 6.28318531;
+vec3 home(int i, vec4 P, vec4 Q, out vec2 lit){
+  lit = vec2(1.);
+  vec2 q = vec2(0.);
+  float z = -1.;
+  if (uKind == 1) {
+    q = P.xy;
+    float u = P.z, wob = (P.w - .5) * .05;
+    if (uGeoT == 1) { float a = u * TAU, r = cos(4. * a) * (.9 + .1 * sin(uTime * 1.3)) + wob; q = vec2(cos(a), sin(a)) * r; }
+    else if (uGeoT == 2) { float t = u * TAU; q = vec2(sin(3. * t + uTime * .4), sin(2. * t) * .8) * (1. + wob); }
+    else if (uGeoT == 3) q = vec2((u * 2. - 1.) * uSpan, sin(u * TAU * 2. + uTime * 2.) * .35 + wob * 2.);
+    if (uSpin != 0.) { float c = cos(uSpin), s = sin(uSpin); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c); }
+    q *= uR;
+  } else if (uKind == 2) {
+    float cy = cos(uYaw), sy = sin(uYaw), cp = cos(uPitch), sp = sin(uPitch);
+    float x1 = P.x * cy + P.z * sy, z1 = -P.x * sy + P.z * cy;
+    float y2 = P.y * cp - z1 * sp, z2 = P.y * sp + z1 * cp;
+    float ps = 2.6 / (2.6 + z2);
+    q = vec2(x1, y2) * uR * ps;
+    z = clamp((1. - z2) / 2., 0., 1.);
+    if (Q.w > .5) {
+      // Shaded by its facing, against a light from the upper left front.
+      float n1x = Q.x * cy + Q.z * sy, n1z = -Q.x * sy + Q.z * cy;
+      float n2y = Q.y * cp - n1z * sp, n2z = Q.y * sp + n1z * cp;
+      bool back = n2z > 0.;
+      float d = (n1x * -.45 + n2y * -.55 + n2z * -.7) * (back ? -1. : 1.), lam = max(0., d);
+      float l = (.04 + .96 * pow(lam, 1.4) + .6 * pow(lam, 24.)) * (back ? .15 : 1.);
+      lit = vec2(1. + (l - 1.) * uLight, abs(n2z));
+    } else lit = vec2(1. + (Q.w < -.5 ? 0. : 0.), 1.);
+  } else {
+    // The spectrum, as bars or a ring.
+    int N = uSpecN;
+    float u = P.x, v = P.y;
+    bool cap = uPeaks == 1 && v >= uCap;
+    float vv = cap ? (v - uCap) / (1. - uCap) : uPeaks == 1 ? v / uCap : v;
+    if (uKind == 3) {
+      float jit = fract(v * 7919.) - .5, fill = 1. - uGap;
+      float W = min(uW * .92, uR * 3.2);
+      if (uLay == 0) {
+        float fb = min(float(N) - 1.001, max(0., u * float(N) - .5));
+        int b0 = int(fb);
+        float k = fb - float(b0);
+        float lv = cap ? mix(uPeak[b0], uPeak[b0 + 1], k) : mix(uSpec[b0], uSpec[b0 + 1], k);
+        float base = uR * .7;
+        return vec3(uC + vec2(-W / 2. + u * W, base - (.02 + lv * .98) * uR * 1.5 + jit * (cap ? 2. : 3. + uGap * 6.) - (cap ? 10. : 0.)), -1.);
+      }
+      int b;
+      float x;
+      if (uLay == 1) {
+        float side = u < .5 ? -1. : 1.;
+        b = min(N - 1, int(abs(u - .5) * 2. * float(N)));
+        float bw = min(uW * .46, uR * 1.6) / float(N);
+        x = side * (float(b) + .5 + jit * fill) * bw;
+      } else {
+        b = min(N - 1, int(u * float(N)));
+        x = -W / 2. + (float(b) + .5 + jit * fill) * (W / float(N));
+      }
+      float lv = cap ? uPeak[b] : uSpec[b];
+      float y;
+      if (uLay == 2) {
+        float base = uR * .9, hgt = (.03 + lv * .97) * uR * 1.8;
+        y = cap ? base - hgt - 6. - vv * 3. : base - vv * hgt;
+      } else {
+        float hgt = (.03 + lv * .97) * uR * .9;
+        y = cap ? (vv < .5 ? -1. : 1.) * (hgt + 6. + mod(vv, .5) * 6.) : (vv * 2. - 1.) * hgt;
+      }
+      return vec3(uC + vec2(x, y), -1.);
+    }
+    int slots = N * 2;
+    int slot = min(slots - 1, int(u * float(slots)));
+    int b = slot < N ? N - 1 - slot : slot - N;
+    float fr = u * float(slots) - float(slot);
+    float a = ((float(slot) + .5 + (fr - .5) * (1. - uGap)) / float(slots)) * TAU + uRingSpin - 1.57079633;
+    float r = cap ? uR * (.54 + uPeak[b] * .5) + 5. + vv * 3. : uR * (.5 + vv * (.04 + uSpec[b] * .5));
+    return vec3(uC + vec2(cos(a), sin(a)) * r, -1.);
+  }
+  if (uSplit > .002) {
+    // Split (Fractals): copies in a triangle's corners, a level at a time.
+    int k = i;
+    vec2 off = vec2(0.);
+    float s = 1.;
+    float whole = floor(uSplit), f = uSplit - whole;
+    for (int d = 0; d < 12; d++) {
+      if (float(d) > whole) break;
+      int j = k % 3;
+      k /= 3;
+      float stp = float(d) < whole ? 1. : f;
+      if (stp <= 0.) break;
+      float an = -1.57079633 + float(j) * TAU / 3.;
+      off += vec2(cos(an), sin(an)) * uR * s * .5 * stp;
+      s *= 1. - .5 * stp;
+    }
+    q = off + q * s;
+  }
+  return vec3(uC + q, z);
+}
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int i = ip.y * uSide + ip.x;
+  vec4 A = texelFetch(uA, ip, 0);
+  o = A; oL = vec4(1.);
+  if (i >= uN || A.w >= 15.5) return;
+  vec2 lit;
+  vec3 h = home(i, texelFetch(uP, ip, 0), texelFetch(uQ, ip, 0), lit);
+  vec2 f = texelFetch(uF, ip, 0).xy;
+  if (uGlide < 1.) h.xy = f + (h.xy - f) * uGlide;
+  o = vec4(h.xy, h.z >= 0. ? h.z : A.z, A.w);
+  // As the drawing's extras (webgl.ts rK): no colour of its own, the light,
+  // and 1 + how much it faces you when that is wanted.
+  oL = vec4(-1., lit.x, 0., uFacing == 1 ? 1. + lit.y : 0.);
+}`;
+// The CPU's colours (K.x) with the light and facing worked out here.
+const KMIX_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uK, uL;
+out vec4 o;
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  vec4 L = texelFetch(uL, ip, 0);
+  o = vec4(texelFetch(uK, ip, 0).x, L.yzw);
+}`;
 // A copy of one texture into another's place.
 const COPY_FS = `#version 300 es
 precision highp float;
@@ -1869,6 +2032,8 @@ export class GpuSim {
     const side = this.side;
     const rows = Math.ceil(n / side);
     if (R.steer || R.ff) this.steerPass(n, R);
+    if (R.param) this.homesPass(n, R.param);
+    else this.litOn = false;
     const a = this.rCur;
     const b = 1 - a;
     gl.activeTexture(gl.TEXTURE0);
@@ -2651,6 +2816,111 @@ export class GpuSim {
     this.readStart('ff', this.ffT.f, 1, 256, 1);
   }
 
+  // --- the moving shapes' homes --------------------------------------------
+  private pT: WebGLTexture[] = [];
+  private pSide = 0;
+  private hA: WebGLTexture | null = null;
+  private hAFbo: WebGLFramebuffer | null = null;
+  private aFbo: WebGLFramebuffer | null = null;
+  private litT: WebGLTexture | null = null;
+  private litOn = false;
+  /** The light on each particle and how much it faces you (x, y), when a shape works them out here. */
+  litTex() {
+    return this.litOn && this.litT ? this.litT : null;
+  }
+  /** The moving shape's data (ResParam): P, Q and F, n particles each; only those given are sent. */
+  paramSet(n: number, P: Float32Array | null, Q: Float32Array | null, F: Float32Array | null) {
+    if (!this.resident || !this.gl) return;
+    const gl = this.gl;
+    const done = this.state();
+    const s = this.side;
+    if (this.pSide !== s || !this.pT.length) {
+      for (const t of this.pT) gl.deleteTexture(t);
+      this.pT = [this.mkTex(s), this.mkTex(s), this.mkTex(s)];
+      this.pSide = s;
+    }
+    const rows = Math.ceil(n / s);
+    [P, Q, F].forEach((a, k) => {
+      if (!a) return;
+      const len = rows * s * 4;
+      const buf = a.length >= len ? a : (() => { const b = new Float32Array(len); b.set(a.subarray(0, Math.min(a.length, len))); return b; })();
+      this.upload(this.pT[k], buf, 0, s, rows);
+    });
+    done();
+  }
+  private homesPass(n: number, H: ResParam) {
+    const gl = this.gl!;
+    if (this.pSide !== this.side || !this.pT.length) return;
+    const s = this.side;
+    if (!this.hA || this.litOn === undefined || this.hASide !== s) {
+      if (this.hA) (gl.deleteTexture(this.hA), gl.deleteTexture(this.litT), gl.deleteFramebuffer(this.hAFbo), gl.deleteFramebuffer(this.aFbo));
+      this.hA = this.mkTex(s);
+      this.litT = this.mkTex(s);
+      this.hAFbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.hAFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.hA, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.litT, 0);
+      this.aFbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.aFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texA, 0);
+      this.hASide = s;
+    }
+    const U = this.use('homes', VS, HOMES_FS);
+    if (!U) return;
+    [this.texA, this.pT[0], this.pT[1], this.pT[2]].forEach((t, u) => {
+      gl.activeTexture(gl.TEXTURE0 + u);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+    });
+    gl.uniform1i(U('uA'), 0);
+    gl.uniform1i(U('uP'), 1);
+    gl.uniform1i(U('uQ'), 2);
+    gl.uniform1i(U('uF'), 3);
+    gl.uniform1i(U('uSide'), s);
+    gl.uniform1i(U('uN'), n);
+    gl.uniform1i(U('uKind'), H.kind);
+    gl.uniform1i(U('uGeoT'), H.geoT);
+    gl.uniform2f(U('uC'), H.c[0], H.c[1]);
+    gl.uniform1f(U('uR'), H.R);
+    gl.uniform1f(U('uSpin'), H.spin);
+    gl.uniform1f(U('uTime'), H.time);
+    gl.uniform1f(U('uSpan'), H.span);
+    gl.uniform1f(U('uYaw'), H.yaw);
+    gl.uniform1f(U('uPitch'), H.pitch);
+    gl.uniform1f(U('uLight'), H.light);
+    gl.uniform1i(U('uFacing'), H.facing ? 1 : 0);
+    gl.uniform1f(U('uGlide'), H.glide);
+    gl.uniform1f(U('uSplit'), H.split);
+    const sp = H.spec;
+    if (sp) {
+      gl.uniform1i(U('uSpecN'), Math.min(SPEC_N, sp.n));
+      gl.uniform1i(U('uLay'), sp.lay);
+      gl.uniform1i(U('uPeaks'), sp.peaks ? 1 : 0);
+      gl.uniform1f(U('uCap'), sp.cap);
+      gl.uniform1f(U('uGap'), sp.gap);
+      gl.uniform1f(U('uW'), sp.w);
+      gl.uniform1f(U('uRingSpin'), sp.spin);
+      gl.uniform1fv(U('uSpec[0]'), sp.lv.subarray(0, SPEC_N));
+      gl.uniform1fv(U('uPeak[0]'), sp.peak.subarray(0, SPEC_N));
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.hAFbo);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.viewport(0, 0, s, Math.ceil(n / s));
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    // Back into A (the CPU's own changes to it go on top, as before).
+    const C = this.use('copy', VS, COPY_FS);
+    if (C) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.hA);
+      gl.uniform1i(C('uS'), 0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.aFbo);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    this.litOn = H.kind === 2 && (H.light > 0 || H.facing);
+  }
+  private hASide = 0;
+
   // --- piles ----------------------------------------------------------------
   private pileT: { f: WebGLFramebuffer; ts: WebGLTexture[]; w: number; h: number } | null = null;
   private pileTex(w: number, clear: boolean) {
@@ -2855,6 +3125,43 @@ export class GpuSim {
     this.upload(this.texK!, this.K, 5, side, Math.ceil(n / side));
     done();
     return this.texK;
+  }
+  private kMix: { f: WebGLFramebuffer; t: WebGLTexture; side: number } | null = null;
+  /**
+   * The drawing's extras when a shape's light and facing come from the homes
+   * pass: those alone (cpu false), or with the CPU's colours in K (sent here).
+   */
+  extrasLit(n: number, cpu: boolean) {
+    if (!this.litOn || !this.litT) return cpu ? this.extras(n) : null;
+    if (!cpu) return this.litT;
+    const K = this.extras(n);
+    if (!K) return this.litT;
+    const gl = this.gl!;
+    const s = this.side;
+    if (!this.kMix || this.kMix.side !== s) {
+      if (this.kMix) (gl.deleteTexture(this.kMix.t), gl.deleteFramebuffer(this.kMix.f));
+      const t = this.mkTex(s);
+      const f = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      this.kMix = { f, t, side: s };
+    }
+    const done = this.state();
+    const U = this.use('kmix', VS, KMIX_FS);
+    if (U) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, K);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, this.litT);
+      gl.uniform1i(U('uK'), 0);
+      gl.uniform1i(U('uL'), 1);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.kMix.f);
+      gl.viewport(0, 0, s, Math.ceil(n / s));
+      gl.bindVertexArray(this.quad);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    done();
+    return this.kMix.t;
   }
   /** Room in K for the resident textures. */
   kRoom() {
