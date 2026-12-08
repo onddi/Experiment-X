@@ -100,10 +100,13 @@ const animWrote: Record<string, number> = {};
 // Arrange's "Shape only" swaps heavy settings for light ones while it is on;
 // what they were is kept here, and saving or snapshots see those values.
 let liteHold: Record<string, unknown> | null = null;
+// Counts scene loads, so "still the same scene" holds across your own scenes
+// too (they have no library name to compare).
+let sceneGen = 0;
 function withBases<T extends object>(o: T): T {
   const keys = Object.keys(animBase);
   if (!keys.length && !liteHold) return o;
-  const c = { ...o, ...(liteHold && lastSceneName === liteScene ? liteHold : {}) } as Record<string, unknown>;
+  const c = { ...o, ...(liteHold && sceneGen === liteScene ? liteHold : {}) } as Record<string, unknown>;
   for (const k of keys) if (typeof c[k] === 'number' && Math.abs((c[k] as number) - animWrote[k]) < 1e-9) c[k] = animBase[k];
   return c as T;
 }
@@ -7218,7 +7221,8 @@ function cellEmpty(cv: HTMLCanvasElement) {
   return true;
 }
 function spriteTinted(f: number, k: number) {
-  const key = `${f}:${k}`;
+  // Keyed by the colour itself: the shade at k changes with the palette.
+  const key = `${f}:${shades[k]}`;
   let c = spriteTints.get(key);
   if (c) return c;
   const src = spriteGrey[f];
@@ -11119,6 +11123,7 @@ class FieldLayer {
   frame: HTMLIFrameElement | null = null;
   sent = '';
   sig = '';
+  sigSaved = '';
   music = false;
   constructor(readonly role: LayerRole) {}
   get k() {
@@ -11149,9 +11154,11 @@ class FieldLayer {
         this.music = false;
       }
     }
-    const sig = `${this.scene}|${S[this.k.opacity]}|${S[this.k.blend]}|${this.saved.length}`;
-    if (sig === this.sig) return;
+    // The saved layer is compared whole: scenes can differ in one word.
+    const sig = `${this.scene}|${S[this.k.opacity]}|${S[this.k.blend]}`;
+    if (sig === this.sig && this.saved === this.sigSaved) return;
     this.sig = sig;
+    this.sigSaved = this.saved;
     if (!this.scene) {
       if (this.frame && layerEditing === this) layerEdit(this, false);
       this.frame?.remove();
@@ -11183,7 +11190,9 @@ class FieldLayer {
     else for (const c of document.querySelectorAll<HTMLElement>('#c, canvas.gl-layer')) c.style.mixBlendMode = S.botBlend;
     // A saved scene brings the layer as it was edited; else the scene itself.
     const saved = this.saved;
-    const want = saved ? `${this.scene}#${saved.length}:${saved.slice(-24)}` : this.scene;
+    // Named by all of what was saved: two scenes' layers can differ in one
+    // word (a palette) and still be the same length and end the same.
+    const want = saved ? `${this.scene}#${saved.length}:${textHash(saved)}` : this.scene;
     if (this.sent !== want && this.frame.contentWindow) {
       let p: Partial<Settings> | null = null;
       try {
@@ -11198,6 +11207,12 @@ class FieldLayer {
       }
     }
   }
+}
+// A short fingerprint of a long text (FNV-1a).
+function textHash(t: string) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
 }
 const LAYERS_ON: FieldLayer[] = [new FieldLayer('top'), new FieldLayer('bottom')];
 let layerEditing: FieldLayer | null = null;
@@ -13796,6 +13811,22 @@ function apply(p: Partial<Settings>, keepAudio = true, opts: { now?: boolean; mo
   rememberScene();
   p = fitToScreen(upgradeShape(p));
   qualityRetry();
+  sceneGen++;
+  // What the last scene animated goes back to its knob value before the new
+  // scene is worked out (so what carries over is the knob value, not a moving
+  // one), and the animation forgets it: otherwise a new scene that happens to
+  // set the value the animation wrote last gets the old scene's value back.
+  // The moving values stay on screen, so the morph still starts from them.
+  const shown: Record<string, number> = {};
+  const S0 = settings as unknown as Record<string, number>;
+  for (const k of Object.keys(animBase)) {
+    if (Math.abs(S0[k] - animWrote[k]) < 1e-9) {
+      shown[k] = S0[k];
+      S0[k] = animBase[k];
+    }
+    delete animBase[k];
+    delete animWrote[k];
+  }
   // The scene playing until now: what it switched on goes when it does.
   const prev = currentMine?.settings ?? PRESETS.find(([n]) => n === lastSceneName)?.[1] ?? null;
   lastSceneName = '';
@@ -13806,6 +13837,7 @@ function apply(p: Partial<Settings>, keepAudio = true, opts: { now?: boolean; mo
   const target = blank ? blankTarget() : sceneTarget(p, keepAudio, prev);
   // The scene's own knobs (your saved scenes bring theirs).
   if (!(typeof p.knobsScene === 'string' && p.knobsScene)) target.knobsScene = sceneKnobs(target).join(',');
+  Object.assign(settings, shown);
   sceneBase = target;
   if (settings.beatSnap && reacting() && !opts.now) {
     pendingLook = { target, since: performance.now() };
@@ -24466,6 +24498,7 @@ function shuffle() {
     }
   }
   lastSceneName = '';
+  sceneGen++;
   if (currentMine) {
     currentMine = null;
     redrawMine();
@@ -26530,7 +26563,7 @@ let arrangeEl: HTMLElement | null = null;
 const LITE_KEY = 'pf-arrange-lite';
 const LITE: Partial<Settings> = { trail: 0, glow: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0, audioTunnel: 0, audioKaleido: 0 };
 const HEAVY_STYLES = new Set(['ribbons', 'threads', 'lightning', 'halftone', 'bigpixels', 'mixed', 'ink', 'flare', 'neon', 'bokeh', 'bubbles', 'glow', 'embers', 'hair', 'links', 'comets', 'liquid', 'cells', 'contours', 'smoke', 'glass', 'sand', 'lava', 'terrain', 'caustics', 'aurora', 'marbling', 'rain', 'slime', 'rivals', 'mycelium', 'ants', 'termites', 'colonise', 'lenia', 'turing', 'ferro', 'frost', 'flames', 'stained', 'lowpoly', 'fieldlines', 'sketch', 'fireflies', 'brush']);
-let liteScene = '';
+let liteScene = -1;
 // Outline: while arranging, skip the simulation and draw only the shape's
 // spots (a light dotted outline), so dragging stays snappy on phones.
 let outlineOnly = false;
@@ -26569,14 +26602,14 @@ function setLite(on: boolean) {
       liteHold[k] = S[k];
       S[k] = v;
     }
-    liteScene = lastSceneName;
+    liteScene = sceneGen;
     changed(new Set(Object.keys(liteHold) as (keyof Settings)[]));
   } else if (!on && liteHold) {
     const hold = liteHold;
     liteHold = null;
     // Put back only what nothing else changed meanwhile (same scene, still the light value).
     const light: Record<string, unknown> = { ...LITE, render: 'dots', count: 2000 };
-    const back = Object.keys(hold).filter((k) => lastSceneName === liteScene && S[k] === light[k]);
+    const back = Object.keys(hold).filter((k) => sceneGen === liteScene && S[k] === light[k]);
     for (const k of back) S[k] = hold[k];
     changed(new Set(back as (keyof Settings)[]));
   }
