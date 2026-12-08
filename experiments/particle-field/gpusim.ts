@@ -147,7 +147,23 @@ export type ResStep = {
   stoneM: number;
   /** Flocking and personal space (no hunters), worked out on the GPU. */
   swarm: ResSwarm | null;
+  /** Which happenings to report (see events()): 1 hits, 2 ends of life, 4 sounds. */
+  evOn?: number;
+  /** The crowd's mean speed (see meanSpeed()), for how loud a brush is. */
+  meanV?: number;
+  /** A sound where they wrap round the edge. */
+  sndEdge?: boolean;
+  /** Face sparks' drift and jitter. */
+  fx?: [number, number, number];
+  /** Hunters: each one's prey (a particle's number) and how hard prey flee (1, or 8 on a catch). */
+  hunt?: { prey: number[]; boom: number[]; see: number; cruise: number; eat: boolean } | null;
+  /** Piles on the floor: each column's cell and a grain's height. */
+  pile?: { cell: number; grain: number } | null;
 };
+/** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
+export type SimWrite = '' | 'gone' | 'gl' | 'tone' | 'move';
+/** Something that happened to a particle (see ResStep.evOn). */
+export type SimEvent = { i: number; kind: number; k: number; x: number; y: number; vx: number; vy: number; nx: number; ny: number };
 /** The swarm's settings: as swarmForces() uses them. */
 export type ResSwarm = { range: number; cols: number; rows: number; fl: number; sp: number; fr: number; sd: number; align: number; coh: number; sep: number; pair?: PairRules | null };
 /** Particle life and water (main.ts pairRules()): life's strength, kinds, reach and 6 × 6 rules; water's strength, reach and thickness. */
@@ -163,7 +179,9 @@ export const WATER_REST = 1.6;
 export const WATER_K = 0.2;
 export const WATER_KN = 0.6;
 /** Most stones a resident step can take. */
-export const RES_MAX_STONES = 128;
+export const RES_MAX_STONES = 1024;
+/** Most hunters (main.ts PRED_MAX). */
+export const HUNT_MAX = 6;
 /** A resting particle that stayed put comes back with this speed (it's really 0). */
 export const SIM_STAYED = 1e30;
 
@@ -197,6 +215,7 @@ uniform vec4 uSw[${SIM_MAX_SWEEP}]; uniform float uSwR[${SIM_MAX_SWEEP}]; unifor
 uniform vec4 uPull[${SIM_MAX_PULL}]; uniform int uNPull;
 uniform float uRestHold, uLife;
 uniform int uSwallow, uCoast;
+uniform int uHuntN; // hunters (resident): their pushes come in B too
 uniform vec2 uScope[${SCOPE_PTS}]; uniform float uScopeK; uniform vec4 uCh;
 // Show the instruments' experimental ones (see SimForces.exp).
 uniform vec4 uPk[${EXP_MAX}], uSp[${EXP_MAX}], uPath, uExp; uniform int uPkN, uSpN; uniform float uEq[${EXP_MAX}];
@@ -303,7 +322,7 @@ bool simMove(int i, inout vec2 p, inout vec2 v, vec4 A, vec4 B, inout uint st, i
     if (uTick != 0.) { float c = cos(uTick), s = sin(uTick); f = vec2(f.x * c - f.y * s, f.x * s + f.y * c); }
     if (uFlowT != 2) a += (f * uFlow * .9 - v) * .06; else a += f * uFlow * .05;
   }
-  if (uSwarm == 1) a += B.xy;
+  if (uSwarm == 1 || uHuntN > 0) a += B.xy;
   vec2 c = uView * .5;
   if (uPitK > 0.) {
     float e = pitchAt(pitchPos(i, p)) * uPitK;
@@ -517,7 +536,24 @@ void main(){
 // the edges: the CPU step's per-particle work, in its order.
 layout(location = 1) out vec4 o1;
 layout(location = 2) out vec4 o2;
+// What happened to it this step, for the CPU (sounds, bursts of children):
+// kind (0 nothing, 1 hit a wall or obstacle, 2 end of life, 3 a child's end,
+// 4 a child left the screen, 5 brushed an edge or obstacle), how hard, normal.
+layout(location = 3) out vec4 o3;
 uniform sampler2D uC, uG;
+uniform int uEvOn; // 1 hits, 2 ends of life, 4 sounds
+uniform float uMeanV; // the crowd's mean speed (for how loud a brush is)
+uniform int uSndEdge; // a sound where they wrap round the edge
+uniform vec2 uFxA; uniform float uFxJit; // face sparks' drift
+// Hunters: the first uHuntN particles; each chases its prey (x: its number, y: on a catch, how hard prey flee).
+uniform int uHuntEat;
+uniform vec4 uHunt[${HUNT_MAX}];
+uniform float uHuntSee, uHuntCruise;
+// Piles: grains at rest per floor column (a frame old), each column's cell and a grain's height.
+uniform int uPile, uPileN;
+uniform sampler2D uPileT;
+uniform float uPileCell, uPileGrain;
+void ev(float kind, float k, vec2 nn){ if (o3.x == 0. || kind == 1. || kind > 1.5 && kind < 4.5) o3 = vec4(kind, k, nn); }
 uniform int uEdge, uLifeOn, uEmit, uEmitOut, uEnter;
 uniform float uRenewP, uFadeIn, uFadeOut, uEmitR, uEmitAng, uCamA;
 uniform vec2 uEmitP; // chance of being born: waiting, or (more births than waiting) alive
@@ -526,6 +562,11 @@ uniform vec3 uLaunch; // speed, direction, spread (radians)
 uniform vec3 uPtrAt; // x, y, on (for the pointer emitter)
 uniform int uHitW, uHitDo; // walls: 0 none, 1 floor, 2 box, 3 bowl; 0 bounce, 1 slide, 2 stick
 uniform float uFloorY, uBowlD, uHitFric, uHitBounce;
+float pileTop(int c){
+  c = clamp(c, 0, uPileN - 1);
+  float u = ((float(c) + .5) * uPileCell) / uView.x * 2. - 1.;
+  return uFloorY - uBowlD * u * u - texelFetch(uPileT, ivec2(c, 0), 0).x * uPileGrain;
+}
 uniform sampler2D uOb, uSt; // obstacle field (distance, normal); stones (x, y, r)
 uniform int uObOn, uHitOb, uNSt;
 uniform float uObCell, uObM, uObF, uObIn, uStM;
@@ -533,7 +574,7 @@ uniform float uObCell, uObM, uObF, uObIn, uStM;
 float hitResp(inout vec2 v, vec2 nn, inout float rest){
   float vn = dot(v, nn);
   if (vn >= 0.) return 0.;
-  if (uHitDo == 2) { v = vec2(0.); rest = 1.; return -vn; }
+  if (uHitDo >= 2) { v = vec2(0.); rest = 1.; return -vn; } // stick, or a pile's floor
   vec2 tv = v - vn * nn;
   float keep = 1. - uHitFric * (uHitDo == 1 ? .3 : 1.);
   float b = uHitDo == 0 ? uHitBounce : 0.;
@@ -603,24 +644,42 @@ void main(){
   vec4 A = texelFetch(uA, ip, 0);
   vec4 C = texelFetch(uC, ip, 0);
   G = texelFetch(uG, ip, 0);
-  o = S; o1 = C; o2 = G;
+  o = S; o1 = C; o2 = G; o3 = vec4(0.);
   int i = ip.y * uSide + ip.x;
   uint st = pcg(uint(i)) ^ (uFrame * 2654435761u);
   vec2 p = S.xy, v = S.zw;
   bool dead = G.z > .5;
+  // Flags from the CPU (A.w): a child (1, 2; 3 an old one on its way out) or a face spark (16).
+  int kid = int(A.w) & 15;
+  bool spark = int(A.w) >= 16;
+  if ((kid > 0 || spark) && !dead) {
+    // Children and sparks: a short life, then they wait for the CPU to send them out again.
+    C.x += uDt;
+    if (C.x >= C.y) {
+      G.z = 1.; G.w = 0.;
+      if (kid > 0 && (uEvOn & 2) != 0) ev(3., float(kid), v);
+      o = vec4(p, v); o1 = C; o2 = G;
+      return;
+    }
+    if (spark) v += uFxA + (vec2(rnd(st), rnd(st)) - .5) * uFxJit;
+  }
   // The emitter: waiting ones first, then (more births than waiting) the
   // living, by chance at the CPU's count.
-  if (uEmit > 0 && rnd(st) < (dead ? uEmitP.x : uEmitP.y)) { emitAt(p, v, C, st); dead = false; G.z = 0.; }
+  if (kid == 0 && !spark && uEmit > 0 && rnd(st) < (dead ? uEmitP.x : uEmitP.y)) { emitAt(p, v, C, st); dead = false; G.z = 0.; }
   if (dead) return;
   // Keep fresh: a trickle picked to fade out and start over (by chance, at
   // the CPU's rate).
-  if (uRenewP > 0. && C.y <= 0. && rnd(st) < uRenewP) C.y = C.x + uFadeOut;
-  C.x += uDt;
-  if (uLifeOn == 1 && (C.y <= 0. || C.x >= C.y)) {
+  bool plain = kid == 0 && !spark;
+  if (plain && uRenewP > 0. && C.y <= 0. && rnd(st) < uRenewP) C.y = C.x + uFadeOut;
+  if (plain) C.x += uDt;
+  if (!plain) {}
+  else if (uLifeOn == 1 && (C.y <= 0. || C.x >= C.y)) {
+    if (C.y > 0. && (uEvOn & 2) != 0) ev(2., 1., p); // where it ended (it starts again elsewhere)
     if (C.y > 0. && uEmit > 0) {
       // Wait for the emitter.
       G.z = 1.;
       o1 = C; o2 = G;
+      o = vec4(p, v);
       return;
     } else if (C.y > 0.) {
       // End of life: start again somewhere new.
@@ -632,15 +691,44 @@ void main(){
       rebirth(C, st);
       C.x = uFadeIn + rnd(st) * max(0., C.y - uFadeIn - uFadeOut);
     }
-  } else if (uLifeOn == 0 && C.y > 0. && C.x >= C.y) {
+  } else if (uLifeOn == 0 && C.y > 0. && C.x >= C.y && plain) {
     // Faded out (keep fresh): starts again somewhere new and fades in.
     p = vec2(rnd(st), rnd(st)) * uView;
     rebirth(C, st);
     v = launchV(st);
   }
   // Stuck to a wall (G.w): stays unless pushed harder than it holds.
-  A.w = G.w > .5 ? 4. : 0.;
-  if (!simMove(i, p, v, A, uSwarm == 1 ? texelFetch(uB, ip, 0) : vec4(0.), st, C)) { o = vec4(p, 0., 0.); o1 = C; o2 = G; return; }
+  A.w = (G.w > .5 ? 4. : 0.) + (plain ? 0. : 1.);
+  vec4 B = uSwarm == 1 ? texelFetch(uB, ip, 0) : vec4(0.);
+  vec2 hb = vec2(0.);
+  if (uHuntN > 0) {
+    // Hunters chase their prey; prey near a hunter flee (predatorForces()).
+    if (i < uHuntN) {
+      vec4 H = uHunt[i];
+      vec2 q = texelFetch(uS, ivec2(int(H.x) % uSide, int(H.x) / uSide), 0).xy - p;
+      float d = length(q) + 1e-6;
+      hb = (q / d * uHuntCruise - v) * .08 - B.xy;
+    } else {
+      for (int k = 0; k < ${HUNT_MAX}; k++) {
+        if (k >= uHuntN) break;
+        vec4 H = uHunt[k];
+        vec2 hp = texelFetch(uS, ivec2(k % uSide, k / uSide), 0).xy;
+        vec2 e = p - hp;
+        float e2 = dot(e, e);
+        if (int(H.x) == i && e2 < 36. && uHuntEat == 1) {
+          // Eaten: back somewhere else at random.
+          p = vec2(rnd(st), rnd(st)) * uView; v = vec2(0.);
+          e = p - hp; e2 = dot(e, e);
+        }
+        if (e2 >= uHuntSee * uHuntSee || e2 < .01) continue;
+        float l = sqrt(e2);
+        hb += e * (pow(1. - l / uHuntSee, 2.) * .45 * H.y) / l;
+      }
+    }
+    B.xy += hb;
+  }
+  vec2 p0 = p;
+  if (!simMove(i, p, v, A, (uSwarm == 1 || uHuntN > 0) ? B : vec4(0.), st, C)) { o = vec4(p, 0., 0.); o1 = C; o2 = G; return; }
   G.w = 0.;
   if (uHitW > 0) {
     // The floor (a bowl curves up to the sides), a ceiling, and walls for a box.
@@ -653,20 +741,48 @@ void main(){
       float l = length(vec2(sl, 1.));
       hn = vec2(sl / l, -1. / l);
     }
-    if (p.y > fy) { p.y = fy; hitResp(v, hn, G.w); }
-    if (p.y < 0. && uEmit == 0) { p.y = 0.; hitResp(v, vec2(0., 1.), G.w); }
+    float hit = 0.;
+    vec2 hnn = hn;
+    if (uPile == 1) {
+      // A heap in each narrow column: land on its top, or roll down its side.
+      int c = int(p.x / uPileCell);
+      float top = pileTop(c);
+      if (p.y >= top && p0.y <= top + uPileGrain * 2.) {
+        float lo = c > 0 ? pileTop(c - 1) : -1e9, ro = c < uPileN - 1 ? pileTop(c + 1) : -1e9;
+        bool right = ro > lo || (ro == lo && rnd(st) < .5);
+        if (max(lo, ro) - top > uPileGrain * 1.5) {
+          p.x += (right ? 1. : -1.) * uPileCell; p.y = top;
+          v = vec2((right ? 1. : -1.) * .4, .3);
+        } else {
+          p.y = top;
+          hit = max(0., v.y);
+          v = vec2(0.);
+          G.w = 2.;
+        }
+      } else if (p.y > fy) { p.y = fy; hit = hitResp(v, hn, G.w); }
+    } else if (p.y > fy) { p.y = fy; hit = hitResp(v, hn, G.w); }
+    if (p.y < 0. && uEmit == 0) { p.y = 0.; hit = max(hit, hitResp(v, vec2(0., 1.), G.w)); }
     if (uHitW == 2) {
-      if (p.x < 0.) { p.x = 0.; hitResp(v, vec2(1., 0.), G.w); }
-      else if (p.x >= uView.x) { p.x = uView.x - .5; hitResp(v, vec2(-1., 0.), G.w); }
+      if (p.x < 0.) { p.x = 0.; hit = max(hit, hitResp(v, vec2(1., 0.), G.w)); hnn = vec2(1., 0.); }
+      else if (p.x >= uView.x) { p.x = uView.x - .5; hit = max(hit, hitResp(v, vec2(-1., 0.), G.w)); hnn = vec2(-1., 0.); }
     }
+    if (hit > 0. && (uEvOn & 1) != 0) ev(1., hit, hnn);
     if (G.w > .5) { o = vec4(p, v); o1 = C; o2 = G; return; }
   }
   if (p.x < 0. || p.x >= uView.x || p.y < 0. || p.y >= uView.y) {
-    if (uEmit > 0) {
+    float sk = min(1., length(v) / (uMeanV * 2. + .5));
+    if (kid > 0 && kid < 3) {
+      // Children that leave the screen are done (no wrapping back in).
+      G.z = 1.;
+      if ((uEvOn & 2) != 0) ev(4., 0., vec2(0.));
+      o = vec4(clamp(p, vec2(0.), uView - 1.), v); o1 = C; o2 = G;
+      return;
+    } else if (uEmit > 0) {
       // Emitted ones leave for good and wait to be emitted again.
       G.z = 1.;
       p = clamp(p, vec2(0.), uView - 1.);
     } else if (uEdge == 1) {
+      if ((uEvOn & 4) != 0) ev(5., sk, vec2(0.));
       if (p.x < 0. || p.x >= uView.x) v.x = -v.x;
       if (p.y < 0. || p.y >= uView.y) v.y = -v.y;
       p = clamp(p, vec2(0.), uView - .5);
@@ -691,6 +807,7 @@ void main(){
       }
       if (!found) { p = vec2(rnd(st), rnd(st)) * uView; rebirth(C, st); }
     } else {
+      if (uSndEdge == 1 && (uEvOn & 4) != 0) ev(5., sk, vec2(0.));
       p -= uView * floor(p / uView);
       p = mix(p, vec2(0.), vec2(greaterThanEqual(p, uView)));
     }
@@ -704,10 +821,11 @@ void main(){
       vec2 nn = ob.yz;
       if (uHitOb == 1) {
         // Solid: bounce, slide or stick on the edge.
-        if (d < 1.5) { p += nn * (1.5 - d); hitResp(v, nn, G.w); }
+        if (d < 1.5) { p += nn * (1.5 - d); float hk = hitResp(v, nn, G.w); if (hk > 0. && (uEvOn & 1) != 0) ev(1., hk, nn); }
       } else if (d < uObM) {
         float near = 1. - max(0., d) / uObM;
         float vn = dot(v, nn);
+        if (vn < -(uMeanV * .6 + .05) && (uEvOn & 4) != 0) ev(5., min(1., -vn / (uMeanV * 2. + .5)), nn);
         if (vn < 0.) v -= vn * nn * min(1., near * uObF) * uObIn;
         v += nn * near * near * .3 * uObF * uDt;
         if (d < 0.) p += nn * min(-d + 1., 6. * uDt);
@@ -728,6 +846,7 @@ void main(){
     float d = dist - sn.z;
     float near = 1. - max(0., d) / uStM;
     float vn = dot(v, nn);
+    if (vn < -(uMeanV * .6 + .05) && (uEvOn & 4) != 0) ev(5., min(1., -vn / (uMeanV * 2. + .5)), nn);
     if (vn < 0.) v -= vn * nn * min(1., near);
     v += nn * near * near * .3 * uDt;
     if (d < 0.) p += nn * min(-d + 1., 10. * uDt);
@@ -913,18 +1032,135 @@ void main(){
 const CNT_W = 1024;
 const CNT_VS = `#version 300 es
 precision highp float;
-uniform sampler2D uG;
+uniform sampler2D uG, uA, uS;
 uniform int uSide;
+out vec4 c;
 void main(){
   int i = gl_VertexID;
   vec4 G = texelFetch(uG, ivec2(i % uSide, i / uSide), 0);
+  float fl = texelFetch(uA, ivec2(i % uSide, i / uSide), 0).w;
+  vec4 S = texelFetch(uS, ivec2(i % uSide, i / uSide), 0);
   gl_PointSize = 1.;
-  gl_Position = G.z > .5 ? vec4((float(i % ${CNT_W}) + .5) / ${CNT_W}. * 2. - 1., 0., 0., 1.) : vec4(2., 2., 2., 1.);
+  // Waiting ones count in x; the living add their speed in y and themselves in z.
+  bool wait = G.z > .5;
+  c = wait ? vec4(fl < .5 ? 1. : 0., 0., 0., 0.) : vec4(0., min(50., length(S.zw)), 1., 0.);
+  gl_Position = true ? vec4((float(i % ${CNT_W}) + .5) / ${CNT_W}. * 2. - 1., 0., 0., 1.) : vec4(2., 2., 2., 1.);
 }`;
 const CNT_FS = `#version 300 es
 precision highp float;
+in vec4 c;
+out vec4 o;
+void main(){ o = c; }`;
+
+// Gathering what happened (SimEvent): each particle with news lands on one of
+// EV_N slots (picked by chance each frame; a clash keeps one), read back a frame later.
+const EV_N = 512;
+const EV_VS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uE, uS;
+uniform int uSide;
+uniform uint uFrame;
+flat out vec4 e0, e1, e2;
+uint pcg(uint v){ uint s = v * 747796405u + 2891336453u; uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+void main(){
+  int i = gl_VertexID;
+  ivec2 ip = ivec2(i % uSide, i / uSide);
+  vec4 E = texelFetch(uE, ip, 0);
+  gl_PointSize = 1.;
+  if (E.x < .5) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  vec4 S = texelFetch(uS, ip, 0);
+  uint k = pcg(uint(i) ^ (uFrame * 2654435761u)) % ${EV_N}u;
+  gl_Position = vec4((float(k) + .5) / ${EV_N}. * 2. - 1., 0., 0., 1.);
+  e0 = vec4(float(i), E.x, E.y, 1.);
+  e1 = S;
+  e2 = vec4(E.zw, 0., 0.);
+}`;
+const EV_FS = `#version 300 es
+precision highp float;
+flat in vec4 e0, e1, e2;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+layout(location = 2) out vec4 o2;
+void main(){ o0 = e0; o1 = e1; o2 = e2; }`;
+
+// Piles: the grains at rest on a heap (G.w 2), counted per floor column.
+const PILE_VS = `#version 300 es
+precision highp float;
+uniform sampler2D uG, uS;
+uniform int uSide, uN;
+uniform float uCell;
+void main(){
+  int i = gl_VertexID;
+  ivec2 ip = ivec2(i % uSide, i / uSide);
+  vec4 G = texelFetch(uG, ip, 0);
+  gl_PointSize = 1.;
+  if (G.w < 1.5 || G.z > .5) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  float c = clamp(floor(texelFetch(uS, ip, 0).x / uCell), 0., float(uN - 1));
+  gl_Position = vec4((c + .5) / float(uN) * 2. - 1., 0., 0., 1.);
+}`;
+const ONE_FS = `#version 300 es
+precision highp float;
 out vec4 o;
 void main(){ o = vec4(1.); }`;
+
+// Hunters: the nearest prey each one can see (the depth test keeps the
+// nearest), in row 0; row 1 holds each hunter's own place.
+const HUNT_VS = `#version 300 es
+precision highp float;
+uniform sampler2D uS, uG;
+uniform int uSide, uH;
+uniform float uSee;
+uniform float uPrey[${HUNT_MAX}];
+flat out vec4 c;
+void main(){
+  int h = gl_InstanceID, j = gl_VertexID;
+  gl_PointSize = 1.;
+  vec4 P = texelFetch(uS, ivec2(h % uSide, h / uSide), 0);
+  float x = (float(h) + .5) / ${HUNT_MAX}. * 2. - 1.;
+  if (j < uH) {
+    // Its own place, once (row 1).
+    if (j != h) { gl_Position = vec4(2., 2., 2., 1.); return; }
+    int t = int(uPrey[h]);
+    c = vec4(P.xy, length(texelFetch(uS, ivec2(t % uSide, t / uSide), 0).xy - P.xy), 0.);
+    gl_Position = vec4(x, .5, 0., 1.);
+    return;
+  }
+  vec4 Q = texelFetch(uS, ivec2(j % uSide, j / uSide), 0);
+  vec4 G = texelFetch(uG, ivec2(j % uSide, j / uSide), 0);
+  float d = length(Q.xy - P.xy);
+  if (G.z > .5 || d >= uSee || d < .1) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  c = vec4(float(j), d, 0., 1.);
+  gl_Position = vec4(x, -.5, d / uSee * 2. - 1., 1.);
+}`;
+const HUNT_FS = `#version 300 es
+precision highp float;
+flat in vec4 c;
+out vec4 o;
+void main(){ o = c; }`;
+
+// Small writes from the CPU (new or changed particles): each lands as a
+// point on its own texel, with its whole state.
+const PUT_VS = `#version 300 es
+precision highp float;
+in float idx;
+in vec4 s, cc, g;
+uniform int uSide;
+flat out vec4 vs, vc, vg;
+void main(){
+  int i = int(idx);
+  gl_PointSize = 1.;
+  vec2 q = (vec2(float(i % uSide), float(i / uSide)) + .5) / float(uSide) * 2. - 1.;
+  gl_Position = vec4(q, 0., 1.);
+  vs = s; vc = cc; vg = g;
+}`;
+const PUT_FS = `#version 300 es
+precision highp float;
+flat in vec4 vs, vc, vg;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+layout(location = 2) out vec4 o2;
+void main(){ o0 = vs; o1 = vc; o2 = vg; }`;
 
 export class GpuSim {
   /** True once the device has shown it can't do this (no float targets, a software renderer). */
@@ -974,6 +1210,8 @@ export class GpuSim {
   /** Waiting (dead) particles, as last counted (a frame or two old). */
   waiting = 0;
   private rFbo: (WebGLFramebuffer | null)[] = [null, null];
+  // What happened to each particle in the last step (see SimEvent).
+  private rE: WebGLTexture | null = null;
   private obTex: WebGLTexture | null = null;
   private flTex: WebGLTexture | null = null;
   private flGen = -1;
@@ -1340,12 +1578,15 @@ export class GpuSim {
       this.rS = [this.mkTex(s), this.mkTex(s)];
       this.rC = [this.mkTex(s), this.mkTex(s)];
       this.rG = [this.mkTex(s), this.mkTex(s)];
+      if (this.rE) gl.deleteTexture(this.rE);
+      this.rE = this.mkTex(s);
       this.rFbo = [0, 1].map((k) => {
         const f = gl.createFramebuffer()!;
         gl.bindFramebuffer(gl.FRAMEBUFFER, f);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.rS[k], 0);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT1, gl.TEXTURE_2D, this.rC[k], 0);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT2, gl.TEXTURE_2D, this.rG[k], 0);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT3, gl.TEXTURE_2D, this.rE, 0);
         return f;
       });
       const okFb = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
@@ -1443,13 +1684,48 @@ export class GpuSim {
     const D = Math.min(this.waiting, n);
     const K = R.births;
     gl.uniform2f(U('uEmitP'), D > 0 ? Math.min(1, K / D) : 0, K > D && n > D ? Math.min(1, (K - D) / (n - D)) : 0);
+    const evOn = R.evOn ?? 0;
+    gl.uniform1i(U('uEvOn'), evOn);
+    gl.uniform1f(U('uMeanV'), R.meanV ?? this.meanV);
+    gl.uniform1i(U('uSndEdge'), R.sndEdge ? 1 : 0);
+    const fx = R.fx ?? [0, 0, 0];
+    gl.uniform2f(U('uFxA'), fx[0], fx[1]);
+    gl.uniform1f(U('uFxJit'), fx[2]);
+    const H = R.hunt;
+    const hn = H ? Math.min(HUNT_MAX, H.prey.length) : 0;
+    gl.uniform1i(U('uHuntN'), hn);
+    if (H && hn) {
+      const hb = new Float32Array(HUNT_MAX * 4);
+      for (let k = 0; k < hn; k++) {
+        hb[k * 4] = Math.min(n - 1, Math.max(0, H.prey[k]));
+        hb[k * 4 + 1] = H.boom[k] ?? 1;
+      }
+      gl.uniform4fv(U('uHunt[0]'), hb);
+      gl.uniform1f(U('uHuntSee'), H.see);
+      gl.uniform1f(U('uHuntCruise'), H.cruise);
+      gl.uniform1i(U('uHuntEat'), H.eat ? 1 : 0);
+    }
+    const Pl = R.pile && R.hitW > 0 ? R.pile : null;
+    gl.uniform1i(U('uPile'), Pl ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE8);
+    const pileN = Pl ? Math.ceil(F.w / Pl.cell) + 1 : 1;
+    gl.bindTexture(gl.TEXTURE_2D, this.pileTex(Pl ? pileN : 1, !Pl));
+    gl.uniform1i(U('uPileT'), 8);
+    gl.uniform1i(U('uPileN'), pileN);
+    gl.uniform1f(U('uPileCell'), Pl ? Pl.cell : 1);
+    gl.uniform1f(U('uPileGrain'), Pl ? Pl.grain : 1);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.rFbo[b]);
-    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2, gl.COLOR_ATTACHMENT3]);
     gl.viewport(0, 0, side, rows);
     gl.bindVertexArray(this.quad);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
     this.rCur = b;
-    if (R.emit) this.count(n);
+    this.count(n);
+    if (evOn) this.gather(n);
+    if (Pl) this.pileCount(n, pileN, Pl.cell);
+    if (hn && H) this.huntLook(n, hn, H.see, H.prey);
+    this.stepped = true;
     done();
     return true;
   }
@@ -1670,9 +1946,15 @@ export class GpuSim {
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.cPbo);
       gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.cOut);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
-      let D = 0;
-      for (let k = 0; k < CNT_W; k++) D += this.cOut[k * 4];
+      let D = 0, V = 0, L = 0;
+      for (let k = 0; k < CNT_W; k++) {
+        D += this.cOut[k * 4];
+        V += this.cOut[k * 4 + 1];
+        L += this.cOut[k * 4 + 2];
+      }
       this.waiting = Math.round(D);
+      this.alive = Math.round(L);
+      if (L > 0) this.meanV = V / L;
     }
     if (!this.cProg) {
       const sh = (type: number, src: string) => {
@@ -1706,6 +1988,12 @@ export class GpuSim {
     gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, this.rG[this.rCur]);
     gl.uniform1i(gl.getUniformLocation(this.cProg, 'uG'), 4);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.rS[this.rCur]);
+    gl.uniform1i(gl.getUniformLocation(this.cProg, 'uS'), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.texA);
+    gl.uniform1i(gl.getUniformLocation(this.cProg, 'uA'), 1);
     gl.uniform1i(gl.getUniformLocation(this.cProg, 'uSide'), this.side);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE);
@@ -1715,6 +2003,316 @@ export class GpuSim {
     gl.readPixels(0, 0, CNT_W, 1, gl.RGBA, gl.FLOAT, 0);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.cSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  }
+
+  /** The living crowd's mean speed and how many are alive (a frame or two old). */
+  meanV = 1;
+  alive = 0;
+  /** A step has run since the last mirror was started. */
+  private stepped = false;
+
+  private mkProg(vs: string, fs: string) {
+    const gl = this.gl!;
+    const sh = (type: number, src: string) => {
+      const o = gl.createShader(type)!;
+      gl.shaderSource(o, src);
+      gl.compileShader(o);
+      if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.warn('gpusim:', gl.getShaderInfoLog(o));
+      return o;
+    };
+    const pr = gl.createProgram()!;
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) {
+      console.warn('gpusim:', gl.getProgramInfoLog(pr));
+      return null;
+    }
+    const u = new Map<string, WebGLUniformLocation | null>();
+    const nU = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS) as number;
+    for (let k = 0; k < nU; k++) {
+      const info = gl.getActiveUniform(pr, k)!;
+      u.set(info.name, gl.getUniformLocation(pr, info.name));
+    }
+    return { p: pr, u };
+  }
+  private progs = new Map<string, { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> } | null>();
+  private use(name: string, vs: string, fs: string) {
+    if (!this.progs.has(name)) this.progs.set(name, this.mkProg(vs, fs));
+    const P = this.progs.get(name);
+    if (!P) return null;
+    this.gl!.useProgram(P.p);
+    return (k: string) => P.u.get(k) ?? null;
+  }
+  private target(w: number, h: number, n: number, fmt: number, depth = false) {
+    const gl = this.gl!;
+    const ts: WebGLTexture[] = [];
+    const f = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    for (let k = 0; k < n; k++) {
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, fmt, w, h);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, t, 0);
+      ts.push(t);
+    }
+    if (depth) {
+      const r = gl.createRenderbuffer()!;
+      gl.bindRenderbuffer(gl.RENDERBUFFER, r);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, r);
+    }
+    return { f, ts, w, h };
+  }
+  // An async read of a target's attachments: started now, taken when the GPU is done.
+  private reads = new Map<string, { buf: WebGLBuffer; sync: WebGLSync | null; len: number; out: Float32Array }>();
+  private readStart(name: string, fb: WebGLFramebuffer, atts: number, w: number, h: number) {
+    const gl = this.gl!;
+    let R = this.reads.get(name);
+    const len = w * h * 4;
+    if (R && R.sync) return; // the last one isn't taken yet
+    if (!R || R.out.length < len * atts) {
+      if (R) gl.deleteBuffer(R.buf);
+      R = { buf: gl.createBuffer()!, sync: null, len, out: new Float32Array(len * atts) };
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, R.buf);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, len * atts * 4, gl.STREAM_READ);
+      this.reads.set(name, R);
+    }
+    R.len = len;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, R.buf);
+    for (let k = 0; k < atts; k++) {
+      gl.readBuffer(gl.COLOR_ATTACHMENT0 + k);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.FLOAT, k * len * 4);
+    }
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    R.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+  }
+  /** The finished read (null while the GPU is still busy); wait: block for it. */
+  private readTake(name: string, wait = false) {
+    const gl = this.gl;
+    const R = this.reads.get(name);
+    if (!gl || !R || !R.sync) return null;
+    const st = gl.clientWaitSync(R.sync, wait ? gl.SYNC_FLUSH_COMMANDS_BIT : 0, 0);
+    if (!wait && st !== gl.ALREADY_SIGNALED && st !== gl.CONDITION_SATISFIED) return null;
+    gl.deleteSync(R.sync);
+    R.sync = null;
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, R.buf);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, R.out, 0, R.out.length);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return R;
+  }
+
+  // --- events ---------------------------------------------------------------
+  private evT: { f: WebGLFramebuffer; ts: WebGLTexture[]; w: number; h: number } | null = null;
+  private gather(n: number) {
+    const gl = this.gl!;
+    if (!this.evT) this.evT = this.target(EV_N, 1, 3, gl.RGBA32F);
+    if (this.reads.get('ev')?.sync) return; // last frame's not read yet: skip one
+    const U = this.use('ev', EV_VS, EV_FS);
+    if (!U) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.evT.f);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
+    gl.viewport(0, 0, EV_N, 1);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.rE);
+    gl.uniform1i(U('uE'), 0);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, this.rS[this.rCur]);
+    gl.uniform1i(U('uS'), 1);
+    gl.uniform1i(U('uSide'), this.side);
+    gl.uniform1ui(U('uFrame'), this.frame);
+    gl.bindVertexArray(null);
+    gl.drawArrays(gl.POINTS, 0, n);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    this.readStart('ev', this.evT.f, 3, EV_N, 1);
+  }
+  /** What happened in the steps the GPU has finished since the last call. */
+  events(): SimEvent[] {
+    const R = this.readTake('ev');
+    if (!R) return [];
+    const o = R.out;
+    const E: SimEvent[] = [];
+    const L = R.len;
+    for (let k = 0; k < EV_N; k++) {
+      const q = k * 4;
+      if (o[q + 3] < 0.5) continue;
+      E.push({ i: o[q], kind: Math.round(o[q + 1]), k: o[q + 2], x: o[L + q], y: o[L + q + 1], vx: o[L + q + 2], vy: o[L + q + 3], nx: o[2 * L + q], ny: o[2 * L + q + 1] });
+    }
+    return E;
+  }
+
+  // --- piles ----------------------------------------------------------------
+  private pileT: { f: WebGLFramebuffer; ts: WebGLTexture[]; w: number; h: number } | null = null;
+  private pileTex(w: number, clear: boolean) {
+    const gl = this.gl!;
+    if (!this.pileT || this.pileT.w < w) {
+      this.pileT = this.target(Math.max(w, 64), 1, 1, gl.RGBA16F);
+      clear = true;
+    }
+    if (clear) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.pileT.f);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    return this.pileT.ts[0];
+  }
+  private pileCount(n: number, cols: number, cell: number) {
+    const gl = this.gl!;
+    this.pileTex(cols, true);
+    const U = this.use('pile', PILE_VS, ONE_FS);
+    if (!U) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pileT!.f);
+    gl.viewport(0, 0, cols, 1);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.rS[this.rCur]);
+    gl.uniform1i(U('uS'), 0);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.rG[this.rCur]);
+    gl.uniform1i(U('uG'), 4);
+    gl.uniform1i(U('uSide'), this.side);
+    gl.uniform1i(U('uN'), cols);
+    gl.uniform1f(U('uCell'), cell);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.bindVertexArray(null);
+    gl.drawArrays(gl.POINTS, 0, n);
+    gl.disable(gl.BLEND);
+  }
+
+  // --- hunters --------------------------------------------------------------
+  private huntT: { f: WebGLFramebuffer; ts: WebGLTexture[]; w: number; h: number } | null = null;
+  private huntLook(n: number, hn: number, see: number, prey: number[]) {
+    const gl = this.gl!;
+    if (!this.huntT) this.huntT = this.target(HUNT_MAX, 2, 1, gl.RGBA32F, true);
+    if (this.reads.get('hunt')?.sync) return;
+    const U = this.use('hunt', HUNT_VS, HUNT_FS);
+    if (!U) return;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.huntT.f);
+    gl.viewport(0, 0, HUNT_MAX, 2);
+    gl.clearColor(-1, 0, 0, 0);
+    gl.clearDepth(1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LESS);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.rS[this.rCur]);
+    gl.uniform1i(U('uS'), 0);
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, this.rG[this.rCur]);
+    gl.uniform1i(U('uG'), 4);
+    gl.uniform1i(U('uSide'), this.side);
+    gl.uniform1i(U('uH'), hn);
+    gl.uniform1f(U('uSee'), see);
+    const pr = new Float32Array(HUNT_MAX);
+    for (let k = 0; k < hn; k++) pr[k] = Math.min(n - 1, Math.max(0, prey[k] ?? 0));
+    gl.uniform1fv(U('uPrey[0]'), pr);
+    gl.bindVertexArray(null);
+    gl.drawArraysInstanced(gl.POINTS, 0, n, hn);
+    gl.disable(gl.DEPTH_TEST);
+    gl.clearColor(0, 0, 0, 0);
+    this.readStart('hunt', this.huntT.f, 1, HUNT_MAX, 2);
+  }
+  /** Each hunter's place and the nearest prey it saw (-1: none), once the GPU has them. */
+  hunters() {
+    const R = this.readTake('hunt');
+    if (!R) return null;
+    const o = R.out;
+    const out: { x: number; y: number; d: number; near: number }[] = [];
+    for (let k = 0; k < HUNT_MAX; k++) out.push({ x: o[(HUNT_MAX + k) * 4], y: o[(HUNT_MAX + k) * 4 + 1], d: o[(HUNT_MAX + k) * 4 + 2], near: Math.round(o[k * 4]) });
+    return out;
+  }
+
+  // --- writes from the CPU ----------------------------------------------------
+  private putBuf: WebGLBuffer | null = null;
+  private putVao: WebGLVertexArrayObject | null = null;
+  private putData = new Float32Array(0);
+  /** How many particles the resident textures hold. */
+  get capacity() {
+    return this.resident ? this.rSide * this.rSide : 0;
+  }
+  /** Send particles `list` (m of them) from the staging arrays S, C and G; or only G's gone (y), or C's tone (z). */
+  write(list: ArrayLike<number>, m: number, only: SimWrite = '') {
+    if (!this.resident || m <= 0) return;
+    const gl = this.gl!;
+    const done = this.state();
+    const U = this.use('put', PUT_VS, PUT_FS);
+    if (!U) return done();
+    if (!this.putBuf) {
+      this.putBuf = gl.createBuffer()!;
+      this.putVao = gl.createVertexArray()!;
+      gl.bindVertexArray(this.putVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.putBuf);
+      const pr = this.progs.get('put')!.p;
+      const at = (name: string, size: number, off: number) => {
+        const loc = gl.getAttribLocation(pr, name);
+        if (loc < 0) return;
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 13 * 4, off * 4);
+      };
+      at('idx', 1, 0);
+      at('s', 4, 1);
+      at('cc', 4, 5);
+      at('g', 4, 9);
+    }
+    if (this.putData.length < m * 13) this.putData = new Float32Array(Math.max(m, 256) * 13 * 2);
+    const D = this.putData;
+    for (let k = 0; k < m; k++) {
+      const i = list[k];
+      const o = k * 13;
+      const q = i * 4;
+      D[o] = i;
+      for (let c = 0; c < 4; c++) {
+        D[o + 1 + c] = this.S[q + c];
+        D[o + 5 + c] = this.C[q + c];
+        D[o + 9 + c] = this.G[q + c];
+      }
+    }
+    gl.bindVertexArray(this.putVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.putBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, D.subarray(0, m * 13), gl.STREAM_DRAW);
+    gl.uniform1i(U('uSide'), this.side);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.rFbo[this.rCur]);
+    if (only === 'gone' || only === 'gl') {
+      gl.drawBuffers([gl.NONE, gl.NONE, gl.COLOR_ATTACHMENT2]);
+      gl.colorMask(only === 'gl', only === 'gone', false, false);
+    } else if (only === 'tone') {
+      gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
+      gl.colorMask(false, false, true, false);
+    } else if (only === 'move') gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    else gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1, gl.COLOR_ATTACHMENT2]);
+    gl.viewport(0, 0, this.side, this.side);
+    gl.drawArrays(gl.POINTS, 0, m);
+    gl.colorMask(true, true, true, true);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    done();
+  }
+
+  // --- a copy for the CPU -----------------------------------------------------
+  private mirN = 0;
+  /** Start copying the particles back for the CPU to read (S; with all: C and G too). */
+  mirrorStart(n: number, all: boolean) {
+    if (!this.resident || n <= 0 || !this.stepped) return false;
+    const rows = Math.ceil(n / this.side);
+    const name = all ? 'mirA' : 'mirS';
+    if (this.reads.get(name)?.sync) return false;
+    const done = this.state();
+    this.readStart(name, this.rFbo[this.rCur]!, all ? 3 : 1, this.side, rows);
+    this.mirN = n;
+    this.stepped = false;
+    done();
+    return true;
+  }
+  /** The finished copy: S, then C and G (4 floats a particle each), or null while the GPU is busy. */
+  mirrorTake(all: boolean, wait = false) {
+    const R = this.readTake(all ? 'mirA' : 'mirS', wait);
+    return R ? { out: R.out, len: R.len, n: this.mirN } : null;
   }
 
   // The Fluid flow on the GPU (fluidgl.ts), in this context.
@@ -1740,10 +2338,10 @@ export class GpuSim {
     return { S: this.rS[this.rCur]!, C: this.rC[this.rCur]!, A: this.texA!, G: this.rG[this.rCur]!, side: this.side };
   }
 
-  /** Bring the resident particles back: S and C are filled (waits for the GPU). */
-  pull(n: number) {
+  /** Bring the resident particles back: S, C and G are filled (waits for the GPU). keep: they stay resident too. */
+  pull(n: number, keep = false) {
     if (!this.resident) return false;
-    this.resident = false;
+    if (!keep) this.resident = false;
     const gl = this.gl!;
     if (n <= 0) return true;
     const side = this.side;
