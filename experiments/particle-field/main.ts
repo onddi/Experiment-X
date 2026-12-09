@@ -6,14 +6,15 @@ import './style.css';
 import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
 import { xframe } from './xframe.ts';
 import { GLYPH_SETS, PALETTES, PAL_GROUPS, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type GlyphSet, type Settings, type PaletteDef } from './settings.ts';
-import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, geoPoint, GEO_SPINS, solidPoint, setModel, modelClips, poseModel, hasModel, MODEL_SOLIDS, setTextSolid, textNormal } from './shapes.ts';
-import { setFractal, juliaC, splitPoint, hilbertXY, fractalHasDepth, fractalZooms, FRACTAL_ICONS } from './fractals.ts';
+import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, geoPoint, GEO_SPINS, solidPoint, setModel, modelClips, poseModel, hasModel, modelGpu, MODEL_SOLIDS, setTextSolid, textNormal } from './shapes.ts';
+import { setFractal, juliaC, splitPoint, isFractalGeo, fractalBase, fractalZoomSpec, juliaPoints, fractalDepthNow, hilbertXY, fractalHasDepth, fractalZooms, FRACTAL_ICONS } from './fractals.ts';
 import { modelFromFile, gltfModel, decodeFrames, sliceSheet, detectGrid, keyBackground, butterflySheet } from './media.ts';
 import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY_OF, ADDED, type VibeFamily, type VibeLead, type VibeDef, type Family } from './scenes.ts';
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
 import { Recorder, canRecord, paintField, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
 import { Projector } from './projector.ts';
-import { GLSprites, ResField, RES_SHADES, type Blend } from './webgl.ts';
+import { FieldSim } from './fieldsim.ts';
+import { GLSprites, ResField, ResSample, RES_SHADES, type Blend, type ResJob } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
 import { TIPS as ABOUT, LENSES } from './tips.ts';
 import { GpuFx, type GpuFxParams, type GpuFxFrame } from './gpufx.ts';
@@ -35,7 +36,7 @@ import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
 import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
-import { GpuSim, type SimForces, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, SIM_STAYED, RES_MAX_STONES, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules } from './gpusim.ts';
+import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules, type ResSteer, type ResParam, type ResColour } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -239,115 +240,52 @@ let dpr = 1;
 // Most particles the Count slider offers: more with the WebGL renderer
 // (shuffles stay capped lower). The Density macro may go a little past it.
 const MAX_COUNT = new URLSearchParams(location.search).get('renderer') === '2d' ? 8000 : 500000;
-// The particles move on the GPU where it can (gpusim.ts); ?sim=cpu keeps them
-// on the CPU (for comparing). Small counts stay on the CPU, where it's quicker.
+// The particles live on the GPU (gpusim.ts) wherever WebGL2 can hold them:
+// they move there and are drawn from there, and stay there. The CPU only
+// steps them where the GPU can't (no WebGL2 or float targets; ?sim=cpu, for
+// comparing). Anything on the CPU that changes particles sends just those
+// (resPut), or, for a whole-crowd change, first fetches them (simSync).
 const gpuSim = new GpuSim();
 const simParam = new URLSearchParams(location.search).get('sim');
 let gpuSimOn = simParam !== 'cpu';
-gpuSim.force = simParam === 'gpu';
-const GPU_SIM_MIN = simParam === 'gpu' ? 1 : 1500;
-// From this many the GPU step is taken without timing (see simWantGpu).
-const GPU_SURE = 30000;
-// GPUs range from far quicker than the CPU to slower, so each device is timed:
-// 20 steps on the CPU, then 20 on the GPU (given up at once if it's much
-// slower), and the quicker one is kept. Timed again when the count changes a lot.
-const simPick = { phase: 'cpu' as 'cpu' | 'gpu' | 'done', n: 0, k: 0, msC: 0, msG: 0, gpu: false };
+// A software renderer (SwiftShader) runs shaders on the CPU: only when asked.
+gpuSim.force = simParam === 'gpu' || simParam === 'resident';
 let simElig = false;
-function simWantGpu() {
-  const P = simPick;
-  if (simParam === 'gpu') return true;
-  if (!P.n || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) {
-    // A big crowd needn't be timed: the CPU can't win, and a second of CPU
-    // frames would only pull the resolution down.
-    if (n >= GPU_SURE) Object.assign(P, { phase: 'done', n, k: 0, msC: 0, msG: 0, gpu: true });
-    else Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msG: 0 });
-  }
-  return P.phase === 'gpu' || (P.phase === 'done' && P.gpu);
-}
-function simNote(ms: number) {
-  const P = simPick;
-  if (!simElig || P.phase === 'done' || simParam === 'gpu') return;
-  P.k++;
-  if (P.phase === 'cpu') {
-    if (P.k > 3) P.msC += ms;
-    if (P.k >= 23) Object.assign(P, { phase: 'gpu', k: 0, msC: P.msC / 20 });
-  } else {
-    if (P.k > 3) P.msG += ms;
-    if (P.k > 2 && ms > P.msC * 2 + 8) Object.assign(P, { phase: 'done', gpu: false });
-    else if (P.k >= 23) Object.assign(P, { phase: 'done', msG: P.msG / 20, gpu: P.msG / 20 < P.msC * 0.9 });
-  }
-}
-// Resident: when nothing in the scene needs the CPU to touch each particle
-// (see step() and resLook()), they stay on the GPU between frames and are
-// drawn straight from there. Anything on the CPU that changes particles
-// first calls simSync(), which brings them back. Timed like the GPU step:
-// 40 frames each way, and kept only where it's quicker. ?sim=resident forces it.
-const RES_MIN = simParam === 'resident' ? 1 : 20000;
-// From this many particles stay on the GPU without timing (see resWanted).
-const RES_SURE = 50000;
-const RES_MIN_PAIRS = simParam === 'resident' ? 1 : 2000;
-if (simParam === 'resident') gpuSim.force = true;
 let resN = 0;
-const resPick = { phase: 'off' as 'off' | 'cpu' | 'res' | 'done', n: 0, k: 0, msC: 0, msR: 0, res: false };
-function resWanted() {
-  // Particle life and water are many times dearer on the CPU: on the GPU from far fewer.
-  if (simParam === 'cpu' || n < (pairRules() ? RES_MIN_PAIRS : RES_MIN) || !resLook()) return false;
-  if (simParam === 'resident') return true;
-  if (performance.now() < resHold) return false;
-  const P = resPick;
-  if (P.phase === 'off' || (P.phase === 'done' && (n > P.n * 1.5 || n < P.n / 1.5))) {
-    // As simWantGpu: a big crowd (or particle life or water, many times dearer on the CPU) goes straight to the GPU.
-    if (n >= RES_SURE || pairRules()) Object.assign(P, { phase: 'done', n, k: 0, msC: 0, msR: 0, res: true });
-    else Object.assign(P, { phase: 'cpu', n, k: 0, msC: 0, msR: 0 });
-  }
-  return P.phase === 'res' || (P.phase === 'done' && P.res);
-}
-// Whole frames are timed: on the GPU the work shows up as painting, not script.
-function resNote(ms: number) {
-  const P = resPick;
-  if (P.phase !== 'cpu' && P.phase !== 'res') return;
-  if (P.phase === 'cpu' && gpuSim.resident) return;
-  if (P.phase === 'res' && !gpuSim.resident) return;
-  P.k++;
-  if (P.k <= 5) return;
-  if (P.phase === 'cpu') {
-    P.msC += ms;
-    if (P.k >= 45) Object.assign(P, { phase: 'res', k: 0, msC: P.msC / 40 });
-  } else {
-    P.msR += ms;
-    if (P.k >= 45) Object.assign(P, { phase: 'done', msR: P.msR / 40, res: P.msR / 40 < P.msC * 1.05 }); // a tie (both at the screen's rate) stays on the GPU: it frees the CPU
-  }
-}
-let lastLight = false;
 const RES_EMIT: Record<string, number> = { none: 0, point: 1, pointer: 2, line: 3, circle: 4, ring: 5, edges: 6 };
+// Styles drawn straight from the GPU's copy, one mark each (webgl.ts RVS).
 const RES_STYLES = new Set(['dots', 'circles', 'glow', 'bokeh', 'rings', 'sparkles', 'neon', 'flare', 'ink', 'stars', 'bubbles', 'marbles']);
-const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12 };
+const RES_COLOR: Record<string, number> = { palette: 0, direction: 1, pointer: 2, horizontal: 3, vertical: 4, radial: 5, cycle: 6, depth: 7, age: 8, audio: 9, band: 10, kind: 11, pitch: 12, speed: 13, face: 14, spectrum: 14, camera: 14, image: 14 };
 // Surfaces built from a grid the particles add themselves to (in any order),
 // not from each particle: splatted on the GPU, and only the grid comes back.
-const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia']);
+const RES_FIELD = new Set(['liquid', 'contours', 'smoke', 'lava', 'terrain', 'caustics', 'aurora', 'turing', 'ferro', 'flames', 'lenia', 'marbling', 'frost', 'rain', 'slime', 'rivals', 'mycelium', 'ants', 'termites', 'cells', 'stained', 'colonise', 'glass', 'sand']);
+// Looks drawn from a few hundred of the particles (seeds, drops, corners):
+// those few come back from the GPU each frame (resSample), not the crowd.
+const RES_SAMPLE = new Set(['cells', 'stained', 'colonise', 'glass', 'lowpoly', 'fieldlines']);
+const SEED_STYLES = new Set(['cells', 'stained', 'colonise']);
 const resSurface = () => RES_FIELD.has(settings.render);
-// The look can be drawn from the GPU's copy: one of these styles, added
-// light (any order sums the same), or a surface; and no light or camera colours.
+// The look can be drawn from the GPU's copy. Otherwise the CPU draws it from
+// a copy fetched each frame (resMirror), and the particles still stay put.
 function resLook() {
-  const S = settings;
-  if (!glr || !glOnly) return false;
-  if (resSurface()) return !facingOn && (S.colorBy in RES_COLOR || (S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image')));
-  // Marbles are solid lit spheres: drawn in any order they look the same, glow or not, on any background.
-  if (!RES_STYLES.has(S.render) || (S.render !== 'marbles' && (!S.glow || lastLight))) return false;
-  if (S.render === 'bokeh' && S.bokehShape !== 'round') return false;
-  if (S.render === 'bubbles' && S.lifespan > 0) return false;
-  if (lightOn) return false;
-  // Image colours only differ from the palette's with an image shape.
-  if (!(S.colorBy in RES_COLOR) && !(S.colorBy === 'image' && !(imgCol && imgShades && S.shape === 'image'))) return false;
-  if (S.predLook === 'bigger' && huntersNow() > 0) return false;
-  return true;
+  return !resLookWhy();
 }
-// Hand the particles to the GPU (false: some can't go, so the CPU keeps them).
+function resLookWhy() {
+  const S = settings;
+  if (!glr || !glOnly) return 'no gl';
+  // Drawn on the CPU from a sample (resSample): the crowd stays put.
+  if (SCENE_STYLES.has(S.render)) return 'sample';
+  if (resSurface()) return facingOn && !resParamNow ? 'facing' : S.colorBy in RES_COLOR || S.colorBy === 'speed' || resColK() || S.colorBy === 'image' ? '' : `colour ${S.colorBy}`;
+  const mix = S.render === 'mixed' ? mixStyles() : [S.render];
+  for (const st of mix) if (!resStyleOk(st)) return `style ${st}`;
+  return '';
+}
+// The flags the GPU step reads from A.w: a child's generation, and 16 for a face spark.
+const resFlags = (i: number) => kid[i] + (free[i] ? 16 : 0);
+// Hand the particles to the GPU, all of them (false: it can't take them).
 function resEnter() {
   if (!gpuSim.reserve(n)) return false;
   const S = gpuSim.S, A = gpuSim.A, C = gpuSim.C, G = gpuSim.G;
   for (let i = 0, q = 0; i < n; i++, q += 4) {
-    if (free[i] || kid[i] || rest[i] > 1) return false;
     S[q] = px[i];
     S[q + 1] = py[i];
     S[q + 2] = vx[i];
@@ -355,104 +293,505 @@ function resEnter() {
     A[q] = hx[i];
     A[q + 1] = hy[i];
     A[q + 2] = pz[i];
-    A[q + 3] = 0;
+    A[q + 3] = resFlags(i);
     C[q] = age[i];
-    C[q + 1] = span[i];
+    C[q + 1] = Number.isFinite(span[i]) ? span[i] : 1e9;
     C[q + 2] = tone[i];
     C[q + 3] = rnd[i];
     G[q] = gl[i];
     G[q + 1] = gone[i];
     G[q + 2] = dead[i] ? 1 : 0;
-    G[q + 3] = rest[i] ? 1 : 0;
+    G[q + 3] = rest[i];
   }
   if (!gpuSim.enter(n)) return false;
+  resGen++;
   resN = n;
-  resEnteredAt = performance.now();
   resHomesDirty = false;
+  resDirty = false;
+  putN = 0;
+  for (const P of Object.values(partW)) P.n = 0;
   return true;
 }
-// New homes (a shape moving): sent with the next resident step.
+// Changes from the CPU, sent before the GPU's next step: new homes (a shape
+// moving: A), particles the CPU set up whole (resPut), ones starting to fade
+// out or back (resGone), or everything (resDirty, after simSync).
 let resHomesDirty = false;
+// Counts the times the particles went to the GPU whole (its own copies start again).
+let resGen = 0;
 function resHomes() {
   if (gpuSim.resident) resHomesDirty = true;
 }
-// Something keeps changing particles on the CPU right after they went to the
-// GPU: wait longer each time before handing them over again.
-let resEnteredAt = 0;
-let resHold = 0;
-let resHoldMs = 1000;
-// Bring resident particles back to the CPU (before anything there changes them).
+let resDirty = false;
+// The CPU's copy is exact: fetched since the GPU last stepped.
+let resPulled = false;
+let simFrame = 1;
+let putList = new Int32Array(0);
+let putN = 0;
+let putMark = new Int32Array(0);
+function resMarks() {
+  if (putMark.length >= px.length) return;
+  const g = <T extends Int32Array>(a: T) => {
+    const b = new Int32Array(px.length);
+    b.set(a);
+    return b;
+  };
+  putMark = g(putMark);
+  putList = g(putList);
+}
+/** Particle i was set up whole on the CPU (place, speed, life, flags): send it. */
+function resPut(i: number) {
+  if (!gpuSim.resident || resDirty) return;
+  resMarks();
+  if (putMark[i] === simFrame) return;
+  putMark[i] = simFrame;
+  putList[putN++] = i;
+  resHomesDirty = true;
+}
+// Part of a particle changed on the CPU: its fade-out time (gone), glyph
+// pick (gl), colour (tone), or place and speed (move): sent on their own, so
+// the rest of it (moved on since on the GPU) isn't sent back stale.
+const partW = { gone: { list: new Int32Array(0), n: 0 }, gl: { list: new Int32Array(0), n: 0 }, tone: { list: new Int32Array(0), n: 0 }, move: { list: new Int32Array(0), n: 0 } };
+let partMark = new Int32Array(0);
+function resPart(i: number, what: keyof typeof partW) {
+  if (!gpuSim.resident || resDirty) return;
+  const P = partW[what];
+  if (P.list.length < px.length) {
+    const b = new Int32Array(px.length);
+    b.set(P.list);
+    P.list = b;
+  }
+  if (partMark.length < px.length * 4) {
+    const b = new Int32Array(px.length * 4);
+    b.set(partMark);
+    partMark = b;
+  }
+  const k = i * 4 + (what === 'gone' ? 0 : what === 'gl' ? 1 : what === 'tone' ? 2 : 3);
+  if (partMark[k] === simFrame) return;
+  partMark[k] = simFrame;
+  P.list[P.n++] = i;
+}
+const resGone = (i: number) => resPart(i, 'gone');
+const resTone = (i: number) => resPart(i, 'tone');
+const resGl = (i: number) => resPart(i, 'gl');
+const resMove = (i: number) => resPart(i, 'move');
+// Before the GPU steps: send what the CPU changed. False: it can't hold them.
+function resFlush() {
+  if (n > gpuSim.capacity) {
+    // More than its textures hold: fetch them all and send them again, bigger.
+    simSync();
+    resDirty = true;
+  }
+  if (resDirty) return resEnter();
+  resN = n;
+  const S = gpuSim.S, A = gpuSim.A, C = gpuSim.C, G = gpuSim.G;
+  if (resHomesDirty) {
+    resHomesDirty = false;
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      A[q] = hx[i];
+      A[q + 1] = hy[i];
+      A[q + 2] = pz[i];
+      A[q + 3] = resFlags(i);
+    }
+    gpuSim.homes(n);
+  }
+  if (putN) {
+    for (let k = 0; k < putN; k++) {
+      const i = putList[k];
+      const q = i * 4;
+      S[q] = px[i];
+      S[q + 1] = py[i];
+      S[q + 2] = vx[i];
+      S[q + 3] = vy[i];
+      C[q] = age[i];
+      C[q + 1] = Number.isFinite(span[i]) ? span[i] : 1e9;
+      C[q + 2] = tone[i];
+      C[q + 3] = rnd[i];
+      G[q] = gl[i];
+      G[q + 1] = gone[i];
+      G[q + 2] = dead[i] ? 1 : 0;
+      G[q + 3] = rest[i];
+    }
+    gpuSim.write(putList, putN);
+    putN = 0;
+  }
+  for (const [what, P] of Object.entries(partW)) {
+    if (!P.n) continue;
+    for (let k = 0; k < P.n; k++) {
+      const i = P.list[k];
+      const q = i * 4;
+      if (what === 'gone') G[q + 1] = gone[i];
+      else if (what === 'gl') G[q] = gl[i];
+      else if (what === 'tone') C[q + 2] = tone[i];
+      else {
+        S[q] = px[i];
+        S[q + 1] = py[i];
+        S[q + 2] = vx[i];
+        S[q + 3] = vy[i];
+      }
+    }
+    gpuSim.write(P.list, P.n, what as SimWrite);
+    P.n = 0;
+  }
+  return true;
+}
+// A copy for the CPU to read (drawing a style the GPU doesn't, and the few
+// things that look at each particle each frame): started after each step and
+// taken the next frame, so it costs no wait. What the CPU sent since is kept.
+let mirAt = 0;
+let mirTaken = -10;
+function resMirror() {
+  if (!gpuSim.resident || resPulled || mirTaken === simFrame) return;
+  const R = gpuSim.mirrorTake(true, true);
+  if (R) {
+    const o = R.out, L = R.len;
+    const m = Math.min(R.n, n);
+    resMarks();
+    for (let i = 0, q = 0; i < m; i++, q += 4) {
+      if (putMark[i] >= mirAt) continue;
+      px[i] = o[q];
+      py[i] = o[q + 1];
+      vx[i] = o[q + 2];
+      vy[i] = o[q + 3];
+      age[i] = o[L + q];
+      span[i] = o[L + q + 1];
+      rnd[i] = o[L + q + 3];
+      dead[i] = o[2 * L + q + 2] > 0.5 ? 1 : 0;
+      rest[i] = o[2 * L + q + 3];
+    }
+  } else if (mirTaken < simFrame - 2) {
+    // None under way (just started): fetch them now.
+    simSync();
+    resDirty = false;
+  }
+  mirTaken = simFrame;
+  if (gpuSim.mirrorStart(n, true)) mirAt = simFrame;
+}
+// Dev audit: frames, resident frames, why not, and who fetched the particles back.
+type Audit = { frames: number; res: number; why: Record<string, number>; syncs: Record<string, number> };
+function auditNow(): Audit {
+  const W = window as unknown as { __audit?: Audit };
+  return (W.__audit ??= { frames: 0, res: 0, why: {}, syncs: {} });
+}
+function auditWhy(k: string) {
+  if (!import.meta.env.DEV) return;
+  const A = auditNow();
+  A.why[k] = (A.why[k] ?? 0) + 1;
+}
+// Fetch the particles from the GPU, exactly as they are now, before the CPU
+// changes many of them at once (an explosion, a new shape, a resize). They
+// stay on the GPU: everything is sent back before its next step.
 function simSync() {
   if (!gpuSim.resident) return;
-  resField?.drop();
-  const now = performance.now();
-  if (now - resEnteredAt < 500) {
-    resHold = now + resHoldMs;
-    resHoldMs = Math.min(30000, resHoldMs * 2);
-  } else if (now - resEnteredAt > 10000) resHoldMs = 1000;
+  resDirty = true;
+  if (resPulled) return;
+  if (import.meta.env.DEV) {
+    const at = ((new Error().stack ?? '').split('\n')[2] ?? '?').trim().replace(/\(.*\)/, '').replace(/^at /, '');
+    const A = auditNow();
+    A.syncs[at] = (A.syncs[at] ?? 0) + 1;
+  }
   const m = Math.min(resN, n);
-  if (!gpuSim.pull(resN)) return;
+  if (!gpuSim.pull(resN, true)) return;
+  resPulled = true;
   const S = gpuSim.S, C = gpuSim.C, G = gpuSim.G;
   for (let i = 0, q = 0; i < m; i++, q += 4) {
     dead[i] = G[q + 2] > 0.5 ? 1 : 0;
-    rest[i] = G[q + 3] > 0.5 ? 1 : 0;
+    rest[i] = G[q + 3];
     px[i] = ox[i] = S[q];
     py[i] = oy[i] = S[q + 1];
     vx[i] = S[q + 2];
     vy[i] = S[q + 3];
     age[i] = C[q];
     span[i] = C[q + 1];
-    tone[i] = C[q + 2];
     rnd[i] = C[q + 3];
   }
 }
+// Shapes the GPU draws itself (webgl.ts RVS kind 4), as glShape() would: their
+// number there, and the sprite each is stamped with (by shade).
+const RES_SHAPES: Record<string, [number, (k: number) => HTMLCanvasElement][]> = {
+  arrows: [[1, (k) => glSprite('tri', k)]],
+  streaks: [[2, (k) => glSprite('disc', k)]],
+  comets: [[3, (k) => glSprite('disc', k)], [4, (k) => spriteFor('glow', k)]],
+  embers: [[5, (k) => spriteFor('glow', k)], [6, (k) => glSprite('ember', k)]],
+  hair: [[7, (k) => glSprite('strand', k)]],
+  squares: [[8, (k) => glSprite('square', k)]],
+  crosses: [[9, (k) => glSprite('cross', k)]],
+  shards: [[10, (k) => glSprite('shard', k)]],
+  petals: [[11, (k) => glSprite('disc', k)]],
+  fireflies: [[12, (k) => spriteFor('glow', k)]],
+  glyphs: [[13, () => glSprite('white', 0)]],
+  sprite: [[14, () => glSprite('white', 0)]],
+};
+// Lines between near neighbours, found on the GPU (gpusim.ts pairs): their kind there.
+const RES_PAIRS: Record<string, 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7> = { links: 0, threads: 1, lightning: 2, ribbons: 3, halftone: 4, bigpixels: 5, sketch: 6, brush: 7 };
+// A style the GPU draws itself.
+const resStyleOk = (st: string) => RES_STYLES.has(st) || st in RES_SHAPES || st in RES_PAIRS;
+// Constellation, threads and lightning on the GPU: the lines (under), then the
+// dots each draws at its particles (threads: none).
+function resPairs(st: string, f0: Record<string, number | number[]>, s: number, K: WebGLTexture | null) {
+  const S = settings;
+  const pm = RES_PAIRS[st];
+  if (pm >= 6) {
+    // Pencil sketch and brush strokes: a few strokes drawn round each particle.
+    const full: HTMLCanvasElement[] = [];
+    for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+    glr!.pushResident({
+      tex: gpuSim.tex(), n: resN, part: 0, kind: 2, full, core: full, halo: full, K,
+      tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+      f: { ...f0, sBase: s },
+      pairs: { N: null, pmode: pm, per: pm === 6 ? 5 : 3, seg: pm === 6 ? 1 : 6 },
+    });
+    return;
+  }
+  if (pm >= 4) {
+    // Halftone and big pixels: a mark per grid cell, sized by its count (drawGrid()).
+    const spacing = Math.sqrt((w * h) / Math.max(1, gpuSim.alive || resN));
+    const cell = pm === 4 ? Math.max(6, s * 4, Math.min(28, spacing * 1.4)) : Math.max(4, s * 3.2);
+    const cols = Math.ceil(w / cell);
+    const rows = Math.ceil(h / cell);
+    const g = gpuSim.cells(resN, cell, cols, rows);
+    if (!g) return;
+    const full: HTMLCanvasElement[] = [];
+    for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+    glr!.pushResident({
+      tex: gpuSim.tex(), n: cols * rows, part: 0, kind: 2, full, core: full, halo: full, K,
+      tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+      f: { ...f0, cellPx: cell, gcols: cols, keyW: g.keyW, spanW: g.spanW },
+      pairs: { N: g.span, key: g.key, pmode: pm, per: 1, seg: 1 },
+    });
+    return;
+  }
+  if (pm === 3) {
+    // Ribbons: from the GPU's history of places (gpusim.ts history).
+    const H = gpuSim.histTex();
+    if (!H) return;
+    const half = H.L >> 1;
+    const stride = Math.max(1, Math.round(H.L / 9));
+    const sub = 4;
+    const full: HTMLCanvasElement[] = [];
+    for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+    glr!.pushResident({
+      tex: gpuSim.tex(), n: resN, part: 0, kind: 2, full, core: full, halo: full, K,
+      tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+      f: { ...f0, lineW: s, histL: H.L, histHead: H.head, stride, sub },
+      pairs: { N: null, H: H.t, pmode: 3, per: 2, seg: Math.ceil(half / stride) * sub },
+    });
+    return;
+  }
+  // The reach: Link distance, or as buildPairs() works it out from the spacing.
+  const spacing = Math.sqrt((w * h) / Math.max(1, gpuSim.alive || resN));
+  const D = pm === 0 ? S.linkDist : Math.max(pm === 1 ? 24 + s * 8 : 36 + s * 10, Math.min(160, spacing * (pm === 1 ? 1.5 : 1.3)));
+  const seed = Math.random() * 97;
+  const N = gpuSim.pairs(resN, pm as 0 | 1 | 2, D, Math.ceil(w / D) + 1, Math.ceil(h / D) + 1, seed);
+  const tex = gpuSim.tex();
+  const full: HTMLCanvasElement[] = [];
+  for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+  if (N) {
+    const stops = pal().stops;
+    const [hh, ss, ll] = stops[Math.floor(stops.length / 2)];
+    const lc = hslToRgb(hh, ss, ll);
+    glr!.pushResident({
+      tex, n: resN, part: 0, kind: 2, full, core: full, halo: full, K,
+      tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+      f: { ...f0, lineW: pm === 0 ? 0.8 : pm === 1 ? Math.max(0.5, s * 0.3) : Math.max(0.7, s * 0.45), lineA: pm === 2 ? 0.9 : 1, maxD: D, seed, linkCol: [lc[0] / 255, lc[1] / 255, lc[2] / 255] },
+      pairs: { N, pmode: pm, per: pm === 2 ? 1 : 2, seg: pm === 0 ? 1 : pm === 1 ? 8 : 4 },
+    });
+  }
+  if (pm === 1) return;
+  // Constellation: a dot at each (its size); lightning: a small bright square.
+  const f: Record<string, number | number[]> = { ...f0, d0: pm === 0 ? s : s * 0.8, alphaK: 1, splitPx: 0, coreF: 1, haveCore: 1, mb: 0, mbS: 0, fadeQ: 1, shp: 0 };
+  if (pm === 2) f.uniformSz = 1;
+  glr!.pushResident({ tex, n: resN, part: 0, kind: 2, full, core: full, halo: full, f, K });
+}
+// Colours the CPU works out per particle from its own data (homes, face
+// groups, the spectrum shape), sent with the extras (K.x).
+function resColK() {
+  const c = settings.colorBy;
+  return c === 'face' || c === 'spectrum' || c === 'camera' || (c === 'image' && !!(imgCol && imgShades && settings.shape === 'image'));
+}
+// The extras the GPU draws with (gpusim.ts extras): a colour of its own, the
+// light on a solid, a firefly's phase. Null when none is needed.
+// The colours the GPU works out itself (gpusim.ts colours), from the grid of
+// shades, the spectrum shape or the face groups: sent only when they change.
+function resColGpu(): ResColour | null {
+  const S = settings;
+  const c = S.colorBy;
+  const shades = SHADES;
+  if (c === 'spectrum') {
+    const p = resParamNow;
+    if (!p || p.kind < 3) return { mode: 0, shades };
+    return { mode: 2, shades, spec: { n: specN(), ring: p.kind === 4, centre: S.specLayout === 'centre', lv: spec } };
+  }
+  if (c === 'camera') {
+    if (!camShades || !(cam.on || picOn())) return { mode: 0, shades };
+    let map: [number, number, number, number];
+    if (cam.on) {
+      const k = camMap.sc * camMap.mir;
+      map = [CG_W / (cam.width * k), ((camMap.ox - w / 2 / k) * CG_W) / cam.width, CG_H / (cam.height * camMap.sc), ((camMap.oy - h / 2 / camMap.sc) * CG_H) / cam.height];
+    } else map = [CG_W / imgMap.w, (-imgMap.x * CG_W) / imgMap.w, CG_H / imgMap.h, (-imgMap.y * CG_H) / imgMap.h];
+    return { mode: 1, shades, grid: { data: camRank, ver: camRankVer, gw: CG_W, gh: CG_H, map } };
+  }
+  if (c === 'image') {
+    const g = imgCol;
+    if (!g || !imgShades || S.shape !== 'image') return { mode: 0, shades };
+    return { mode: 1, shades, grid: { data: g.rank, ver: 0, gw: g.iw, gh: g.ih, map: [1 / g.step, -g.ix, 1 / g.step, -g.iy] } };
+  }
+  if (c === 'face') {
+    if (!partGroup.length || !isCam() || !faceMode()) return { mode: 0, shades };
+    return { mode: 3, shades, face: { grp: partGroup, ver: 0, faces: cam.faces.length, groups: FACE_GROUPS } };
+  }
+  return null;
+}
+function resExtras() {
+  const cg = resColGpu();
+  if (cg) return gpuSim.colours(Math.min(resN, n), cg);
+  const col = resColK();
+  // A shape whose homes the GPU works out brings its light and facing (gpusim.ts extrasLit).
+  const gpuLit = !!resParamNow && resParamNow.kind === 2 && (lightOn || facingOn);
+  if (!col && !lightOn && !gpuLit) return null;
+  const m = Math.min(resN, n);
+  if (gpuLit && !col) return gpuSim.extrasLit(m, false);
+  const K = gpuSim.kRoom();
+  for (let i = 0, q = 0; i < m; i++, q += 4) {
+    K[q] = col ? (shadeIndex(i) + 0.5) / SHADES : -1;
+    K[q + 1] = lightOn && !gpuLit ? shadeLit[i] : 1;
+  }
+  return gpuLit ? gpuSim.extrasLit(m, true) : gpuSim.extras(m);
+}
+// Fireflies are in the look: their blink clocks run on the GPU (gpusim.ts steerPass).
+const ffOn = () => settings.render === 'fireflies' || (settings.render === 'mixed' && mixStyles().includes('fireflies'));
+// Glyphs picked at random (gl): a set first, then a character in it; as a
+// table the GPU looks up by gl (512 steps).
+function glyphPickCells() {
+  const out: HTMLCanvasElement[] = [];
+  for (let e = 0; e < 512; e++) {
+    const f = ((e + 0.5) / 512) * glyphSpans.length;
+    const [start, len] = glyphSpans[f | 0];
+    out.push(glyphSprite(glyphChars[start + (((f % 1) * len) | 0)]));
+  }
+  return out;
+}
 // Queue the resident particles for drawing, as drawStyle would (s: size).
 function resDraw(s: number) {
-  const st = settings.render as SpriteStyle | 'dots';
-  const dots = st === 'dots';
-  const sprite = dots ? null : SPRITES[st];
-  const sphere = st === 'marbles';
-  const kind = dots ? 2 : sphere ? 3 : FLICKER.has(st) ? 1 : 0;
-  const full: HTMLCanvasElement[] = [];
-  for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : sphere ? glSprite('disc', k) : spriteFor(st as SpriteStyle, k));
-  let core = full;
-  let halo = full;
-  let splitPx = 0;
-  let coreF = 1;
-  let haveCore = 1;
-  if (kind === 0 && glOnly && halfHalos && HALO_CUT[st as SpriteStyle] !== undefined) {
-    const sp = full.map((img) => splitFor(img)!);
-    halo = sp.map((e) => e.halo);
-    core = sp.map((e, k) => e.core ?? full[k]);
-    haveCore = sp[0].core ? 1 : 0;
-    coreF = sp[0].f;
-    splitPx = 14 / dpr;
-  }
+  const S = settings;
+  const mix = S.render === 'mixed' ? mixStyles() : [S.render];
+  const K = resExtras();
+  const base = resBaseU(s, mix.length);
+  const tex = gpuSim.tex();
+  resDrawMix(mix, base, s, K, tex);
+}
+// What every resident drawing takes: the look, the sizes, the music.
+function resBaseU(s: number, mixN = 1): Record<string, number | number[]> {
   const S = settings;
   const ls = S.lifespan > 0 ? S.lifeSize : 'none';
   const bands = reacting() ? S.audioBands : 0;
   const L = audio.levels;
-  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0 && !showSz;
-  const f: Record<string, number | number[]> = {
+  const kids = kidTo > kidFrom;
+  const hunt = S.predLook === 'bigger' ? huntersNow() : 0;
+  const uni = S.sizeVar <= 0 && ls === 'none' && bands <= 0 && S.depth <= 0 && !showSz && !kids && !lightOn && hunt <= 0;
+  if (gpuSim.resident) meanSpeed = meanSpeed * 0.9 + gpuSim.meanV * 0.1;
+  const base: Record<string, number | number[]> = {
     ...resLookU(),
-    d0: dots ? s : s * sprite!.scale,
-    alphaK: sprite ? sprite.alpha : 1,
-    splitPx,
-    coreF,
-    haveCore,
-    mb: S.motionBlur * 6,
-    mbS: kind === 0 && S.motionBlur > 0 ? 6 * S.motionBlur : 0,
     tNow: t,
     uniformSz: uni ? 1 : 0,
     sizeVar: S.sizeVar,
     lifeSz: ls === 'none' ? 0 : ls === 'grow' ? 1 : ls === 'shrink' ? 2 : 3,
     bandSize: bands > 0 ? [1 + (0.5 + L.bass * 0.8) * bands, 1 + (L.mid - 0.3) * 0.6 * bands, 1 + (L.treble * 0.8 - 0.45) * bands] : [1, 1, 1],
-    fadeQ: dots ? 1 : 0,
+    meanV: meanSpeed,
+    mixN: mixN > 1 ? mixN : 0,
+    hunt,
+    kidsOn: kids ? 1 : 0,
+    kidSz: S.spawnSize,
+    litK: lightOn ? S.solidLight : 0,
+    sBase: s,
     ...showResU(),
   };
-  const tex = gpuSim.tex();
-  glr!.pushResident({ tex, n: resN, part: 0, kind: kind as 0 | 1 | 2 | 3, full, core, halo, f });
-  if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f });
+  return base;
+}
+function resDrawMix(mix: string[], base: Record<string, number | number[]>, s: number, K: WebGLTexture | null, tex: ReturnType<typeof gpuSim.tex>) {
+  const S = settings;
+  mix.forEach((st, m) => {
+    const f0 = { ...base, mixSel: m };
+    if (st in RES_PAIRS) return resPairs(st, f0, s, K);
+    const shapes = RES_SHAPES[st];
+    if (shapes) {
+      const glyph = st === 'glyphs';
+      const spr = st === 'sprite';
+      const extra: Partial<ResJob> = {};
+      const f: Record<string, number | number[]> = { ...f0, fadeQ: 1 };
+      if (glyph) {
+        extra.cells = glyphChars.slice(0, 512).map((ch) => glyphSprite(ch));
+        extra.tints = shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]);
+        const pick = S.glyphPick;
+        f.glyphPick = pick === 'speed' ? 1 : pick === 'heading' ? 2 : pick === 'size' ? 3 : pick === 'sequence' ? 4 : 0;
+        f.glyphN = Math.min(512, glyphChars.length);
+        f.glyphRot = S.glyphRotate === 'none' ? 0 : S.glyphRotate === 'heading' ? 1 : 2;
+        f.glyphSz = Math.max(6, s * 5 * S.glyphScale) * (SPRITE_PX / GLYPH_PX);
+        // The random pick (gl) takes a set first, then a character in it.
+        if (f.glyphPick === 0) {
+          extra.cells = glyphPickCells();
+          f.glyphN = 512;
+        }
+      } else if (spr) {
+        const frames = spriteFramesNow();
+        const R = spriteRowsIdx.length;
+        const cells: HTMLCanvasElement[] = [];
+        const rows: number[] = [];
+        for (const row of spriteRowsIdx) {
+          rows.push(cells.length, row.length);
+          for (const fi of row) cells.push(S.spriteTint ? spriteGrey[fi] : frames[fi]);
+        }
+        extra.cells = cells;
+        extra.rows = rows;
+        if (S.spriteTint) extra.tints = shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]);
+        f.frames = R;
+        f.oneRow = S.spriteRow > 0 ? Math.min(R, S.spriteRow) - 1 : -1;
+        f.fps = S.spriteFps;
+        f.glyphRot = S.spriteTurn === 'heading' ? 1 : S.spriteTurn === 'spin' ? 2 : 0;
+        f.d0 = s * S.spriteScale;
+      }
+      for (const [shp, img] of shapes) {
+        const full: HTMLCanvasElement[] = [];
+        for (let k = 0; k < RES_SHADES; k++) full.push(img(k));
+        glr!.pushResident({ tex, n: resN, part: 0, kind: 4, full, core: full, halo: full, f: { ...f, shp }, K, M: shp === 12 ? gpuSim.memTex() : null, ...extra });
+      }
+      return;
+    }
+    const sp = st as SpriteStyle | 'dots';
+    const dots = sp === 'dots';
+    const sprite = dots ? null : SPRITES[sp];
+    const sphere = sp === 'marbles';
+    const bub = sp === 'bubbles' && S.lifespan > 0;
+    const kind = bub ? 4 : dots ? 2 : sphere ? 3 : FLICKER.has(sp) ? 1 : 0;
+    const full: HTMLCanvasElement[] = [];
+    for (let k = 0; k < RES_SHADES; k++) full.push(dots ? glSprite('square', k) : sphere ? glSprite('disc', k) : spriteFor(sp as SpriteStyle, k));
+    let core = full;
+    let halo = full;
+    let splitPx = 0;
+    let coreF = 1;
+    let haveCore = 1;
+    if (kind === 0 && glOnly && halfHalos && HALO_CUT[sp as SpriteStyle] !== undefined) {
+      const spl = full.map((img) => splitFor(img)!);
+      halo = spl.map((e) => e.halo);
+      core = spl.map((e, k) => e.core ?? full[k]);
+      haveCore = spl[0].core ? 1 : 0;
+      coreF = spl[0].f;
+      splitPx = 14 / dpr;
+    }
+    const f: Record<string, number | number[]> = {
+      ...f0,
+      d0: dots ? s : s * sprite!.scale,
+      alphaK: sprite ? sprite.alpha : 1,
+      splitPx,
+      coreF,
+      haveCore,
+      mb: S.motionBlur * 6,
+      mbS: kind === 0 && S.motionBlur > 0 ? 6 * S.motionBlur : 0,
+      fadeQ: dots ? 1 : 0,
+      shp: bub ? 15 : 0,
+    };
+    glr!.pushResident({ tex, n: resN, part: 0, kind: kind as ResJob['kind'], full, core, halo, f, K });
+    if (splitPx > 0) glr!.pushResident({ tex, n: resN, part: 1, kind: 0, full, core, halo, f, K });
+  });
 }
 // What both resident drawings need: the fade, the colour and where it's drawn.
 function resLookU(): Record<string, number | number[]> {
@@ -491,11 +830,54 @@ let resField: ResField | null = null;
 function resSplat() {
   if (!resField) resField = new ResField(glr!.gl);
   const { gw, gh, c } = fieldR;
-  const go = () => resField!.splat(gpuSim.tex(), resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h] });
+  const K = resExtras();
+  // The extras the look takes per cell (webgl.ts SPLAT_VS xMode).
+  const st = settings.render;
+  const xMode = st === 'marbling' || st === 'frost' ? 1 : st === 'rivals' ? 2 : st === 'ants' ? 3 : st === 'mycelium' ? 4 : 0;
+  const every = Math.max(1, Math.round(resN / 140));
+  const go = (read = true) => resField!.splat({ ...gpuSim.tex(), K, M: gpuSim.memTex() }, resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h], meanV: gpuSim.meanV, xMode, every }, read);
+  // The looks grown on the GPU take this frame's splat where it is.
+  if (fieldR.sim && st !== 'colonise') {
+    resField.drop();
+    if (go(false)) fieldR.simIn = resField.grids();
+    return;
+  }
   if (!resField.has() && !go()) return;
   const g = resField.take();
   go();
-  if (g && g.gw === gw && g.gh === gh && g.c === c) fieldR.addGrid(g.d, g.z);
+  if (g && g.gw === gw && g.gh === gh && g.c === c) fieldR.addGrid(g.d, g.z, g.x);
+}
+
+// A sample of the resident particles for the looks drawn from a few
+// (RES_SAMPLE): last frame's, put into the CPU's copy and the buckets, and
+// this frame's started.
+let resSampler: ResSample | null = null;
+function resSample(s: number) {
+  if (!glr) return;
+  if (!resSampler) resSampler = new ResSample(glr.gl);
+  const st = settings.render;
+  const live = Math.max(1, gpuSim.alive || n);
+  const stride = SEED_STYLES.has(st) ? FieldRender.seedStride(st, w, h, n) : Math.max(1, Math.ceil(live / (st === 'fieldlines' ? 3000 : st === 'lowpoly' ? (settings.depth > 0 ? 760 : 380) : 350)));
+  const got = resSampler.take();
+  resSampler.start({ ...gpuSim.tex(), K: resExtras() }, resN, stride, { ...resBaseU(s), view: [w, h] });
+  if (!got) return;
+  uniformSize = false;
+  const { s0, s1 } = got;
+  for (let q = 0; q < got.m; q++) {
+    const o = q * 4;
+    if (s1[o + 3] < 0.5) continue;
+    const i = q * got.stride;
+    if (i >= n) break;
+    px[i] = s0[o];
+    py[i] = s0[o + 1];
+    vx[i] = s0[o + 2];
+    vy[i] = s0[o + 3];
+    psz[i] = s1[o + 2];
+    const k = s1[o] | 0;
+    const a = s1[o + 1];
+    if (a >= 0.99) buckets[k].push(i);
+    else if (a > 0) fadeBuckets[Math.min(FADE_LEVELS - 1, (a * FADE_LEVELS) | 0)][k].push(i);
+  }
 }
 
 // The particle count with the Density macro applied.
@@ -518,9 +900,8 @@ function growCap(full: number) {
   return Math.round(growFx.from * Math.pow(Math.max(1, full / growFx.from), u));
 }
 function ensureCount(want = countNow()) {
-  // Already this many: nothing to do (and resident particles stay on the GPU).
+  // Already this many: nothing to do.
   if (want === n && want <= cap) return;
-  simSync();
   if (want > cap) {
     const grow = (a: Float32Array) => {
       const b = new Float32Array(want);
@@ -533,6 +914,8 @@ function ensureCount(want = countNow()) {
   // With a shape on, newcomers appear beside an existing particle, so they
   // join the formation instead of flying in from anywhere on screen.
   const near = (settings.shape !== 'none' || settings.budding || growFx) && n > 0 ? n : 0;
+  // Beside where they are now: the GPU's latest copy.
+  if (near && want > n) resMirror();
   for (let i = n; i < want; i++) {
     if (near) {
       const j = (Math.random() * near) | 0;
@@ -553,11 +936,18 @@ function ensureCount(want = countNow()) {
 // faded, instead of vanishing. More: any that were fading come back first.
 const OUT_SEC = 0.9;
 function setCount(want: number) {
-  simSync();
-  for (let i = 0; i < Math.min(want, n); i++) gone[i] = 0;
+  for (let i = 0; i < Math.min(want, n); i++)
+    if (gone[i]) {
+      gone[i] = 0;
+      resGone(i);
+    }
   if (want >= n) return ensureCount(want);
   const now = performance.now() / 1000;
-  for (let i = want; i < n; i++) if (!gone[i]) gone[i] = now;
+  for (let i = want; i < n; i++)
+    if (!gone[i]) {
+      gone[i] = now;
+      resGone(i);
+    }
   trimGone();
 }
 function trimGone() {
@@ -570,7 +960,7 @@ function trimGone() {
 let fadeClock = 0;
 
 function spawn(i: number, x: number, y: number) {
-  simSync();
+  resPut(i);
   if (sndOn) sndBorn++;
   px[i] = ox[i] = x;
   py[i] = oy[i] = y;
@@ -583,7 +973,7 @@ function spawn(i: number, x: number, y: number) {
 
 // Starting velocity: a gentle random drift, plus the Launch settings.
 function launch(i: number) {
-  simSync();
+  resPut(i);
   vx[i] = (Math.random() - 0.5) * 0.4;
   vy[i] = (Math.random() - 0.5) * 0.4;
   const v = settings.launchSpeed;
@@ -596,7 +986,7 @@ function launch(i: number) {
 }
 
 function rebirth(i: number) {
-  simSync();
+  resPut(i);
   age[i] = 0;
   rest[i] = 0;
   rnd[i] = Math.random();
@@ -679,7 +1069,7 @@ function resize() {
       oy[i] *= sy;
     }
   }
-  if (!gpuSim.resident)
+  if (!gpuSim.resident || resPulled)
     for (let i = 0; i < n; i++) {
       if (px[i] > w || py[i] > h) spawn(i, Math.random() * w, Math.random() * h);
     }
@@ -1453,7 +1843,24 @@ if (import.meta.env.DEV)
       refresh();
     },
     open: (id: string) => openSection(id),
-    path: () => ({ n, resident: gpuSim.resident, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, simPick: { ...simPick }, look: resLook(), pick: { ...resPick }, fluidGl, grid: gpuSim.fluidGrid }),
+    names: () => PRESETS.map(([k]) => k),
+    // Play a built-in scene at once (no morph), and read the audit since the last call.
+    scene: (name: string) => {
+      const p = PRESETS.find(([k]) => k === name)?.[1];
+      if (!p) return false;
+      const m = settings.morph;
+      settings.morph = 0;
+      apply(p, false);
+      settings.morph = m;
+      return true;
+    },
+    audit: () => {
+      const A = auditNow();
+      const out = JSON.parse(JSON.stringify(A));
+      Object.assign(A, { frames: 0, res: 0, why: {}, syncs: {} });
+      return out;
+    },
+    path: () => ({ n, resident: gpuSim.resident, sim: !!fieldR.simIn, homes: resParamNow ? resParamNow.kind : 0, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, look: resLook(), why: resLookWhy(), fluidGl, grid: gpuSim.fluidGrid }),
     spread: () => {
       const used = new Set<number>();
       let alive = 0;
@@ -1583,7 +1990,7 @@ function fluidStep(dt: number, kick: number) {
   }
   const P = { w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2] as [number, number, number, number], wrap: S.edges === 'wrap', ptr, kick };
   // On the GPU while the particles move there: a finer grid, read there directly.
-  fluidGl = (gpuSim.resident || (simElig && simWantGpu())) && gpuSim.fluidStep(P, S.fluidPush, n);
+  fluidGl = (gpuSim.resident || simElig) && gpuSim.fluidStep(P, S.fluidPush, n);
   if (fluidGl) return;
   fluid.step({ ...P, push: S.fluidPush > 0 ? { k: S.fluidPush, n, px, py, vx, vy, dead } : null });
 }
@@ -1757,15 +2164,116 @@ function pileBuild(floorY: number, bowlD: number) {
     const u = (((c + 0.5) * pileCell) / w) * 2 - 1;
     pileTop[c] = floorY - bowlD * u * u;
   }
-  // Each grain on a heap (rest 2, not one stuck on an obstacle) raises its column.
+  // Each grain on a heap (rest 2, not one stuck on an obstacle) raises its
+  // column (on the GPU: counted there, gpusim.ts pileCount).
+  if (gpuSim.resident) return;
   for (let i = 0; i < n; i++) {
     if (rest[i] !== 2 || dead[i]) continue;
     pileTop[Math.min(pileN - 1, Math.max(0, (px[i] / pileCell) | 0))] -= pileGrain;
   }
 }
 
+// What happened on the GPU last step (gpusim.ts SimEvent): hits and ends of
+// life make children, children that are done free their slots, and brushes
+// make sounds. The particle's own place comes with the event.
+// The steering looks on the GPU: the trail they smell, from the look's grid.
+function resSteer(dt: number): ResSteer | null {
+  const S = settings;
+  if (!STEER_STYLES.has(S.render) || !resLook()) return null;
+  const T = fieldR.steerTrail();
+  if (!T) return null;
+  if (S.render === 'ants') {
+    const wl = wellList();
+    if (wl.length) T.food = wl.flatMap((q) => [q.x * w, q.y * h]);
+  }
+  return { ...T, dt: Math.min(0.1, dt / 60), every: Math.max(1, Math.round(n / 140)) };
+}
+function resEvents() {
+  const S = settings;
+  for (const e of gpuSim.events()) {
+    const i = e.i;
+    if (i < 0 || i >= n) continue;
+    if (e.kind === 6) {
+      // A termite moved a grain.
+      fieldR.termite(Math.round(e.k), Math.round(e.nx));
+      continue;
+    }
+    if (e.kind === 5) {
+      if (sndOn) sndHit(e.x, e.y, e.k, tone[i]);
+      continue;
+    }
+    if (e.kind === 1) {
+      if (S.spawnOn === 'hit' && e.k > 0.6 && (!kid[i] || (kid[i] === 1 && S.spawnChain))) {
+        resAt(i, e.x, e.y, e.vx, e.vy);
+        spawnBurst(i, kid[i] ? 2 : S.spawnCount, e.nx, e.ny, Math.min(1.5, 0.4 + e.k / 2.5));
+      }
+      continue;
+    }
+    if (e.kind === 2) {
+      // The end of a life: the place it ended (it starts again elsewhere).
+      if (S.spawnOn === 'death' && S.spawnCount > 0 && !kid[i] && !free[i]) {
+        resAt(i, e.nx, e.ny, 0, 0);
+        spawnBurst(i, S.spawnCount);
+      }
+      continue;
+    }
+    // A child done (3: its life over; 4: it left the screen).
+    if (e.kind === 3 && kid[i] === 1 && S.spawnChain && i >= kidFrom && i < kidTo) {
+      resAt(i, e.x, e.y, e.nx, e.ny);
+      spawnBurst(i, 2);
+    }
+    kidFree(i);
+  }
+}
+// The CPU's copy of particle i, as an event reported it (for a burst from there).
+function resAt(i: number, x: number, y: number, vX: number, vY: number) {
+  px[i] = x;
+  py[i] = y;
+  vx[i] = vX;
+  vy[i] = vY;
+}
+// Hunters on the GPU: the CPU picks each one's prey and when to give up,
+// from the places and nearest prey the GPU last saw (huntLook).
+const huntAt: { x: number; y: number; d: number }[] = [];
+function huntPlan(pred: number) {
+  const S = settings;
+  const H = gpuSim.hunters();
+  const prey: number[] = [];
+  const boom: number[] = [];
+  for (let p = 0; p < pred; p++) {
+    if (H) {
+      huntAt[p] = { x: H[p].x, y: H[p].y, d: H[p].d };
+      predNear[p] = H[p].near >= pred ? H[p].near : -1;
+      // The CPU's copy of the hunter, for drawing its ring.
+      px[p] = H[p].x;
+      py[p] = H[p].y;
+    }
+    // Hunters wear the palette's hottest colour (unless hidden in the crowd).
+    const tn = S.predLook !== 'same' ? 0.98 : tone[p];
+    if (tone[p] !== tn) {
+      tone[p] = tn;
+      resTone(p);
+    }
+    let t = predPrey[p];
+    const near = S.predChase === 'nearest' && predNear[p] >= pred && predNear[p] < n;
+    if (near) t = predPrey[p] = predNear[p];
+    else if (t < pred || t >= n || --predTime[p] <= 0) {
+      t = pred + ((Math.random() * (n - pred)) | 0);
+      predPrey[p] = t;
+      predTime[p] = 90 + Math.random() * 60;
+    }
+    let b = 1;
+    if (H && huntAt[p] && huntAt[p].d < 6) {
+      // Caught (as the GPU saw it): pick another; a burst scatters the prey round it.
+      predTime[p] = 0;
+      if (S.predCatch === 'burst') b = 8;
+    }
+    prey.push(t);
+    boom.push(b);
+  }
+  return { prey, boom, see: predSee(), cruise: 2.6 * S.predSpeed, eat: S.predCatch === 'eaten' };
+}
 function step(dt: number) {
-  simLand();
   updateFlowFreqs();
   recordHistory();
   t += dt / 60;
@@ -1994,6 +2502,8 @@ function step(dt: number) {
     emitMany(births);
     births = 0;
   }
+  // Trails and beat bursts start from where the parents are: the GPU's latest copy.
+  if (gpuSim.resident && (S.spawnOn === 'trail' || S.spawnOn === 'beat') && kidTo > kidFrom) resMirror();
   spawnTick(dt, on && A.beat);
   const deathKids = S.spawnOn === 'death' ? S.spawnCount : 0;
   const hitKids = S.spawnOn === 'hit';
@@ -2016,19 +2526,17 @@ function step(dt: number) {
   const swarmWant = swFl > 0 || S.space > 0 || hunters > 0 || !!pairR;
   let swarm = false;
   const depthOn = settings.depth > 0;
-  // The forces and the move run on the GPU when they can (gpusim.ts), the
-  // bookkeeping before and the edges after stay here. Anything the GPU step
-  // can't take (more waves, wells or camera points than it has room for)
-  // keeps the whole step on the CPU, so a scene never changes with the path.
-  simElig = n >= GPU_SIM_MIN && gpuSimOn && handPts.length <= SIM_MAX_HANDS && sweepPts.length <= SIM_MAX_SWEEP && pullPts.length <= SIM_MAX_PULL && pinchPts.length <= SIM_MAX_PINCH && waves.length <= SIM_MAX_WAVES && wellsNow.length <= SIM_MAX_WELLS && gpuSim.ok();
+  // The whole step runs on the GPU wherever it can (gpusim.ts). More waves,
+  // wells or camera points than it has room for: the newest ones it holds.
+  simElig = gpuSimOn && gpuSim.ok();
   // Everything the GPU step needs to know this frame.
   const simF = (aux = false): SimForces => {
     const fg = fluidGl ? gpuSim.fluidGrid : null;
     const fl = S.flowType !== 'fluid' ? null : fg ? { ...fg, u: fluid.u, v: fluid.v, gl: true } : fluid;
     const wv: number[] = [];
-    for (const v of waves) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
+    for (const v of waves.slice(-SIM_MAX_WAVES)) wv.push(v.x ?? 0, v.y ?? 0, v.r, v.width, v.life, v.force, SIM_WAVES[v.kind] ?? 0, v.soft ? 1 : 0, v.angle ?? 0, v.dir ?? 1, 0, 0);
     const wl: number[] = [];
-    for (const p of wellsNow) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
+    for (const p of wellsNow.slice(-SIM_MAX_WELLS)) wl.push(p.x, p.y, p.kind === 'attract' ? 1 : p.kind === 'repel' ? 2 : 3);
     const hop = hopKick > 0.02 && hopMax > hopMin ? hopKick * hopAmt * 1.2 : 0;
     return {
       w, h, dt, t,
@@ -2056,13 +2564,13 @@ function step(dt: number) {
       speed: speedNow,
       depth: depthOn ? settings.depth : 0,
       place: [place.on ? 1 : 0, place.cx, place.cy, place.ox, place.oy, place.c, place.s],
-      hands: handPts.flatMap((q) => [q.x, q.y]),
+      hands: handPts.slice(-SIM_MAX_HANDS).flatMap((q) => [q.x, q.y]),
       handR, handF,
       handMode: settings.camHands === 'attract' ? 1 : settings.camHands === 'repel' ? 2 : 3,
-      pinches: pinchPts.flatMap((q) => [q.x, q.y]),
-      sweeps: sweepPts.flatMap((q) => [q.x, q.y, q.vx, q.vy, q.r]),
+      pinches: pinchPts.slice(-SIM_MAX_PINCH).flatMap((q) => [q.x, q.y]),
+      sweeps: sweepPts.slice(-SIM_MAX_SWEEP).flatMap((q) => [q.x, q.y, q.vx, q.vy, q.r]),
       sweepK: settings.poseSweep,
-      pulls: pullPts.flatMap((q) => [q.x, q.y, q.r, q.f]),
+      pulls: pullPts.slice(-SIM_MAX_PULL).flatMap((q) => [q.x, q.y, q.r, q.f]),
       scope: scopeK > 0 ? scopePts : null,
       scopeK,
       chladni: plate,
@@ -2074,12 +2582,20 @@ function step(dt: number) {
       fluid: fl && { W: fl.W, H: fl.H, cell: fl.cell, wrap: S.edges === 'wrap', u: fl.u, v: fl.v, gen: fl.gen, gl: 'gl' in fl && fl.gl },
     };
   };
-  // Resident: nothing here needs the CPU to touch each particle, so they
-  // stay on the GPU between frames and are drawn from there (no copy back).
-  const resGo =
-    simElig && resWanted() && !pile && stones.length <= RES_MAX_STONES && !(sndOn && (ob || stones.length)) && !(swarmWant && hunters > 0) && !(kidTo > kidFrom) && !hitKids &&
-    !(deathKids && lifeOn) && !(sndOn && (settings.edges === 'bounce' || settings.sndHitFrom === 'edge'));
-  if (resGo && (gpuSim.resident ? resN === n : resEnter())) {
+  // On the GPU: the particles stay there between frames and are drawn from
+  // there. What the CPU changed is sent first (resFlush), and what happened
+  // to them there (hits, ends of life, children leaving) comes back as events.
+  if (gpuSim.resident && simElig) resEvents();
+  const resGo = simElig && (gpuSim.resident || resEnter()) && resFlush();
+  if (import.meta.env.DEV) {
+    const A = auditNow();
+    A.frames++;
+    if (resGo) A.res++;
+    else auditWhy(simElig ? 'GPU refused' : 'no GPU');
+    if (resGo && !resLook()) auditWhy(RES_SAMPLE.has(settings.render) && glr ? 'sample' : `mirror:${resLookWhy()}`);
+  }
+  if (resGo) {
+    resPulled = false;
     let renewP = 0;
     if (settings.renew > 0 && !lifeOn && !emitting && settings.shape === 'none' && n > 0) {
       // The CPU picks this many at random a frame; here each has that chance.
@@ -2087,16 +2603,6 @@ function step(dt: number) {
       const k = Math.floor(renewAcc);
       renewAcc -= k;
       renewP = k / n;
-    }
-    if (resHomesDirty) {
-      resHomesDirty = false;
-      const A = gpuSim.A;
-      for (let i = 0, q = 0; i < n; i++, q += 4) {
-        A[q] = hx[i];
-        A[q + 1] = hy[i];
-        A[q + 2] = pz[i];
-      }
-      gpuSim.homes(n);
     }
     const S2 = settings;
     swarm = swarmWant;
@@ -2131,11 +2637,27 @@ function step(dt: number) {
       obIn: settings.obsInside ? 1.8 : 1,
       stones,
       stoneM: OB_MARGIN,
-      swarm: swarmWant ? { range: swR, cols: Math.ceil(w / swR) + 1, rows: Math.ceil(h / swR) + 1, fl: swFl, sp: S2.space, fr: S2.flockRange, sd: S2.spaceDist, align: S2.flockAlign * macro.align, coh: S2.flockCohesion, sep: S2.flockSep, pair: pairR } : null,
+      swarm: swR > 0 ? { range: swR, cols: Math.ceil(w / swR) + 1, rows: Math.ceil(h / swR) + 1, fl: swFl, sp: S2.space, fr: S2.flockRange, sd: S2.spaceDist, align: S2.flockAlign * macro.align, coh: S2.flockCohesion, sep: S2.flockSep, pair: pairR } : null,
+      evOn: (hitKids ? 1 : 0) | ((deathKids && lifeOn) || kidTo > kidFrom ? 2 : 0) | (sndOn && (ob || stones.length || S2.edges === 'bounce' || S2.sndHitFrom === 'edge') ? 4 : 0),
+      meanV: meanSpeed,
+      sndEdge: sndOn && S2.sndHitFrom === 'edge',
+      fx: [fxAx, fxAy, fxJit],
+      hunt: hunters > 0 ? huntPlan(hunters) : null,
+      pile: pile ? { cell: pileCell, grain: pileGrain } : null,
+      steer: resSteer(dt),
+      ff: ffOn() ? { dt: Math.min(0.1, dt / 60), beat: reacting() && audio.levels.beat } : null,
+      param: resParamNow,
     });
+    gpuSim.history(usesRibbons() ? ribbonSteps() : 0);
+    simFrame++;
     return;
   }
-  simSync();
+  // The CPU steps them (no GPU): any on the GPU come back for good.
+  if (gpuSim.resident) {
+    simSync();
+    gpuSim.pull(0);
+    resDirty = false;
+  }
   swarm = swarmWant && swarmForces();
   if (births) emitMany(births);
   // Keep fresh: mark a trickle of particles to fade out and start over, so
@@ -2148,13 +2670,6 @@ function step(dt: number) {
       if (!dead[i] && span[i] <= 0) span[i] = age[i] + FADE_OUT;
     }
   }
-  const gpuGo = simElig && simWantGpu() && gpuSim.reserve(n);
-  const gS = gpuSim.S;
-  const gA = gpuSim.A;
-  const gB = gpuSim.B;
-  const gAux = gpuGo && (!!swarm || coast);
-  if (gpuGo) for (let q = 3; q < n * 4; q += 4) gA[q] = 2;
-  const gSwallow = gpuGo && settings.shape === 'none' && !emitting && wellsNow.some((p) => p.kind === 'attract');
   // After the move: floors, edges, obstacles and stones (the CPU and GPU paths share it).
   const afterMove = (i: number) => {
 
@@ -2739,96 +3254,9 @@ function step(dt: number) {
       rebirth(i);
       launch(i);
     }
-    // A particle an attractor is about to swallow takes the CPU path this
-    // frame, so its forces land in the same order as they always have.
-    if (gpuGo && !(gSwallow && wellsNow.some((wl) => wl.kind === 'attract' && Math.hypot(px[i] - wl.x, py[i] - wl.y) + 0.001 < Math.min(28, wellReach * 3 + 1e-9)))) {
-      const q = i * 4;
-      gS[q] = px[i];
-      gS[q + 1] = py[i];
-      gS[q + 2] = vx[i];
-      gS[q + 3] = vy[i];
-      gA[q] = hx[i];
-      gA[q + 1] = hy[i];
-      gA[q + 2] = pz[i];
-      gA[q + 3] = (free[i] || kid[i] ? 1 : 0) + (rest[i] ? 4 : 0);
-      if (gAux) {
-        gB[q] = swarm ? swx[i] : 0;
-        gB[q + 1] = swarm ? swy[i] : 0;
-        gB[q + 2] = coast && age[i] < 62 ? 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30)) : 0;
-      }
-      continue;
-    }
     if (!cpuMove(i)) continue;
     afterMove(i);
   }
-  if (gpuGo) {
-    const moved = gpuSim.send(n, simF(gAux));
-    if (!moved) gpuSimOn = false;
-    // Alive but not given to the GPU: moved on the CPU in the first pass.
-    for (let i = 0, q = 3; i < n; i++, q += 4) if (gA[q] === 2 && !dead[i]) gA[q] = 6;
-    const sent = n;
-    // The rest of the step lands when the result is fetched: at the start of
-    // the next frame, so the CPU never waits on a GPU that's still painting.
-    // Until then the picture shows the particles where they were (one frame
-    // behind); anything that moved or removed one in between is kept.
-    simLate = () => {
-      const R = moved && gpuSim.take() ? gpuSim.R : null;
-      const m = Math.min(sent, n);
-      for (let i = 0, q = 3; i < m; i++, q += 4) {
-        const f = gA[q];
-        // Born in between (not during this pass): it moves with the next step.
-        if (f > 1.5 && f < 3.5) {
-          if (!dead[i]) gA[q] = 6;
-        } else if (f < 5.5 && dead[i]) gA[q] = 6;
-      }
-      for (let i = 0; i < m; i++) {
-        const q = i * 4;
-        const f = gA[q + 3];
-        if (f > 5.5) continue;
-        if (f > 1.5 && f < 3.5) {
-          // Born during this pass (a hit's sparks) ahead of where it has got
-          // to: the CPU step would move it this frame, so it does here too.
-          if (dead[i] || !R) continue;
-          if (cpuMove(i)) afterMove(i);
-          continue;
-        }
-        if (R) {
-          // Changed since it was sent (a tap, a reset): the move is added on
-          // top of that change. Untouched, these are all zero.
-          const dx = px[i] - gS[q], dy = py[i] - gS[q + 1];
-          const dvx = vx[i] - gS[q + 2], dvy = vy[i] - gS[q + 3];
-          if (R[q + 2] >= SIM_STAYED) {
-            // Resting and not pushed hard enough to leave: stays put, as on the CPU.
-            ox[i] = px[i];
-            oy[i] = py[i];
-            vx[i] = dvx;
-            vy[i] = dvy;
-            continue;
-          }
-          ox[i] = px[i];
-          oy[i] = py[i];
-          px[i] = R[q] + dx;
-          py[i] = R[q + 1] + dy;
-          vx[i] = R[q + 2] + dvx;
-          vy[i] = R[q + 3] + dvy;
-        } else {
-          ox[i] = px[i];
-          oy[i] = py[i];
-        }
-        rest[i] = 0;
-        afterMove(i);
-      }
-    };
-    if (!moved) simLand();
-  }
-}
-
-// The GPU step's second half, waiting for its result (see step()).
-let simLate: (() => void) | null = null;
-function simLand() {
-  const f = simLate;
-  simLate = null;
-  f?.();
 }
 
 // --- swarm: flocking and personal space -------------------------------------
@@ -3197,14 +3625,20 @@ function usesRibbons() {
   return settings.render === 'ribbons' || (settings.render === 'mixed' && mixStyles().includes('ribbons'));
 }
 
+// Rounded: while a look morphs, ribbonLen glides through fractions, and a
+// fractional length left the ring index fractional (nothing drew).
+const ribbonSteps = () => Math.max(2, Math.round(settings.ribbonLen * macro.ribbon));
 function recordHistory() {
   if (!usesRibbons()) {
     histLen = 0;
     return;
   }
-  // Rounded: while a look morphs, ribbonLen glides through fractions, and a
-  // fractional length left the ring index fractional (nothing drew).
-  const L = Math.max(2, Math.round(settings.ribbonLen * macro.ribbon));
+  // Resident: the GPU keeps it (gpusim.ts history).
+  if (gpuSim.resident) {
+    histLen = 0;
+    return;
+  }
+  const L = ribbonSteps();
   if (histLen !== L || histCap < cap) {
     histLen = L;
     histCap = cap;
@@ -3477,14 +3911,21 @@ function modelTick(now: number) {
   const clips = modelClips(slot);
   if (!clips.length) return;
   const clip = S.modelClip - 1;
+  // Posed on the GPU while the particles are there (animateShape → gpuSim.modelFrame).
+  const gpu = gpuSim.resident && !!modelGpu(slot);
   if (clip < 0 || paused) {
-    poseModel(clip, modelT, slot);
+    modelClipNow = clip;
+    if (!gpu) poseModel(clip, modelT, slot);
     return;
   }
   const beat = S.modelBeat && reacting() ? 0.3 + audio.levels.level * 2.2 : 1;
   modelT += dt * S.modelSpeed * beat;
-  poseModel(Math.min(clip, clips.length - 1), modelT, slot);
+  modelClipNow = Math.min(clip, clips.length - 1);
+  if (!gpu) poseModel(modelClipNow, modelT, slot);
 }
+let modelClipNow = -1;
+// The animated model the GPU poses, when there is one.
+const modelG = () => (modelSolid() && modelClips(settings.shapeSolid).length ? modelGpu(settings.shapeSolid) : null);
 // A clip's name as words: "ThumbsUp" → "Thumbs up"; a lone clip with a file name ("horse_A_") just moves.
 function clipLabel(name: string, count: number) {
   if (count === 1 && /_/.test(name)) return 'Moving';
@@ -4255,7 +4696,6 @@ function faceExpressions() {
 function mouthStream(amt: number) {
   const f = cam.on ? cam.face : null;
   if (!f || amt < 0.12) return;
-  simSync();
   const mx = toSx((f.x[13] + f.x[14]) / 2);
   const my = toSy((f.y[13] + f.y[14]) / 2);
   const loud = reacting() ? 0.4 + audio.levels.level * 1.2 : 1;
@@ -4269,6 +4709,7 @@ function mouthStream(amt: number) {
     py[i] = oy[i] = my + (Math.random() - 0.5) * 4;
     vx[i] = Math.cos(a) * v * (Math.random() < 0.5 ? 1 : -1) * 0.8;
     vy[i] = Math.sin(a) * v;
+    resMove(i);
   }
 }
 
@@ -4654,7 +5095,6 @@ function eraseAt(x: number, y: number, r: number) {
 
 // The next particle for drawing: the oldest drawn one (or a parked one).
 function nextInk(x: number, y: number, tn = -1) {
-  simSync();
   const i = drawIdx++ % n;
   px[i] = ox[i] = x;
   py[i] = oy[i] = y;
@@ -4668,7 +5108,6 @@ function nextInk(x: number, y: number, tn = -1) {
 }
 
 function drawStroke(a: Pt2, b: Pt2, wide = 1, tn = -1) {
-  simSync();
   const d = Math.hypot(b.x - a.x, b.y - a.y);
   const steps = Math.min(120, Math.max(2, Math.round((d / 2) * Math.max(1, wide * 0.7))));
   const thick = (1 + settings.size * 1.5) * wide;
@@ -4681,7 +5120,6 @@ function drawStroke(a: Pt2, b: Pt2, wide = 1, tn = -1) {
 }
 
 function sprayFrom(x: number, y: number, dx: number, dy: number) {
-  simSync();
   const k = Math.max(2, Math.round(n / 300));
   const sp = Math.min(w, h) / 800;
   for (let q = 0; q < k; q++) {
@@ -4871,7 +5309,6 @@ function syncPool() {
   const want = cam.on && cam.face && (S.maskFx !== 'none' || S.voice) ? Math.round(n * S.maskShare) : 0;
   const from = n - want;
   if (from === poolFrom && n === poolTo) return;
-  simSync();
   for (let i = poolFrom; i < Math.min(poolTo, free.length); i++) {
     if (!free[i]) continue;
     free[i] = 0;
@@ -4881,8 +5318,10 @@ function syncPool() {
     }
   }
   for (let i = from; i < n; i++) {
+    if (free[i] && dead[i]) continue;
     free[i] = 1;
     dead[i] = 1;
+    resPut(i);
   }
   poolFrom = from;
   poolTo = n;
@@ -4892,9 +5331,9 @@ function syncPool() {
 function fxEmit(x: number, y: number, vX: number, vY: number, life: number, tn: number) {
   const size = poolTo - poolFrom;
   if (size <= 0) return;
-  simSync();
   let i = -1;
-  for (let q = 0; q < size; q++) {
+  // On the GPU the CPU doesn't follow which have ended: in turn (they're short-lived).
+  for (let q = 0; q < (gpuSim.resident ? 0 : size); q++) {
     const j = poolFrom + ((poolIdx + q) % size);
     if (dead[j]) {
       i = j;
@@ -4913,6 +5352,8 @@ function fxEmit(x: number, y: number, vX: number, vY: number, life: number, tn: 
   tone[i] = tn < 0 ? Math.random() : Math.max(0, Math.min(0.999, tn));
   rnd[i] = Math.random();
   pz[i] = 0.7 + Math.random() * 0.3;
+  rest[i] = 0;
+  resPut(i);
 }
 
 function faceFx(now: number) {
@@ -5169,8 +5610,10 @@ function rankColours(src: CanvasImageSource) {
     shades.push([r / c + lift, g / c + lift, bl / c + lift]);
   }
   camShades = shades;
+  camRankVer++;
   buildShades();
 }
+let camRankVer = 0;
 function camShade(i: number) {
   if (!camShades) return tone[i];
   if (!cam.on) {
@@ -6032,7 +6475,9 @@ function paramPoint(kind: string, u: number, v: number, t: number, R: number, ou
   }
 }
 function buildParamShape() {
-  simSync();
+  resMirror();
+  paramCpuNow();
+  resHomes();
   const S = settings;
   const kind = S.shape === 'geo' ? 'geo' : S.shape === 'solid' ? 'solid' : S.shapeLive === 'ring' ? 'ring' : 'bars';
   const R = (Math.min(w, h) / 2) * S.shapeSize;
@@ -6067,8 +6512,10 @@ let paramGlide: { fx: Float32Array; fy: Float32Array; start: number; dur: number
 let settingsShapeBefore = '';
 function animateShape(now: number) {
   const S = settings;
-  if (S.shape === 'none') return;
-  resHomes();
+  if (S.shape === 'none') {
+    resParamOff();
+    return resHomes();
+  }
   // Things that change the traced shapes: the next item in a sequence, the
   // clock's seconds, a new tempo.
   if (S.shape === 'sequence') {
@@ -6104,6 +6551,8 @@ function animateShape(now: number) {
   // Curves and solids glide on their own; a traced-shape glide would fight it.
   if (ps && homeGlide) homeGlide = null;
   if (!ps || ps.u.length !== n) {
+    resParamOff();
+    resHomes();
     if (ps) {
       shapeKey = '';
       buildShape();
@@ -6113,7 +6562,6 @@ function animateShape(now: number) {
   if (ps.kind === 'bars' || ps.kind === 'ring') updateSpectrum();
   const R = (Math.min(w, h) / 2) * S.shapeSize;
   const t = shapeTime();
-  const o = [0, 0, 0, 1, 1];
   // Let go of a turned solid and it keeps spinning, slowing over a few seconds.
   if (!orbit.drag && (orbit.vy || orbit.vp)) {
     orbit.yaw += orbit.vy;
@@ -6124,9 +6572,7 @@ function animateShape(now: number) {
   }
   const light = ps.kind === 'solid' && S.solidLight > 0;
   lightOn = light;
-  if (light && shadeLit.length < n) shadeLit = new Float32Array(px.length);
   facingOn = ps.kind === 'solid' && SUBSTANCES.has(S.render) && !MODEL_SOLIDS.includes(S.shapeSolid);
-  if (facingOn && facing.length < n) facing = new Float32Array(px.length);
   const g = paramGlide;
   let e = 1;
   if (g) {
@@ -6134,6 +6580,30 @@ function animateShape(now: number) {
     e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
     if (k >= 1) paramGlide = null;
   }
+  // On the GPU (gpusim.ts homesPass): the homes, light and facing are worked
+  // out there each step, from what each particle keeps (paramSend).
+  if (gpuSim.resident && resN === n) {
+    // The CPU's copies stay the right size for anything drawn from them (a sample).
+    if (lightOn && shadeLit.length < n) shadeLit = new Float32Array(px.length).fill(1);
+    if (facingOn && facing.length < n) facing = new Float32Array(px.length).fill(1);
+    paramSend(ps, t, R);
+    resParamNow = paramGpu(ps, t, R, g ? e : 1);
+    if (resParamNow.model) gpuSim.modelFrame(modelClipNow, modelT);
+    paramCpuStale = true;
+    return;
+  }
+  resParamNow = null;
+  paramSentKey = '';
+  resHomes();
+  paramHomesCpu(ps, t, R, g, e);
+}
+// The shape's homes worked out here, as the GPU would (paramPoint for each).
+function paramHomesCpu(ps: NonNullable<typeof paramShape>, t: number, R: number, g: typeof paramGlide, e: number) {
+  const S = settings;
+  const o = [0, 0, 0, 1, 1];
+  const light = lightOn;
+  if (light && shadeLit.length < n) shadeLit = new Float32Array(px.length);
+  if (facingOn && facing.length < n) facing = new Float32Array(px.length);
   // Split: the shape as copies of itself in a triangle's corners (Fractals).
   const split = (ps.kind === 'geo' || ps.kind === 'solid') && fracSplitNow > 0.002;
   const scx = w / 2;
@@ -6158,6 +6628,158 @@ function animateShape(now: number) {
     if (facingOn) facing[i] = o[4];
   }
 }
+// --- the shape's homes on the GPU ---------------------------------------------
+// What the next GPU step works the homes out with (null: the CPU's, in A).
+let resParamNow: ResParam | null = null;
+// The CPU's hx, hy are behind the GPU's (worked out again when needed: paramCpuNow).
+let paramCpuStale = false;
+let paramSentKey = '';
+let paramSentFor: object | null = null;
+let paramP = new Float32Array(0);
+let paramQ = new Float32Array(0);
+const GEO_T: Record<string, number> = { rose: 1, lissajous: 2, wave: 3 };
+// Points that change by themselves (a fractal zooming, an animated model) are
+// sent again every frame; the rest once, when the shape is built.
+const paramMoves = (ps: NonNullable<typeof paramShape>) => ps.kind === 'solid' && modelClips(settings.shapeSolid).length > 0 && !modelG();
+function paramSend(ps: NonNullable<typeof paramShape>, t: number, R: number) {
+  const S = settings;
+  const G = ps.kind === 'solid' ? modelG() : null;
+  const key = `${resGen}|${gpuSim.capacity}|${n}|${S.shapeGeo}|${S.shapeSolid}|${G ? G.count : hasModel(S.shapeSolid)}|${fractalDepthNow()}|${lightOn || facingOn}|${w}x${h}|${S.shapeSize}`;
+  const moves = paramMoves(ps);
+  if (key === paramSentKey && paramSentFor === ps && !moves) return;
+  const first = paramSentFor !== ps || key !== paramSentKey;
+  paramSentKey = key;
+  paramSentFor = ps;
+  const len = n * 4;
+  if (paramP.length < len) paramP = new Float32Array(len);
+  const P = paramP;
+  let Q: Float32Array | null = null;
+  if (ps.kind === 'geo') {
+    const geoT = GEO_T[S.shapeGeo] ?? 0;
+    const asp = w / 2 / Math.max(1, R);
+    // Fractals: the points before the zoom; the Julia set's start from here and move on the GPU.
+    const frac = isFractalGeo(S.shapeGeo);
+    if (S.shapeGeo === 'julia') gpuSim.juliaSet(juliaPoints(n), n);
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      const u = ps.u[i], v = ps.v[i];
+      if (geoT) (P[q] = 0), (P[q + 1] = 0);
+      else if (frac) [P[q], P[q + 1]] = fractalBase(S.shapeGeo, u, v, n);
+      else {
+        const [x, y] = geoPoint(S.shapeGeo, u, v, t, asp, n);
+        P[q] = x;
+        P[q + 1] = y;
+      }
+      P[q + 2] = u;
+      P[q + 3] = v;
+    }
+  } else if (G && gpuSim.modelSet(G)) {
+    // An animated model: each particle's surface point, posed on the GPU.
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      P[q] = Math.min(G.count - 1, Math.floor(ps.u[i] * G.count));
+      P[q + 1] = P[q + 2] = P[q + 3] = 0;
+    }
+  } else if (ps.kind === 'solid') {
+    const nrm = lightOn || facingOn;
+    if (nrm) {
+      if (paramQ.length < len) paramQ = new Float32Array(len);
+      Q = paramQ;
+    }
+    const txt = S.shapeSolid === 'text3d';
+    const e = 0.004;
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      const u = ps.u[i], v = ps.v[i];
+      const [x0, y0, z0] = solidPoint(S.shapeSolid, u, v);
+      P[q] = x0;
+      P[q + 1] = y0;
+      P[q + 2] = z0;
+      P[q + 3] = 0;
+      if (!Q) continue;
+      let nx: number, ny: number, nz: number;
+      if (txt) [nx, ny, nz] = textNormal(u);
+      else {
+        const [ax, ay, az] = solidPoint(S.shapeSolid, (u + e) % 1, v);
+        const [bx, by, bz] = solidPoint(S.shapeSolid, u, Math.min(1, v + e));
+        const ux = ax - x0, uy = ay - y0, uz = az - z0, vx2 = bx - x0, vy2 = by - y0, vz2 = bz - z0;
+        nx = uy * vz2 - uz * vy2;
+        ny = uz * vx2 - ux * vz2;
+        nz = ux * vy2 - uy * vx2;
+      }
+      const l = Math.hypot(nx, ny, nz);
+      if (l < 1e-9) Q[q] = Q[q + 1] = Q[q + 2] = Q[q + 3] = 0;
+      else {
+        Q[q] = nx / l;
+        Q[q + 1] = ny / l;
+        Q[q + 2] = nz / l;
+        Q[q + 3] = 1;
+      }
+    }
+  } else {
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      P[q] = ps.u[i];
+      P[q + 1] = ps.v[i];
+      P[q + 2] = P[q + 3] = 0;
+    }
+  }
+  // Where each glides from: the homes it had when the shape was built.
+  let F: Float32Array | null = null;
+  const gl0 = paramGlide;
+  if (first && gl0) {
+    F = new Float32Array(len);
+    const m = Math.min(n, gl0.fx.length);
+    for (let i = 0, q = 0; i < m; i++, q += 4) {
+      F[q] = gl0.fx[i];
+      F[q + 1] = gl0.fy[i];
+    }
+  }
+  gpuSim.paramSet(n, P.subarray(0, len), Q ? Q.subarray(0, len) : null, F);
+}
+function paramGpu(ps: NonNullable<typeof paramShape>, t: number, R: number, glide: number): ResParam {
+  const S = settings;
+  const kind = ps.kind === 'geo' ? 1 : ps.kind === 'solid' ? 2 : ps.kind === 'bars' ? 3 : 4;
+  const geoT = ps.kind === 'geo' ? GEO_T[S.shapeGeo] ?? 0 : 0;
+  const asp = w / 2 / Math.max(1, R);
+  const spin = ps.kind === 'geo' && GEO_SPINS(S.shapeGeo) && S.shapeSpin > 0 ? shapeT * S.shapeSpin * 0.6 : 0;
+  const yaw = (S.shapeSpin > 0 ? shapeT * (0.15 + S.shapeSpin * 0.9) : 0) + (S.shapeFacing * Math.PI) / 180 + orbit.yaw + (tilt.on ? tilt.x * 0.9 : 0);
+  const pitch = 0.45 + (S.shapeSpin > 0 ? 0.2 * Math.sin(t * 0.3) : 0) + (S.shapeTilt * Math.PI) / 180 + orbit.pitch + (tilt.on ? tilt.y * 0.6 : 0);
+  const split = (ps.kind === 'geo' || ps.kind === 'solid') && fracSplitNow > 0.002 ? fracSplitNow : 0;
+  const lay = S.specLayout === 'line' ? 0 : S.specLayout === 'centre' ? 1 : S.specLayout === 'floor' ? 2 : 3;
+  return {
+    kind,
+    geoT,
+    c: [w / 2, h / 2],
+    R,
+    spin,
+    time: t,
+    span: Math.min(1.6, asp * 0.95),
+    yaw,
+    pitch,
+    light: lightOn ? S.solidLight : 0,
+    facing: facingOn,
+    glide,
+    split,
+    model: kind === 2 && !!modelG(),
+    frac: kind === 1 && isFractalGeo(S.shapeGeo) ? { ...fractalZoomSpec(S.shapeGeo), zoom: fracZoomZ, c: juliaNow } : null,
+    spec: kind >= 3 ? { n: specN(), lay, peaks: !!S.specPeaks, cap: SPEC_CAP, gap: S.specGap, w, spin: shapeT * S.shapeSpin * 0.4, lv: spec, peak: specPeak } : undefined,
+  };
+}
+function resParamOff() {
+  if (resParamNow) paramCpuNow();
+  resParamNow = null;
+}
+// Bring the CPU's homes up to the GPU's (when something on the CPU needs them).
+function paramCpuNow() {
+  const ps = paramShape;
+  if (!paramCpuStale || !ps || ps.u.length !== n) return;
+  paramCpuStale = false;
+  const R = (Math.min(w, h) / 2) * settings.shapeSize;
+  const g = paramGlide;
+  let e = 1;
+  if (g) {
+    const k = Math.min(1, (performance.now() - g.start) / g.dur);
+    e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+  }
+  paramHomesCpu(ps, shapeTime(), R, g, e);
+}
 let seqBars = 0;
 let seqAt = 0;
 
@@ -6173,6 +6795,7 @@ let fracSplitNow = 0;
 let fracBarT = 0;
 let fracBars = 0;
 const splitOut = [0, 0];
+const juliaNow: [number, number] = [0, 0];
 function fractalStep(dt: number, on: boolean, L: typeof audio.levels, barSec: number) {
   const S = settings;
   if (S.fracZoom > 0) fracZoomZ += (dt / barSec) * S.fracZoom * 0.5;
@@ -6192,6 +6815,8 @@ function fractalStep(dt: number, on: boolean, L: typeof audio.levels, barSec: nu
   if (Math.abs(fracSplitLv - fracSplitNow) < 1e-3) fracSplitNow = fracSplitLv;
   const [cr, ci] = juliaC(S.juliaShape + fracBass * S.juliaBass * 0.1);
   setFractal(S.fracDepth, fracZoomZ, cr, ci);
+  juliaNow[0] = cr;
+  juliaNow[1] = ci;
 }
 // Grow: Depth ramps from one level to seven over four bars, then starts again.
 const growOn = () => animMap().fracDepth?.m === 'wave' && (animMap().fracDepth as { s: string }).s === 'ramp';
@@ -6316,7 +6941,10 @@ function buildShape() {
   const sz = animBase.shapeSize ?? S.shapeSize;
   const key = [S.shape, S.shapeText, S.shapeFont, S.imageMode, sz, w, h, n, shapeImage?.src ?? '', shapeMedia ? `${shapeMedia.src}#${mediaFrameNo}` : '', S.imageMode === 'person' ? cam.mediaGen : '', S.shape === 'camera' ? `${S.camMode}${S.camMirror}${camFrameNo}` : '', shapeDetail()].join('|');
   if (S.shape === 'none' || key === shapeKey) return;
-  simSync();
+  // Homes are the CPU's own: only the particles' places are read (the GPU's
+  // latest copy), to give each the nearest spot.
+  resMirror();
+  resHomes();
   if (S.shape === 'camera' && trackMode()) {
     // Face, hand and body modes: the homes follow the tracking every frame.
     shapeKey = key;
@@ -6551,7 +7179,9 @@ function playEntrance() {
 // fresh random spot ten times a second kept them all travelling: the shape
 // never filled in and swirled.) Returns false to rebuild from scratch.
 function keepOnPicture(): boolean {
-  simSync();
+  // Writes homes only; reads where they are (the GPU's latest copy).
+  resMirror();
+  resHomes();
   const M = imgWt!;
   const free: number[] = [];
   // Coverage in cells of 4×4 samples: how many particles stay in each.
@@ -6892,23 +7522,45 @@ function syncKids() {
   kidFrom = from;
   kidTo = end;
   if (kidStack.length < want) kidStack = new Int32Array(Math.max(want, cap));
+  if (kidOn.length < cap) {
+    kidOn = new Uint8Array(cap);
+    kidEnd = new Float32Array(cap);
+  }
+  kidOn.fill(0);
   kidTop = 0;
-  for (let i = from; i < end; i++) if (dead[i]) kidStack[kidTop++] = i;
+  for (let i = from; i < end; i++)
+    if (dead[i]) {
+      kidOn[i] = 1;
+      kidStack[kidTop++] = i;
+    } else kidEnd[i] = t + (span[i] - age[i]) / 60;
+  // The flags changed: the GPU's copy of them (A) goes with the next step.
+  resHomes();
+}
+// A child's slot is free again (the GPU said it's done).
+function kidFree(i: number) {
+  dead[i] = 1;
+  rest[i] = 0;
+  if (i < kidFrom || i >= kidTo || kidTop >= kidStack.length || kidOn[i]) return;
+  kidOn[i] = 1;
+  kidStack[kidTop++] = i;
 }
 function kidDied(i: number) {
-  simSync();
   if (dead[i]) return;
   dead[i] = 1;
   rest[i] = 0;
-  if (i >= kidFrom && i < kidTo && kidTop < kidStack.length) kidStack[kidTop++] = i;
+  if (i >= kidFrom && i < kidTo && kidTop < kidStack.length && !kidOn[i]) {
+    kidOn[i] = 1;
+    kidStack[kidTop++] = i;
+  }
 }
 // A child at x, y; false once the pool is busy.
 function kidEmit(x: number, y: number, vX: number, vY: number, tn: number, z: number, gen: number) {
-  simSync();
   let i = -1;
+  if (kidTop === 0 && gpuSim.resident) kidReclaim();
   while (kidTop > 0) {
     const j = kidStack[--kidTop];
-    if (j >= kidFrom && j < kidTo && dead[j] && kid[j]) {
+    kidOn[j] = 0;
+    if (j >= kidFrom && j < kidTo && (dead[j] || gpuSim.resident) && kid[j]) {
       i = j;
       break;
     }
@@ -6930,7 +7582,21 @@ function kidEmit(x: number, y: number, vX: number, vY: number, tn: number, z: nu
   age[i] = FADE_IN * 0.8;
   // Grandchildren (smoke) linger longer.
   span[i] = age[i] + S.spawnLife * 60 * (gen > 1 ? 2.5 : 1) * (0.6 + Math.random() * 0.8);
+  kidEnd[i] = t + (span[i] - age[i]) / 60;
+  resPut(i);
   return true;
+}
+// On the GPU a child's end comes back as an event, and a few can be lost in
+// the crowd: once the stack runs dry, slots whose time is long up come back.
+let kidOn = new Uint8Array(0);
+let kidEnd = new Float32Array(0);
+function kidReclaim() {
+  for (let i = kidFrom; i < Math.min(kidTo, n) && kidTop < kidStack.length; i++) {
+    if (kid[i] && !kidOn[i] && t > kidEnd[i] + 0.5) {
+      kidOn[i] = 1;
+      kidStack[kidTop++] = i;
+    }
+  }
 }
 // A burst of children from particle i, around direction (dx, dy) if given.
 function spawnBurst(i: number, count: number, dx = 0, dy = 0, kick = 1) {
@@ -7022,7 +7688,7 @@ let emitNext = 0;
 
 // Put particle i on the emitter shape and give it a starting velocity.
 function emitOne(i: number) {
-  simSync();
+  resPut(i);
   const S = settings;
   const ex = S.emitX * w;
   const ey = S.emitY * h;
@@ -7156,7 +7822,7 @@ function emitterChanged() {
 }
 
 function enterFromEdge(i: number) {
-  simSync();
+  resPut(i);
   for (let tries = 0; tries < 12; tries++) {
     const side = (Math.random() * 4) | 0;
     const x = side === 0 ? 0.5 : side === 1 ? w - 0.5 : Math.random() * w;
@@ -7186,7 +7852,6 @@ function enterFromEdge(i: number) {
 let emitCarry = 0;
 let emitCursor = 0;
 function emit(dt: number) {
-  simSync();
   emitCarry += n * 0.006 * settings.clickForce * dt;
   while (emitCarry >= 1 && n > 0) {
     emitCarry--;
@@ -7770,17 +8435,24 @@ function buildGlyphs() {
 // Called once per frame: glyph changes over time.
 function updateGlyphs() {
   if (settings.render !== 'glyphs') return;
-  simSync();
   const { glyphChange, glyphRate } = settings;
   if (glyphChange === 'flicker' && glyphRate > 0) {
     // Expected number of changes this frame, without looping over all.
     let m = n * glyphRate * macro.glyph;
     while (m > 0) {
-      if (m >= 1 || Math.random() < m) gl[(Math.random() * n) | 0] = Math.random();
+      if (m >= 1 || Math.random() < m) {
+        const i = (Math.random() * n) | 0;
+        gl[i] = Math.random();
+        resGl(i);
+      }
       m--;
     }
   } else if (glyphChange === 'beat' && audio.levels.beat) {
-    for (let i = 0; i < n; i++) if (Math.random() < 0.5) gl[i] = Math.random();
+    for (let i = 0; i < n; i++)
+      if (Math.random() < 0.5) {
+        gl[i] = Math.random();
+        resGl(i);
+      }
   }
 }
 
@@ -7918,8 +8590,6 @@ function glWhy() {
   if (RENDERER !== 'only') return 'chosen';
   // FX run on the WebGL picture itself (gpuFxGL); without it they need the 2D canvas.
   if (gfxOn() && !gpuFxGL?.ok) return 'FX';
-  // Glass drops look through the picture, so it has to be on the 2D canvas.
-  if (settings.render === 'glass') return 'Glass drops';
   return '';
 }
 function glSetOnly(on: boolean) {
@@ -8933,6 +9603,28 @@ function drawLowPoly(s: number) {
     if (!g) lpGroups.set(key, (g = []));
     g.push(ax, ay, bx, by, cx, cy);
   }
+  if (glOnly && glr) {
+    // Straight onto the GPU picture, as triangles.
+    let nv = 0;
+    for (const g of lpGroups.values()) nv += g.length / 2;
+    if (lpTri.length < nv * 5) lpTri = new Float32Array(nv * 5 + 600);
+    let o = 0;
+    for (const [key, g] of lpGroups) {
+      const C = shadeRgb[key >> 3] ?? [255, 255, 255];
+      const lit = 0.55 + 0.65 * (((key & 7) + 0.5) / 8);
+      const r = Math.min(1, (C[0] * lit) / 255), gg = Math.min(1, (C[1] * lit) / 255), b = Math.min(1, (C[2] * lit) / 255);
+      for (let q = 0; q < g.length; q += 2) {
+        lpTri[o++] = g[q];
+        lpTri[o++] = g[q + 1];
+        lpTri[o++] = r;
+        lpTri[o++] = gg;
+        lpTri[o++] = b;
+      }
+    }
+    glTake2d('over');
+    glr.triangles(canvas.width, canvas.height, w, h, lpTri, nv);
+    return;
+  }
   ctx.lineJoin = 'round';
   ctx.lineWidth = 0.8;
   for (const [key, g] of lpGroups) {
@@ -8950,6 +9642,7 @@ function drawLowPoly(s: number) {
   }
 }
 const lpGroups = new Map<number, number[]>();
+let lpTri = new Float32Array(0);
 
 // Field lines: a few particles act as magnet poles, north and south in
 // turn, each as strong as the crowd around it. Lines run from the north
@@ -9169,6 +9862,10 @@ const FIELD_GPU = new Set(['liquid', 'lava', 'ferro', 'smoke']);
 const fieldLit = () => FIELD_GPU.has(settings.render) && !fieldGL.failed;
 const fieldR = new FieldRender();
 const fieldGL = new FieldGL();
+// With the GPU picture: the surfaces shade straight onto it (no canvas to copy).
+const fieldGLShared = glr ? new FieldGL(glr.gl) : null;
+// …and the grid looks (smoke, rain, slime, Turing, Lenia…) grow there too, from the resident splat.
+const fieldSim = glr && !/[?&]fieldsim=0/.test(location.search) ? new FieldSim(glr.gl) : null;
 let substWas = '';
 let substLast = 0;
 function drawSubstance(style: string, s: number, light: boolean) {
@@ -9180,10 +9877,22 @@ function drawSubstance(style: string, s: number, light: boolean) {
     fieldR.forget();
     sandClear = true;
   }
-  if (style === 'sand') drawSand(dt);
+  if (style === 'sand') {
+    if (gpuSim.resident && resLook()) resSand(dt, s);
+    else drawSand(dt);
+  }
   else {
     fieldR.soft = settings.fieldSoft;
-    fieldR.gpu = fieldGL;
+    const direct = glOnly && !!glr && !!fieldGLShared && !fieldGLShared.failed;
+    fieldR.gpu = direct ? fieldGLShared : fieldGL;
+    fieldR.sim = direct && fieldSim && !fieldSim.failed ? fieldSim : null;
+    fieldR.simIn = null;
+    if (direct) {
+      // What the 2D canvas holds goes first, so the surface lands on top of it.
+      glTake2d('over');
+      const P = glPic();
+      fieldR.into = { fbo: P.fbo, w: P.w, h: P.h };
+    } else fieldR.into = null;
     fieldR.dpr = dpr;
     fieldR.causticAmt = settings.causticsAmt;
     fieldR.depth = settings.depth;
@@ -9203,14 +9912,18 @@ function drawSubstance(style: string, s: number, light: boolean) {
     }
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
-    if (gpuSim.resident) resSplat();
-    else {
+    if (gpuSim.resident && glr && (resLook() || RES_SAMPLE.has(style))) {
+      resSplat();
+      // Cells, Stained glass and Colonise: their seeds from the sample.
+      if (SEED_STYLES.has(style)) for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1);
+    } else {
       for (let k = 0; k < SHADES; k++) fieldR.add(px, py, buckets[k], k, 1, vx, vy);
       for (let L = 0; L < FADE_LEVELS; L++) for (let k = 0; k < SHADES; k++) fieldR.add(px, py, fadeBuckets[L][k], k, (L + 0.5) / FADE_LEVELS, vx, vy);
     }
     fieldR.draw(ctx, s, t, dt, light, 1, (style === 'frost' || style === 'colonise') ? penFor() : ctx);
     if (style === 'glass') drawGlass(s);
-    if (STEER_STYLES.has(style)) {
+    // Resident: the GPU steers them (resSteer), from this grid.
+    if (STEER_STYLES.has(style) && !gpuSim.resident) {
       if (style === 'ants') fieldR.targets = wellList().map((q): [number, number] => [q.x * w, q.y * h]);
       fieldR.steer(px, py, vx, vy, n, dt);
     }
@@ -9261,10 +9974,32 @@ function glassRimSprite() {
   return c;
 }
 const glassList: number[] = [];
+let glassDrops = new Float32Array(0);
 function drawGlass(s: number) {
   const cw = canvas.width;
   const ch = canvas.height;
   if (!cw || !ch) return;
+  // On the GPU picture: the drops look through it there.
+  if (glOnly && glr) {
+    glTake2d('over');
+    glassList.length = 0;
+    for (const bk of buckets) for (const i of bk) glassList.push(i);
+    for (const lv of fadeBuckets) for (const bk of lv) for (const i of bk) glassList.push(i);
+    const stride = Math.max(1, Math.ceil(glassList.length / 350));
+    if (glassDrops.length < 351 * 3) glassDrops = new Float32Array(351 * 3);
+    let nd = 0;
+    for (let q = 0; q < glassList.length && nd < 351; q += stride) {
+      const i = glassList[q];
+      const r = s * 4.5 * (uniformSize ? 1 : psz[i]);
+      if (r < 1.5) continue;
+      glassDrops[nd * 3] = px[i];
+      glassDrops[nd * 3 + 1] = py[i];
+      glassDrops[nd * 3 + 2] = r;
+      nd++;
+    }
+    glr.glass(cw, ch, dpr, glassDrops, nd);
+    return;
+  }
   if (glassSnap.width !== cw || glassSnap.height !== ch) {
     glassSnap.width = cw;
     glassSnap.height = ch;
@@ -9305,6 +10040,22 @@ function drawGlass(s: number) {
 const sandL = new SandLayer();
 let sandClear = true;
 const sandLists: number[][] = [];
+// Sand from the resident particles: the layer builds up on the GPU (webgl.ts drawSand), the moving grains on top.
+function resSand(dt: number, s: number) {
+  const full: HTMLCanvasElement[] = [];
+  for (let k = 0; k < RES_SHADES; k++) full.push(glSprite('square', k));
+  const tex = gpuSim.tex();
+  const K = resExtras();
+  const base = resBaseU(s);
+  glr!.pushResident({
+    tex, n: resN, part: 0, kind: 2, full, core: full, halo: full, K,
+    tints: shadeRgb.map((c) => [c[0] / 255, c[1] / 255, c[2] / 255]),
+    f: { ...base, view: [w, h] },
+    sand: { k: w * h > 800000 ? 0.5 : 1, dt, memory: settings.shape === 'solid' ? 1.2 : 90, clear: sandClear },
+  });
+  sandClear = false;
+  glr!.pushResident({ tex, n: resN, part: 0, kind: 2, full, core: full, halo: full, K, f: { ...base, d0: 1, uniformSz: 1, alphaK: 1, splitPx: 0, coreF: 1, haveCore: 1, mb: 0, mbS: 0, fadeQ: 1, shp: 0 } });
+}
 function drawSand(dt: number) {
   if (sandClear) sandL.clear();
   sandClear = false;
@@ -9467,7 +10218,8 @@ let cocZ = new Float32Array(0);
 let cocTmp = new Float32Array(0);
 /** How out of focus each spot is, from the nearest particle around it, for the FX. */
 function buildCoc() {
-  simSync();
+  // Reads where each one is: the GPU's latest copy.
+  resMirror();
   const C = 14;
   const gw = Math.max(1, Math.ceil(w / C)), gh = Math.max(1, Math.ceil(h / C));
   const N = gw * gh;
@@ -10799,7 +11551,7 @@ function draw() {
   glTake2d('over');
   ctx.globalCompositeOperation = settings.glow ? (light ? 'multiply' : 'lighter') : 'source-over';
 
-  if (settings.colorBy === 'speed' || (settings.render === 'glyphs' && settings.glyphPick === 'speed')) {
+  if (!gpuSim.resident && (settings.colorBy === 'speed' || (settings.render === 'glyphs' && settings.glyphPick === 'speed'))) {
     let sum = 0;
     for (let i = 0; i < n; i++) sum += Math.hypot(vx[i], vy[i]);
     meanSpeed = meanSpeed * 0.9 + (sum / Math.max(1, n)) * 0.1;
@@ -10807,10 +11559,13 @@ function draw() {
   for (const bk of buckets) bk.length = 0;
   for (const lv of fadeBuckets) for (const bk of lv) bk.length = 0;
   fadeClock = performance.now() / 1000;
-  lastLight = light;
-  if (gpuSim.resident && !(glOnly && resLook())) simSync();
-  const res = gpuSim.resident;
-  if (!res) {
+  // Drawn from the GPU's copy where it can; else the CPU draws from a copy it fetches.
+  const res = gpuSim.resident && resLook();
+  // A few of them, already placed (parallax, orbit, spin) by the GPU.
+  const sam = gpuSim.resident && RES_SAMPLE.has(settings.render) && !!glr;
+  if (gpuSim.resident && !res && !sam) resMirror();
+  if (sam) resSample(settings.size * audioSizeBoost() * handDial.size * linkRun.out.amounts.size * macro.size);
+  else if (!res) {
     updateSizes();
     for (let i = 0; i < n; i++) {
       const a = fadeOf(i);
@@ -10827,7 +11582,7 @@ function draw() {
   // the far ones (with 3D depth); drawn from moved copies, put back after.
   const orbit = settings.depth > 0 && settings.depthOrbit > 0;
   if (orbit) orbitT += (1 / 60) * settings.depthOrbit;
-  const spin = (camA !== 0 || orbit) && !res;
+  const spin = (camA !== 0 || orbit) && !res && !sam;
   if (spin) {
     // Camera spin: rotate positions about the centre just for drawing.
     if (spinX.length < n) {
@@ -10844,13 +11599,13 @@ function draw() {
     camX += (tx - camX) * 0.05;
     camY += (ty - camY) * 0.05;
     parAmt = 40 * settings.depthParallax * macro.parallax * settings.depth;
-    if (!res) for (let i = 0; i < n; i++) {
+    if (!res && !sam) for (let i = 0; i < n; i++) {
       const k = (pz[i] - 0.5) * parAmt;
       px[i] -= camX * k;
       py[i] -= camY * k;
     }
   } else parAmt = 0;
-  if (orbit && !res) {
+  if (orbit && !res && !sam) {
     const a = Math.sin(orbitT * 0.5) * 0.75;
     const c = Math.cos(a);
     const sn = Math.sin(a);
@@ -10861,7 +11616,7 @@ function draw() {
       px[i] = cx + dx * c + (pz[i] - 0.5) * D * sn;
     }
   }
-  if (camA !== 0 && !res) {
+  if (camA !== 0 && !res && !sam) {
     const c = Math.cos(camA);
     const sn = Math.sin(camA);
     const cx = w / 2;
@@ -10907,7 +11662,7 @@ function draw() {
   if (spin) {
     px.set(spinX.subarray(0, n));
     py.set(spinY.subarray(0, n));
-  } else if (par && !res) {
+  } else if (par && !res && !sam) {
     for (let i = 0; i < n; i++) {
       const k = (pz[i] - 0.5) * parAmt;
       px[i] += camX * k;
@@ -11593,10 +12348,7 @@ function frame(now: number) {
     const bare = arranging && outlineOnly && settings.shape !== 'none';
     const stepped = !held && !bare && !linkRun.out.freeze;
     if (stepped) step(dt);
-    else simLand();
     const t1 = performance.now();
-    if (stepped) simNote(t1 - t0);
-    resNote(rawMs);
     if (bare) {
       glSetOnly(false);
       drawOutline();
@@ -15763,7 +16515,7 @@ function renderQuality(): HTMLElement {
     if (!box.isConnected) return clearInterval(timer);
     if (!box.offsetParent) return;
     const { real, frameMs, cpu } = perfNow;
-    out.innerHTML = `<b>${real.toFixed(0)} fps</b> · ${frameMs.toFixed(1)} ms a frame · ${canvas.width}×${canvas.height} px${renderScale < 1 ? ` · lowered to ${+dpr.toFixed(2)}×` : ''}<br>script ${cpu.toFixed(1)} ms (sim ${stepMs.toFixed(1)} on ${gpuSim.resident ? 'the GPU, kept there' : simElig && simWantGpu() ? 'the GPU' : 'the CPU'}, draw ${drawMs.toFixed(1)}) · painting and waiting ${Math.max(0, frameMs - cpu).toFixed(1)} ms`;
+    out.innerHTML = `<b>${real.toFixed(0)} fps</b> · ${frameMs.toFixed(1)} ms a frame · ${canvas.width}×${canvas.height} px${renderScale < 1 ? ` · lowered to ${+dpr.toFixed(2)}×` : ''}<br>script ${cpu.toFixed(1)} ms (sim ${stepMs.toFixed(1)} on ${gpuSim.resident ? 'the GPU' : 'the CPU'}, draw ${drawMs.toFixed(1)}) · painting and waiting ${Math.max(0, frameMs - cpu).toFixed(1)} ms`;
   }, 1000);
   return box;
 }
@@ -27979,7 +28731,7 @@ function toggleDebug() {
     const lines: string[] = [];
     lines.push(`${Math.round(fps)} fps · ${n.toLocaleString()} particles · ${Math.round(renderScale * 100)}% resolution`);
     lines.push(`sim ${stepMs.toFixed(1)} ms · draw ${drawMs.toFixed(1)} ms  (16.7 ms = 60 fps)`);
-    lines.push(`particles ${gpuSim.resident ? 'live on the GPU' : simElig && simWantGpu() ? 'move on the GPU, sent each frame' : 'move on the CPU'}${!gpuSim.resident && resHold > performance.now() ? ` · back to the GPU in ${((resHold - performance.now()) / 1000).toFixed(0)} s` : ''}`);
+    lines.push(`particles ${gpuSim.resident ? `live on the GPU${resLook() ? '' : `, drawn on the CPU (${resLookWhy()})`}` : 'move on the CPU'}`);
     lines.push(`style ${S.render}${S.render === 'mixed' ? ` (${S.mixStyles})` : ''} · size ${S.size} · trails ${pct(S.trail)}${S.glow ? ' · glow' : ''}`);
     if (S.shape !== 'none' && !gpuSim.resident) {
       // How formed the shape is: share of particles near their spot (CPU only: on the GPU they aren't read back).

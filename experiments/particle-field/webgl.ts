@@ -56,12 +56,21 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap']);
+const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow', 'pmode', 'per', 'seg', 'histL', 'histHead', 'stride', 'sub', 'keyW', 'spanW', 'gcols', 'xMode', 'every', 'useM', 'outW', 'outH']);
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
-const RES_COMMON = `uniform sampler2D rS, rC, rA, rG;
+const RES_COMMON = `uniform sampler2D rS, rC, rA, rG, rK, rM, rL;
 uniform int side;
+// The GPU's memory per particle (gpusim.ts memTex, when useM): x a firefly's phase.
+uniform int useM;
+// The CPU's extras per particle (rK, when useK): x a colour of its own (0..1,
+// or below 0 for none), y the light on a solid (1: none), z a firefly's phase.
+uniform int useK;
+uniform float meanV; // the crowd's mean speed (colour by speed)
+// Mixed: each particle keeps one of mixN styles; this batch draws style mixSel.
+uniform int mixN, mixSel;
+float styleHash(int i){ return fract(sin(float(i) * 12.9898 + 78.233) * 43758.5453); }
 uniform vec2 view; // canvas size in CSS px
 uniform int fadeQ, lifeOn, lifeFade;
 uniform float fadeIn, fadeOut, nowSec, outSec;
@@ -77,11 +86,15 @@ uniform vec3 orb; // orbit: cos and sin × reach of its angle, on
 float depthK(float base, float d){ return d <= 1. ? 1. + (base - 1.) * d : pow(base, d); }
 float loopU(float u){ return cyclic == 1 ? u : 1. - abs(u * 2. - 1.); }
 // fadeOf and shadeIndex for particle i: false when it isn't drawn.
+vec4 K;
 bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a, out int k){
   ivec2 ip = ivec2(i % side, i / side);
   S = texelFetch(rS, ip, 0); C = texelFetch(rC, ip, 0); A = texelFetch(rA, ip, 0); G = texelFetch(rG, ip, 0);
+  K = useK == 1 ? texelFetch(rK, ip, 0) : vec4(-1., 1., 0., 0.);
+  if (useM == 1) K.z = texelFetch(rM, ip, 0).x;
   a = 0.; k = 0;
   if (G.z > .5) return false; // waiting to be born
+  if (mixN > 1 && min(mixN - 1, int(styleHash(i) * float(mixN))) != mixSel) return false;
   float age = C.x, span = C.y;
   // fadeOf: leaving (fewer particles) and the life fade.
   float out_ = G.y > 0. ? max(0., 1. - (nowSec - G.y) / outSec) : 1.;
@@ -97,7 +110,7 @@ bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a,
       else if (lifeFade == 3) f = min(f, lt < .05 ? 1. : .3 + .7 * exp(-(lt - .05) * 8.));
     }
   }
-  a = out_ * f;
+  a = out_ * f * K.y;
   if (depth > 0.) {
     a *= depthK(.3 + A.z * .7, depth);
     if (fog > 0.) { float ff = clamp((1. - A.z - .2) / .55, 0., 1.); a *= 1. - fog * .95 * ff * ff * (3. - 2. * ff); }
@@ -118,6 +131,8 @@ bool resPart(int i, out vec4 S, out vec4 C, out vec4 A, out vec4 G, out float a,
   else if (colorBy == 10) { int b = i - (i / 3) * 3; u = (b == 0 ? .08 + bandL.x * .2 : b == 1 ? .4 + bandL.y * .2 : .72 + bandL.z * .25) + C.z * .06; }
   else if (colorBy == 11) u = (float(i % max(1, kinds)) + .5) / float(max(1, kinds));
   else if (colorBy == 12) u = pitchMap == 1 ? clamp(p.x / view.x, 0., 1.) : pitchMap == 2 ? min(1., length(p - view * .5) / (length(view) * .5)) : fract(float(i) * .6180339887);
+  else if (colorBy == 13) u = sqrt(min(1., length(v) / (meanV * 2.5 + 1e-3)));
+  else if (colorBy == 14) u = K.x >= 0. ? K.x : C.z;
   k = clamp(int(floor(u * ${RES_SHADES}.)), 0, ${RES_SHADES - 1});
   return true;
 }
@@ -132,24 +147,84 @@ vec2 resPlace(vec2 p, vec4 A){
   return p;
 }
 `;
-const RVS = `#version 300 es
-precision highp float;
-precision highp int;
-in vec2 corner;
-${RES_COMMON}
-uniform vec2 light;
-uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
-uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots, 3 lit spheres
-uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
-uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
-uniform int uniformSz;
+// Each particle's size (main.ts updateSizes), for the marks and the strokes.
+const RES_SIZE = `uniform int uniformSz;
 uniform float sizeVar, lifeSz;
+// Bigger hunters (the first few), children's size.
+uniform int hunt, kidsOn;
+uniform float kidSz, litK;
 uniform vec3 bandSize;
 // Show the instruments: 1 Sections (a crowd per instrument), 2 Size (round the notes, the bass band, the kick).
 uniform int shMode, shN;
 uniform vec4 shP[${SHOW_PTS}];
 uniform vec4 shB; // Size: the bass band (y 0..1 up, half-width, strength). Sections: (w) the pad crowd's level.
 uniform vec4 shSec; // Sections: the notes, drums and bass crowds' levels, (w) the strength. Size: (w) the whole field's swell.
+float resZ(int i, vec4 S, vec4 C, vec4 A){
+  float z = 1., age = C.x, span = C.y;
+  vec2 p = S.xy;
+  if (uniformSz == 0) {
+    float uu = C.w * 2. - 1.;
+    if (sizeVar > 0.) z = exp(uu * abs(uu) * sizeVar * 1.2);
+    if (lifeSz > 0. && span > 0.) {
+      float lt = min(1., age / span);
+      z *= lifeSz == 1. ? .3 + lt * 1.4 : lifeSz == 2. ? 1.7 - lt * 1.4 : .3 + sin(3.14159265 * lt) * 1.4;
+    }
+    if (depth > 0.) {
+      z *= depthK(.3 + A.z * 1.4, depth);
+      if (soft > 0. && dof < .5) z *= 1. + soft * max(0., abs(A.z - focus) - .15) * 3.;
+    }
+    int b = i - (i / 3) * 3;
+    z *= bandSize[b];
+    int kd = int(A.w) & 15;
+    if (kidsOn == 1 && kd > 0 && kd < 3 && span > 0.) {
+      float lt = min(1., age / span);
+      z *= kd == 2 ? kidSz * (1. + lt * 1.5) : kidSz * (1. - lt * .6);
+    }
+    if (useK == 1 && litK > 0.) z *= 1. + (min(1.3, K.y) * .9 - .55) * litK;
+    if (i < hunt) z *= 2.4;
+    if (shMode == 1) {
+      float sa = shSec.w;
+      int c = i - (i / 4) * 4;
+      z *= 1. - .5 * sa + (c == 0 ? shSec.x : c == 1 ? shSec.y : c == 2 ? shSec.z : shB.w) * 2.5 * sa;
+    } else if (shMode == 2) {
+      float g = 0.;
+      for (int k = 0; k < ${SHOW_PTS}; k++) {
+        if (k >= shN) break;
+        vec4 q = shP[k];
+        if (q.w <= .001) continue;
+        float r = q.z * view.y * 1.3;
+        vec2 d = p - vec2(q.x * view.x, (1. - q.y) * view.y);
+        float dd = dot(d, d) / (r * r);
+        if (dd < 9.) g += exp(-dd) * q.w;
+      }
+      float bd = (p.y - (1. - shB.x) * view.y) / max(1., shB.y * view.y * 1.5);
+      g += exp(-bd * bd) * shB.z * .6;
+      z *= (1. + min(4., g * 1.5)) * shSec.w;
+    }
+  }
+  return z;
+}
+`;
+const RVS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 corner;
+${RES_COMMON}
+${RES_SIZE}
+uniform vec2 light;
+uniform int part; // 0: the sharp layer (full, or the core of a big one), 1: halos (big ones only)
+uniform int kind; // 0 stamped sprite, 1 twinkling sprite, 2 dots, 3 lit spheres, 4 a shape (shp)
+uniform vec2 cellF[${RES_SHADES}], cellC[${RES_SHADES}], cellH[${RES_SHADES}]; // full, core, halo
+uniform float d0, alphaK, splitPx, coreF, haveCore, mb, mbS, tNow;
+// Shapes (kind 4), as main.ts glShape() pushes them: 1 arrows, 2 streaks, 3 a
+// comet's tail, 4 its head, 5 an ember's glow, 6 its core, 7 hair, 8 squares,
+// 9 crosses, 10 shards, 11 petals, 12 fireflies, 13 glyphs, 14 your sprite,
+// 15 bubbles that grow and pop.
+uniform int shp;
+uniform float sBase; // the size (s), before each particle's own
+// Glyphs and your sprite: cells from rL (row 0), tinted by shade (row 1).
+uniform int tintK, glyphPick, glyphN, glyphRot, frames, oneRow;
+uniform float glyphSz, fps;
 out vec2 uv;
 out float alpha;
 out vec3 tcol;
@@ -167,47 +242,89 @@ void main(){
   // The CPU draws faders in six steps of alpha (sprites keep their own).
   float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
   vec2 p = S.xy, v = S.zw;
-  // updateSizes
-  float z = 1.;
-  if (uniformSz == 0) {
-    float uu = C.w * 2. - 1.;
-    if (sizeVar > 0.) z = exp(uu * abs(uu) * sizeVar * 1.2);
-    if (lifeSz > 0. && span > 0.) {
-      float lt = min(1., age / span);
-      z *= lifeSz == 1. ? .3 + lt * 1.4 : lifeSz == 2. ? 1.7 - lt * 1.4 : .3 + sin(3.14159265 * lt) * 1.4;
-    }
-    if (depth > 0.) {
-      z *= depthK(.3 + A.z * 1.4, depth);
-      if (soft > 0. && dof < .5) z *= 1. + soft * max(0., abs(A.z - focus) - .15) * 3.;
-    }
-    int b = i - (i / 3) * 3;
-    z *= bandSize[b];
-    if (shMode == 1) {
-      float A = shSec.w;
-      int c = i - (i / 4) * 4;
-      z *= 1. - .5 * A + (c == 0 ? shSec.x : c == 1 ? shSec.y : c == 2 ? shSec.z : shB.w) * 2.5 * A;
-    } else if (shMode == 2) {
-      float g = 0.;
-      for (int k = 0; k < ${SHOW_PTS}; k++) {
-        if (k >= shN) break;
-        vec4 q = shP[k];
-        if (q.w <= .001) continue;
-        float r = q.z * view.y * 1.3;
-        vec2 d = p - vec2(q.x * view.x, (1. - q.y) * view.y);
-        float dd = dot(d, d) / (r * r);
-        if (dd < 9.) g += exp(-dd) * q.w;
-      }
-      float bd = (p.y - (1. - shB.x) * view.y) / max(1., shB.y * view.y * 1.5);
-      g += exp(-bd * bd) * shB.z * .6;
-      z *= (1. + min(4., g * 1.5)) * shSec.w;
-    }
-  }
+  float z = resZ(i, S, C, A);
   p = resPlace(p, A);
   float d = d0 * z;
   vec4 inst = vec4(p, d, d);
   float ang = 0., al = alphaK;
   vec2 cell = cellF[k];
-  if (kind == 2) {
+  if (kind == 4) {
+    // Shapes: what glShape() pushes for each, from its place, speed and its own numbers.
+    if (part != 0) return;
+    float sz = sBase * z, sp = length(v);
+    vec2 u = v / (sp + 1e-6);
+    float rn = C.w, gg = G.x;
+    al = A0;
+    if (shp == 1) {
+      float L = sBase * 2.2 * z;
+      inst = vec4(p + u * L * .2, L * 1.6, L * 1.1); ang = atan(v.y, v.x);
+    } else if (shp == 2 || shp == 3) {
+      float back = shp == 2 ? 3. : 9., lw = shp == 2 ? sBase : max(.5, sBase * .5);
+      inst = vec4(p - v * back * .5, sp * back + lw, lw); ang = atan(v.y, v.x);
+      if (shp == 3) al = A0 * .55;
+    } else if (shp == 4) {
+      float dd = sBase * 3. * z; inst = vec4(p, dd, dd);
+    } else if (shp == 5 || shp == 6) {
+      float fl = .7 + .3 * sin(tNow * 9. + gg * 40.) * sin(tNow * 3.1 + rn * 20.);
+      if (shp == 5) { float dd = sBase * 4.5 * z * fl; inst = vec4(p, dd, dd); al = A0 * (.55 + .45 * fl); }
+      else {
+        float lt = span > 0. ? min(1., age / span) : .2;
+        if (lt > .5) return;
+        float r = sBase * .9 * (1. - lt * 2.); inst = vec4(p, r, r);
+      }
+    } else if (shp == 7) {
+      float L = sBase * 5. * z; inst = vec4(p, L * 1.1, L * .3); ang = atan(v.y, v.x);
+    } else if (shp == 8) {
+      ang = tNow * (1. + rn * 3.) * (gg < .5 ? -1. : 1.) + gg * 6.28;
+      float h2 = sz * 2.6, sq = abs(cos(tNow * (.8 + rn) + gg * 9.));
+      inst = vec4(p, h2, h2 * sq);
+    } else if (shp == 9) {
+      float dd = sz * 3.2; inst = vec4(p, dd, dd);
+    } else if (shp == 10) {
+      float L = sz * (2.4 + rn * 2.), W = sz * (.25 + gg * .4);
+      inst = vec4(p + u * L * .1 + vec2(-u.y, u.x) * W * .3, L * 1.8, W * 1.4); ang = atan(u.y, u.x);
+    } else if (shp == 11) {
+      ang = tNow * .6 * (gg < .5 ? -1. : 1.) + gg * 6.28;
+      float r = sz * 1.6; inst = vec4(p, r * 2., r * .9);
+    } else if (shp == 12) {
+      // Fireflies: a quick flash just after the phase (K.z) passes zero, then dark.
+      float fl = exp(-K.z * 1.1);
+      float dd = max(3., sBase) * 6. * z * (.3 + .9 * fl); inst = vec4(p, dd, dd);
+      al = A0 * (.22 + .78 * fl);
+    } else if (shp == 13) {
+      // Glyphs: which one (glyphFor), turned (none, heading, spinning), in the shade's colour.
+      int L = max(1, glyphN), g;
+      if (glyphPick == 1) g = min(L - 1, int(min(1., sp / (meanV * 2.2 + 1e-3)) * float(L)));
+      else if (glyphPick == 2) g = int(round(mod(atan(v.y, v.x) + 6.28318531, 6.28318531) / 6.28318531 * float(L))) % L;
+      else if (glyphPick == 3) { float zz = uniformSz == 1 ? exp((rn * 2. - 1.) * .8) : z; g = clamp(int((log(zz) / log(3.) + 1.) / 2. * float(L)), 0, L - 1); }
+      else if (glyphPick == 4) g = i % L;
+      else g = min(L - 1, int(gg * float(L)));
+      cell = texelFetch(rL, ivec2(g, 0), 0).xy;
+      ang = glyphRot == 0 ? 0. : glyphRot == 1 ? atan(v.y, v.x) : tNow * (1. + C.z * 2.) * (C.z < .5 ? -1. : 1.) + gg * 6.28;
+      float zz = uniformSz == 1 ? 1. : exp(clamp(round(log(z) / log(1.25)), -8., 8.) * log(1.25));
+      inst = vec4(p, glyphSz * zz, glyphSz * zz);
+    } else if (shp == 14) {
+      // Your sprite: each particle plays one row (the chosen one, or its
+      // own); its frames from rL row 2 (start, count), the cells in row 0.
+      int R = max(1, frames);
+      int row = oneRow >= 0 ? oneRow : R > 1 ? int((uint(i) * 2654435761u) % uint(R)) : 0;
+      vec2 rw = texelFetch(rL, ivec2(row, 2), 0).xy;
+      int F = max(1, int(rw.y)), f = 0;
+      if (F > 1) {
+        if (fps > 0.) f = int(floor(tNow * fps + rn * float(F))) % F;
+        else f = span > 0. ? min(F - 1, int(floor(age / span * float(F)))) : int(floor(tNow * 8. + rn * float(F))) % F;
+      }
+      cell = texelFetch(rL, ivec2(int(rw.x) + f, 0), 0).xy;
+      float dd = d0 * z; inst = vec4(p, dd, dd);
+      ang = glyphRot == 1 ? atan(v.y, v.x) : glyphRot == 2 ? tNow * 1.5 * (gg < .5 ? -1. : 1.) + gg * 6.28 : 0.;
+    } else if (shp == 15) {
+      // Bubbles grow a little with age and pop (vanish) at the end.
+      float lt = span > 0. ? min(1., age / span) : .5;
+      if (lt > .97) return;
+      float dd = d0 * z * (.7 + .5 * lt); inst = vec4(p, dd, dd);
+      al = alphaK;
+    }
+  } else if (kind == 2) {
     // Dots (with motion blur).
     al = A0;
     float sp = mb > 0. ? length(v) : 0., len = sp * mb;
@@ -242,7 +359,203 @@ void main(){
   gl_Position = vec4(q / view * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
   uv = cell + corner * ${(CELL / ATLAS).toFixed(8)};
   alpha = al;
-  tcol = vec3(1.);
+  tcol = tintK == 1 ? texelFetch(rL, ivec2(k, 1), 0).rgb : vec3(1.);
+}`;
+
+// Lines between resident neighbours (gpusim.ts pairs: up to four numbers per
+// particle in rN): constellation links (0), sagging threads (1), lightning's
+// zig-zags (2), each curve or zig-zag in seg straight pieces, one instance each.
+const LVS = `#version 300 es
+precision highp float;
+precision highp int;
+in vec2 corner;
+${RES_COMMON}
+${RES_SIZE}
+uniform sampler2D rN;
+uniform highp sampler2DArray rH; // ribbons (pmode 3): each particle's last histL places, layer histHead the newest
+uniform int pmode, per, seg, histL, histHead, stride, sub;
+uniform float lineW, lineA, maxD, seed, sBase;
+uniform vec3 linkCol;
+out vec2 lp; // where in the mark, in px from its middle line (lines) or centre
+flat out float halfW;
+flat out vec4 lcol;
+flat out int lk; // 0 a line, 1 a disc, 2 a square
+// Halftone (pmode 4) and big pixels (5): a mark per grid cell (gpusim.ts cells):
+// rN the cells' spans, rKey the sorted keys (y a particle's number).
+uniform sampler2D rKey;
+uniform int keyW, spanW, gcols;
+uniform float cellPx;
+void gridMark(int c){
+  vec2 sp = texelFetch(rN, ivec2(c % spanW, c / spanW), 0).xy;
+  float cnt = sp.y - sp.x;
+  if (cnt < .5) return;
+  int s0 = int(sp.x);
+  // The cell's colour: one of its particles (the newest), so mostly its commonest colour.
+  int j = int(texelFetch(rKey, ivec2(s0 % keyW, s0 / keyW), 0).y);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(j, S, C, A, G, a, k)) return;
+  vec2 ctr = (vec2(float(c % gcols), float(c / gcols)) + .5) * cellPx;
+  float hw;
+  if (pmode == 4) { hw = min(cellPx * .6, cellPx * .2 * sqrt(cnt) + cellPx * .08); lk = 1; }
+  else { hw = (cellPx - 1.) * .5; lk = 2; }
+  halfW = hw;
+  lcol = vec4(texelFetch(rL, ivec2(k, 1), 0).rgb, 1.);
+  lp = (corner * 2. - 1.) * (hw + 1.);
+  gl_Position = vec4((ctr + lp) / view * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}
+float hash(float a, float b){ return fract(sin(a * 12.9898 + b * 78.233 + seed * 37.719) * 43758.5453); }
+vec2 histAt(int i, int q, vec4 A){
+  int sl = (histHead - q + histL * 2) % histL;
+  return resPlace(texelFetch(rH, ivec3(i % side, i / side, sl), 0).xy, A);
+}
+// Ribbons (main.ts drawRibbons): pass slot of the history, every stride-th
+// place, a curve through the midpoints; piece sg / sub of it, part sg % sub.
+bool ribbon(int i, int slot, int sg, vec4 A, out vec2 p0, out vec2 p1){
+  int half_ = histL / 2;
+  int from = slot * half_, to = min(histL - 1, from + half_);
+  if (from >= to) return false;
+  int pc = sg / sub, sb = sg % sub;
+  int M = (to - from + stride - 1) / stride;
+  if (pc >= M) return false;
+  vec2 a = histAt(i, from, A), b = a, c = a;
+  float jump = 2500. * float(stride * stride);
+  for (int m = 1; m <= 40; m++) {
+    if (m > pc + 1) break;
+    vec2 nx = histAt(i, min(to, from + m * stride), A);
+    // A big jump means a wrap or a respawn: the ribbon ends there.
+    vec2 dd = nx - c;
+    if (dot(dd, dd) > jump) return false;
+    a = b; b = c; c = nx;
+  }
+  // Now b is place pc and c place pc + 1 (a the one before).
+  float t0 = float(sb) / float(sub), t1 = float(sb + 1) / float(sub);
+  if (pc == 0) {
+    vec2 m1 = (b + c) * .5;
+    p0 = mix(b, m1, t0); p1 = mix(b, m1, t1);
+  } else {
+    vec2 m0 = (a + b) * .5, m1 = (b + c) * .5;
+    p0 = mix(mix(m0, b, t0), mix(b, m1, t0), t0);
+    p1 = mix(mix(m0, b, t1), mix(b, m1, t1), t1);
+  }
+  return true;
+}
+// Pencil sketch (pmode 6, drawSketch): three hatching lines, and two across
+// for some; brush strokes (7, drawBrush): a wide see-through stroke and two
+// bristle lines, bent a little, along its heading. Stroke slot, piece sg.
+bool stroke(int i, int slot, int sg, vec4 S, vec4 C, vec4 A, vec4 G, out vec2 p0, out vec2 p1, out float lw, out float al){
+  vec2 p = resPlace(S.xy, A);
+  float rn = C.w, z0 = resZ(i, S, C, A);
+  if (pmode == 6) {
+    bool two = slot >= 3;
+    if (two && G.x <= .6) return false;
+    int q = two ? slot - 3 : slot, m = two ? 2 : 3;
+    float an = (two ? .75 : -.85) + (rn - .5) * .2;
+    vec2 u = vec2(cos(an), sin(an));
+    float z = max(2.2, sBase) * z0, L = z * 4.5;
+    float off = (float(q) - float(m - 1) * .5) * z * .8;
+    float jj = (styleHash(i * 7 + q) - .5) * L * .4;
+    float len = L * (.7 + .5 * styleHash(i * 13 + q));
+    vec2 c = p + vec2(-u.y, u.x) * off + u * jj;
+    p0 = c - u * len * .5; p1 = c + u * len * .5;
+    lw = max(.6, sBase * .25); al = .7;
+    return true;
+  }
+  float z = max(2.5, sBase) * z0;
+  vec2 v = S.zw;
+  float an = length(v) > .05 ? atan(v.y, v.x) : G.x * 6.28;
+  vec2 u = vec2(cos(an), sin(an)), nr = vec2(-u.y, u.x);
+  float side = slot == 0 ? 0. : slot == 1 ? -1. : 1.;
+  float L = z * 7. * (.7 + .5 * rn) * (slot == 0 ? 1. : slot == 1 ? .85 : .7);
+  float bend = (rn - .5) * L * .45;
+  vec2 X = p + nr * side * max(1.4, z * .5);
+  vec2 a = X - u * L, c = X - u * L * .5 + nr * bend;
+  float t0 = float(sg) / float(seg), t1 = float(sg + 1) / float(seg);
+  p0 = mix(mix(a, c, t0), mix(c, X, t0), t0);
+  p1 = mix(mix(a, c, t1), mix(c, X, t1), t1);
+  lw = slot == 0 ? max(4., sBase * 2.2) : max(.8, sBase * .35);
+  al = slot == 0 ? .4 : .85;
+  return true;
+}
+void main(){
+  int id = gl_InstanceID;
+  int sg = id % seg, r = id / seg, slot = r % per, i = r / per;
+  gl_Position = vec4(2., 2., 2., 1.);
+  lp = vec2(0.); halfW = 0.; lcol = vec4(0.); lk = 0;
+  if (pmode == 4 || pmode == 5) { gridMark(id); return; }
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  float lw = lineW;
+  vec2 p0, p1;
+  float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  if (pmode == 3) {
+    if (!ribbon(i, slot, sg, A, p0, p1)) return;
+    // Thinner and fainter towards the tail; colours in groups of four, as the CPU merges them.
+    lw = max(.5, lineW * (1. - float(slot) * .45));
+    lcol = vec4(texelFetch(rL, ivec2(min(${RES_SHADES - 1}, k / 4 * 4 + 2), 1), 0).rgb, A0 * (1. - float(slot) * .45));
+  } else if (pmode >= 6) {
+    float al;
+    if (!stroke(i, slot, sg, S, C, A, G, p0, p1, lw, al)) return;
+    lcol = vec4(texelFetch(rL, ivec2(k, 1), 0).rgb, A0 * al);
+  } else {
+  vec4 nb = texelFetch(rN, ivec2(i % side, i / side), 0);
+  float jf = slot == 0 ? nb.x : slot == 1 ? nb.y : slot == 2 ? nb.z : nb.w;
+  if (jf < 0.) return;
+  int j = int(jf);
+  ivec2 qj = ivec2(j % side, j / side);
+  vec2 pa = resPlace(S.xy, A), pb = resPlace(texelFetch(rS, qj, 0).xy, texelFetch(rA, qj, 0));
+  vec2 e = pb - pa;
+  float d = length(e);
+  if (d < 1e-3) return;
+  float t0 = float(sg) / float(seg), t1 = float(sg + 1) / float(seg);
+  p0 = pa; p1 = pb;
+  if (pmode == 1) {
+    // Sags more the looser it is.
+    vec2 c = pa + e * .5 + vec2(0., (1. - d / maxD) * d * .35);
+    p0 = mix(mix(pa, c, t0), mix(c, pb, t0), t0);
+    p1 = mix(mix(pa, c, t1), mix(c, pb, t1), t1);
+  } else if (pmode == 2) {
+    vec2 nn = vec2(-e.y, e.x) / d;
+    float b = float(i * 7 + j);
+    float j0 = sg == 0 ? 0. : (hash(b, float(sg)) - .5) * d * .35;
+    float j1 = sg == seg - 1 ? 0. : (hash(b, float(sg + 1)) - .5) * d * .35;
+    p0 = pa + e * t0 + nn * j0;
+    p1 = pa + e * t1 + nn * j1;
+  }
+  if (pmode == 0) {
+    float l = min(2., floor((1. - d / maxD) * 3.));
+    lcol = vec4(linkCol, (l + 1.) / 3. * .4);
+  } else lcol = vec4(texelFetch(rL, ivec2(k, 1), 0).rgb, A0 * lineA);
+  }
+  // Thinner than a pixel: a pixel wide and fainter, as a canvas line looks.
+  float w = max(lw, 1.);
+  lcol.a *= min(1., lw);
+  halfW = w * .5;
+  float hw = halfW + 1.;
+  vec2 dir = p1 - p0;
+  float L = length(dir);
+  vec2 u = L > 1e-4 ? dir / L : vec2(1., 0.), nr = vec2(-u.y, u.x);
+  // Round-ish caps at the ends only, so see-through joins don't double up.
+  float ext = pmode == 3 || pmode == 7 ? (sg == 0 || (pmode == 7 && sg == seg - 1) ? halfW : 0.) : seg == 1 || sg == 0 || sg == seg - 1 ? halfW : 0.;
+  float sy = corner.y * 2. - 1.;
+  vec2 q = p0 + u * (corner.x * (L + ext * 2.) - ext) + nr * sy * hw;
+  lp = vec2(0., sy * hw);
+  gl_Position = vec4(q / view * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
+}`;
+const LFS = `#version 300 es
+precision mediump float;
+in vec2 lp;
+flat in float halfW;
+flat in vec4 lcol;
+flat in int lk;
+out vec4 col;
+void main(){
+  vec2 e = halfW + .5 - abs(lp);
+  float a = lcol.a * clamp(lk == 1 ? halfW + .5 - length(lp) : lk == 2 ? min(e.x, e.y) : e.y, 0., 1.);
+  col = vec4(lcol.rgb * a, a);
 }`;
 
 function resUniforms(gl: WebGL2RenderingContext, U: (k: string) => WebGLUniformLocation | null, f: Record<string, number | number[]>) {
@@ -268,21 +581,38 @@ precision highp int;
 ${RES_COMMON}
 uniform float cellPx; // the grid's cell, in CSS px
 uniform ivec2 grid;
-uniform int zPass; // 1: the nearest depth in each cell
+uniform int zPass; // 1: the nearest depth in each cell, 2: the extras (xMode)
 uniform vec3 shade[${RES_SHADES}];
+// Extras a look needs per cell, weighted like the density (fieldstyles.ts add):
+// 1 the speed (x, y, weight), 2 three species' trails (rivals), 3 the ants'
+// scents (home, food) by what each carries (rM y), 4 growing tips (every
+// every-th: weight, its colour along the palette).
+uniform int xMode, every;
 flat out vec4 sw; // fraction across the cell (x, y), alpha, depth
 flat out ivec2 sc; // the top left cell of the four
 flat out vec3 scol;
+flat out vec4 sx;
 void main(){
   int i = gl_VertexID;
   gl_Position = vec4(2., 2., 2., 1.);
   gl_PointSize = 1.;
-  sw = vec4(0.); sc = ivec2(0); scol = vec3(0.);
+  sw = vec4(0.); sc = ivec2(0); scol = vec3(0.); sx = vec4(0.);
   vec4 S, C, A, G;
   float a;
   int k;
   if (!resPart(i, S, C, A, G, a, k)) return;
+  if (zPass == 2) {
+    if (xMode == 1) sx = vec4(S.zw, 1., 0.);
+    else if (xMode == 2) { int q = i % 3; sx = vec4(q == 0 ? .35 : 0., q == 1 ? .35 : 0., q == 2 ? .35 : 0., 0.); }
+    else if (xMode == 3) sx = texelFetch(rM, ivec2(i % side, i / side), 0).y > .5 ? vec4(0., .6, 0., 0.) : vec4(.35, 0., 0., 0.);
+    else if (xMode == 4) {
+      if (i % max(1, every) != 0) return;
+      sx = vec4(1., float((i / max(1, every)) % 7) / 6., 0., 0.);
+    }
+  }
   float A0 = a >= .99 ? 1. : (min(5., floor(a * 6.)) + .5) / 6.;
+  // Seen edge-on, a surface packs its points tight: thin them back out (K.w: 1 + facing).
+  if (K.w > .5) A0 *= max(.12, K.w - 1.);
   vec2 p = resPlace(S.xy, A);
   if (zPass == 1) {
     ivec2 c = ivec2(p / cellPx);
@@ -308,33 +638,36 @@ uniform int zPass;
 flat in vec4 sw;
 flat in ivec2 sc;
 flat in vec3 scol;
+flat in vec4 sx;
 out vec4 o;
 void main(){
   if (zPass == 1) { o = vec4(sw.w); return; }
   ivec2 q = ivec2(gl_FragCoord.xy);
   float k = (q.x == sc.x ? 1. - sw.x : sw.x) * (q.y == sc.y ? 1. - sw.y : sw.y) * sw.z;
+  if (zPass == 2) { o = k * sx; return; }
   o = vec4(k, k * scol);
 }`;
 
 /** A surface's grid from the resident particles: density and colour, and the nearest depth. */
-export type ResGrid = { gw: number; gh: number; c: number; d: Float32Array; z: Float32Array | null };
+export type ResGrid = { gw: number; gh: number; c: number; d: Float32Array; z: Float32Array | null; x: Float32Array | null };
 
 export class ResField {
   failed = false;
   private prog: WebGLProgram | null = null;
   private U = new Map<string, WebGLUniformLocation | null>();
   private vao: WebGLVertexArrayObject | null = null;
-  private tex: (WebGLTexture | null)[] = [null, null];
-  private fbo: (WebGLFramebuffer | null)[] = [null, null];
+  private tex: (WebGLTexture | null)[] = [null, null, null];
+  private fbo: (WebGLFramebuffer | null)[] = [null, null, null];
   private pbo: WebGLBuffer | null = null;
   private fmt = 0;
   private gw = 0;
   private gh = 0;
   private sync: WebGLSync | null = null;
-  private at: { gw: number; gh: number; c: number; z: boolean } | null = null;
+  private at: { gw: number; gh: number; c: number; z: boolean; x: boolean } | null = null;
   private shadeU = new Float32Array(RES_SHADES * 3);
   private outD = new Float32Array(0);
   private outZ = new Float32Array(0);
+  private outX = new Float32Array(0);
   constructor(private gl: WebGL2RenderingContext) {}
 
   private init() {
@@ -370,7 +703,7 @@ export class ResField {
   private size(gw: number, gh: number) {
     if (gw === this.gw && gh === this.gh) return;
     const gl = this.gl;
-    for (let k = 0; k < 2; k++) {
+    for (let k = 0; k < 3; k++) {
       if (this.tex[k]) gl.deleteTexture(this.tex[k]);
       if (this.fbo[k]) gl.deleteFramebuffer(this.fbo[k]);
       const t = gl.createTexture()!;
@@ -385,12 +718,18 @@ export class ResField {
       this.fbo[k] = fb;
     }
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
-    gl.bufferData(gl.PIXEL_PACK_BUFFER, gw * gh * 32, gl.STREAM_READ);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, gw * gh * 48, gl.STREAM_READ);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.gw = gw;
     this.gh = gh;
   }
 
+  private on = { z: false, x: false };
+  /** This frame's splat as it is on the GPU: density and colour, the nearest depth, the extras (null when not made). */
+  grids() {
+    if (!this.tex[0]) return null;
+    return { D: this.tex[0], Z: this.on.z ? this.tex[1] : null, X: this.on.x ? this.tex[2] : null };
+  }
   /** A splat is on its way. */
   has() {
     return !!this.at;
@@ -402,8 +741,8 @@ export class ResField {
     this.at = null;
   }
 
-  /** Splat n resident particles into a gw × gh grid of c px cells; read back by take(). */
-  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>) {
+  /** Splat n resident particles into a gw × gh grid of c px cells; read back by take(), or (read false) left on the GPU for grids(). */
+  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number; K?: WebGLTexture | null; M?: WebGLTexture | null }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>, read = true) {
     if (!this.init()) return false;
     const gl = this.gl;
     this.drop();
@@ -431,6 +770,13 @@ export class ResField {
       gl.bindTexture(gl.TEXTURE_2D, T[u]);
       gl.uniform1i(U(k), u);
     });
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, tex.K ?? T[0]);
+    gl.uniform1i(U('rK'), 4);
+    gl.uniform1i(U('useK'), tex.K ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, tex.M ?? T[0]);
+    gl.uniform1i(U('rM'), 5);
     gl.uniform1i(U('side'), tex.side);
     gl.uniform1f(U('cellPx'), c);
     gl.uniform2i(U('grid'), gw, gh);
@@ -443,19 +789,26 @@ export class ResField {
     gl.uniform3fv(U('shade[0]'), this.shadeU);
     resUniforms(gl, U, f);
     gl.viewport(0, 0, gw, gh);
-    for (let pass = 0; pass < (zOn ? 2 : 1); pass++) {
+    const xOn = typeof f.xMode === 'number' && f.xMode > 0;
+    for (let pass = 0; pass < 3; pass++) {
+      if ((pass === 1 && !zOn) || (pass === 2 && !xOn)) continue;
       gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo[pass]);
-      gl.clearColor(pass ? -1 : 0, pass ? -1 : 0, pass ? -1 : 0, pass ? -1 : 0);
+      const zp = pass === 1 ? -1 : 0;
+      gl.clearColor(zp, zp, zp, zp);
       gl.clear(gl.COLOR_BUFFER_BIT);
-      gl.blendEquation(pass ? gl.MAX : gl.FUNC_ADD);
+      gl.blendEquation(pass === 1 ? gl.MAX : gl.FUNC_ADD);
       gl.uniform1i(U('zPass'), pass);
       gl.drawArrays(gl.POINTS, 0, n);
+      if (!read) continue;
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
       gl.readPixels(0, 0, gw, gh, gl.RGBA, gl.FLOAT, pass * gw * gh * 16);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     }
-    this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    this.at = { gw, gh, c, z: zOn };
+    if (read) {
+      this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      this.at = { gw, gh, c, z: zOn, x: xOn };
+    }
+    this.on = { z: zOn, x: xOn };
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.viewport(vp[0], vp[1], vp[2], vp[3]);
     gl.blendEquationSeparate(eq, eqA);
@@ -478,30 +831,263 @@ export class ResField {
     if (this.outD.length < N) {
       this.outD = new Float32Array(N);
       this.outZ = new Float32Array(N);
+      this.outX = new Float32Array(N);
     }
     const d = this.outD.subarray(0, N);
     const z = at.z ? this.outZ.subarray(0, N) : null;
+    const x = at.x ? this.outX.subarray(0, N) : null;
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
     gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, d);
     if (z) gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, N * 4, z);
+    if (x) gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, N * 8, x);
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     this.drop();
-    return { gw: at.gw, gh: at.gh, c: at.c, d, z };
+    return { gw: at.gw, gh: at.gh, c: at.c, d, z, x };
   }
 }
+
+// A few resident particles brought back to the CPU, every stride-th: where
+// they're drawn and how fast (s0), their shade, fade and size (s1). For looks
+// drawn from a handful (Cells' seeds, Glass drops, Low-poly, Field lines).
+const SAMPLE_VS = `#version 300 es
+precision highp float;
+precision highp int;
+${RES_COMMON}
+${RES_SIZE}
+uniform int stride, outW, outH;
+flat out vec4 s0, s1;
+void main(){
+  int q = gl_VertexID, i = q * stride;
+  gl_PointSize = 1.;
+  gl_Position = vec4((float(q % outW) + .5) / float(outW) * 2. - 1., (float(q / outW) + .5) / float(outH) * 2. - 1., 0., 1.);
+  s0 = vec4(0.); s1 = vec4(0.);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  s0 = vec4(resPlace(S.xy, A), S.zw);
+  s1 = vec4(float(k), a, resZ(i, S, C, A), 1.);
+}`;
+const SAMPLE_FS = `#version 300 es
+precision highp float;
+flat in vec4 s0, s1;
+layout(location = 0) out vec4 o0;
+layout(location = 1) out vec4 o1;
+void main(){ o0 = s0; o1 = s1; }`;
+const SAMPLE_W = 1024;
+
+/** A sample of the resident particles: started each frame, taken the next. */
+export class ResSample {
+  private prog: WebGLProgram | null = null;
+  private U = new Map<string, WebGLUniformLocation | null>();
+  private failed = false;
+  private fbo: WebGLFramebuffer | null = null;
+  private tex: WebGLTexture[] = [];
+  private h = 0;
+  private pbo: WebGLBuffer | null = null;
+  private vao: WebGLVertexArrayObject | null = null;
+  private at: { m: number; stride: number } | null = null;
+  private out = new Float32Array(0);
+  constructor(private gl: WebGL2RenderingContext) {}
+
+  private init() {
+    if (this.prog || this.failed) return !this.failed;
+    const gl = this.gl;
+    const sh = (type: number, src: string) => {
+      const o = gl.createShader(type)!;
+      gl.shaderSource(o, src);
+      gl.compileShader(o);
+      return o;
+    };
+    const pr = gl.createProgram()!;
+    gl.attachShader(pr, sh(gl.VERTEX_SHADER, SAMPLE_VS));
+    gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, SAMPLE_FS));
+    gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS) || !gl.getExtension('EXT_color_buffer_float')) {
+      console.warn('ResSample:', gl.getProgramInfoLog(pr));
+      this.failed = true;
+      return false;
+    }
+    this.prog = pr;
+    const nU = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS) as number;
+    for (let k = 0; k < nU; k++) {
+      const name = gl.getActiveUniform(pr, k)!.name;
+      this.U.set(name.replace(/\[0\]$/, ''), gl.getUniformLocation(pr, name));
+    }
+    this.vao = gl.createVertexArray();
+    this.pbo = gl.createBuffer();
+    return true;
+  }
+
+  /** Start a sample of every stride-th of n particles (taken by take(), next frame). */
+  start(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number; K?: WebGLTexture | null }, n: number, stride: number, f: Record<string, number | number[]>) {
+    if (!this.init()) return false;
+    const gl = this.gl;
+    const m = Math.ceil(n / stride);
+    const H = Math.max(1, Math.ceil(m / SAMPLE_W));
+    const vp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+    const blend = gl.isEnabled(gl.BLEND);
+    const scissor = gl.isEnabled(gl.SCISSOR_TEST);
+    const cc = gl.getParameter(gl.COLOR_CLEAR_VALUE) as Float32Array;
+    const fb = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const prog = gl.getParameter(gl.CURRENT_PROGRAM) as WebGLProgram | null;
+    const vao = gl.getParameter(gl.VERTEX_ARRAY_BINDING) as WebGLVertexArrayObject | null;
+    const unit = gl.getParameter(gl.ACTIVE_TEXTURE) as number;
+    if (H > this.h) {
+      for (const t of this.tex) gl.deleteTexture(t);
+      if (this.fbo) gl.deleteFramebuffer(this.fbo);
+      this.fbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+      this.tex = [0, 1].map((k) => {
+        const t = gl.createTexture()!;
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, SAMPLE_W, H);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + k, gl.TEXTURE_2D, t, 0);
+        return t;
+      });
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, SAMPLE_W * H * 32, gl.STREAM_READ);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+      this.h = H;
+    }
+    gl.disable(gl.SCISSOR_TEST);
+    gl.disable(gl.BLEND);
+    gl.useProgram(this.prog);
+    gl.bindVertexArray(this.vao);
+    const U = (k: string) => this.U.get(k) ?? null;
+    const T = [tex.S, tex.C, tex.A, tex.G];
+    ['rS', 'rC', 'rA', 'rG'].forEach((k, u) => {
+      gl.activeTexture(gl.TEXTURE0 + u);
+      gl.bindTexture(gl.TEXTURE_2D, T[u]);
+      gl.uniform1i(U(k), u);
+    });
+    gl.activeTexture(gl.TEXTURE4);
+    gl.bindTexture(gl.TEXTURE_2D, tex.K ?? T[0]);
+    gl.uniform1i(U('rK'), 4);
+    gl.uniform1i(U('rM'), 4);
+    gl.uniform1i(U('useK'), tex.K ? 1 : 0);
+    gl.uniform1i(U('side'), tex.side);
+    resUniforms(gl, U, { ...f, stride, outW: SAMPLE_W, outH: this.h });
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1]);
+    gl.viewport(0, 0, SAMPLE_W, this.h);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.drawArrays(gl.POINTS, 0, m);
+    const rows = Math.ceil(m / SAMPLE_W);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    for (let k = 0; k < 2; k++) {
+      gl.readBuffer(gl.COLOR_ATTACHMENT0 + k);
+      gl.readPixels(0, 0, SAMPLE_W, rows, gl.RGBA, gl.FLOAT, k * SAMPLE_W * rows * 16);
+    }
+    gl.readBuffer(gl.COLOR_ATTACHMENT0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0]);
+    this.at = { m, stride };
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+    gl.clearColor(cc[0], cc[1], cc[2], cc[3]);
+    if (blend) gl.enable(gl.BLEND);
+    if (scissor) gl.enable(gl.SCISSOR_TEST);
+    gl.useProgram(prog);
+    gl.bindVertexArray(vao);
+    gl.activeTexture(unit);
+    return true;
+  }
+
+  /** The last sample: m entries, every stride-th particle; s0 then s1, each m × 4 (rows of SAMPLE_W). */
+  take() {
+    const at = this.at;
+    if (!at) return null;
+    const gl = this.gl;
+    const rows = Math.ceil(at.m / SAMPLE_W);
+    const N = SAMPLE_W * rows * 4;
+    if (this.out.length < N * 2) this.out = new Float32Array(N * 2);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.out, 0, N * 2);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.at = null;
+    return { m: at.m, stride: at.stride, s0: this.out.subarray(0, N), s1: this.out.subarray(N, N * 2) };
+  }
+}
+
+// Sand (fieldstyles.ts SandLayer) on the GPU: a layer kept between frames
+// (colour × amount, amount; amount over 1 scaled back down), faded each frame,
+// each particle adding a grain of its colour where it is, then laid on the picture.
+const SAND_DEP_VS = `#version 300 es
+precision highp float;
+precision highp int;
+${RES_COMMON}
+uniform vec2 layer; // the layer's size in its pixels
+uniform float layerK, dep0;
+flat out vec4 g;
+void main(){
+  int i = gl_VertexID;
+  gl_Position = vec4(2., 2., 2., 1.);
+  gl_PointSize = 1.;
+  g = vec4(0.);
+  vec4 S, C, A, G;
+  float a;
+  int k;
+  if (!resPart(i, S, C, A, G, a, k)) return;
+  vec2 q = floor(resPlace(S.xy, A) * layerK) + .5;
+  if (q.x < 0. || q.y < 0. || q.x >= layer.x || q.y >= layer.y) return;
+  float d = dep0 * a;
+  g = vec4(texelFetch(rL, ivec2(k, 1), 0).rgb * d, d);
+  gl_Position = vec4(q / layer * vec2(2., -2.) + vec2(-1., 1.), 0., 1.);
+}`;
+const SAND_DEP_FS = `#version 300 es
+precision highp float;
+flat in vec4 g;
+out vec4 o;
+void main(){ o = g; }`;
+const SAND_FADE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D tex;
+uniform float keep;
+out vec4 o;
+void main(){
+  vec4 c = texelFetch(tex, ivec2(gl_FragCoord.xy), 0);
+  o = c * (c.a > 1. ? 1. / c.a : 1.) * keep;
+}`;
+const SAND_SHOW_FS = `#version 300 es
+precision highp float;
+in vec2 uv;
+uniform sampler2D tex;
+out vec4 o;
+void main(){
+  vec4 c = texture(tex, uv);
+  float a = min(1., c.a);
+  o = c.a > 1e-4 ? vec4(c.rgb / c.a * a, a) : vec4(0.);
+}`;
 
 /** One resident batch: drawn straight from the simulation's textures. */
 export type ResJob = {
   tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number };
   n: number;
   part: 0 | 1;
-  kind: 0 | 1 | 2 | 3;
+  kind: 0 | 1 | 2 | 3 | 4;
   /** Cells by shade: full, core and halo sprites (core and halo may repeat full). */
   full: HTMLCanvasElement[];
   core: HTMLCanvasElement[];
   halo: HTMLCanvasElement[];
   f: Record<string, number | number[]>;
+  /** The CPU's extras per particle (see RES_COMMON's rK). */
+  K?: WebGLTexture | null;
+  /** The GPU's memory per particle (RES_COMMON's rM): the fireflies' phases. */
+  M?: WebGLTexture | null;
+  /** Sand: the layer the grains build up on (its pixels per CSS px, the fade's dt and memory in seconds). */
+  sand?: { k: number; dt: number; memory: number; clear: boolean };
+  /** Glyphs and your sprite: their cells (rL row 0), the shades' colours 0..1 (row 1), sprite rows as start, count (row 2). */
+  cells?: HTMLCanvasElement[];
+  tints?: number[][];
+  rows?: number[];
+  /** Lines between neighbours instead of marks: their numbers (gpusim.ts pairs), the kind (pmode), lines per particle, pieces per line. */
+  pairs?: { N: WebGLTexture | null; pmode: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7; per: number; seg: number; H?: WebGLTexture; key?: WebGLTexture };
 };
+const LUT_W = 512;
 
 const FS = `#version 300 es
 precision mediump float;
@@ -602,6 +1188,73 @@ void main() { o = texture(tex, uv); }`;
 
 export type Blend = 'over' | 'add' | 'multiply' | 'copy';
 
+
+// Flat triangles (Low-poly): CSS px and a colour per corner.
+const TRI_VS = `#version 300 es
+in vec2 a0;
+in vec3 a1;
+uniform vec2 uView;
+out vec3 vC;
+void main(){ vC = a1; gl_Position = vec4(a0.x / uView.x * 2. - 1., 1. - a0.y / uView.y * 2., 0., 1.); }`;
+const TRI_FS = `#version 300 es
+precision mediump float;
+in vec3 vC;
+out vec4 o;
+void main(){ o = vec4(vC, 1.); }`;
+// Glass drops: one quad per drop (x, y, r in CSS px); the picture behind, upside down.
+const DROP_VS = `#version 300 es
+in vec2 a0;
+in vec3 a1;
+uniform vec2 uPx;
+uniform float uDpr;
+out vec2 vD;
+flat out vec3 vDrop;
+void main(){
+  vD = a0;
+  vDrop = a1;
+  vec2 p = (a1.xy + a0 * a1.z) * uDpr;
+  gl_Position = vec4(p.x / uPx.x * 2. - 1., 1. - p.y / uPx.y * 2., 0., 1.);
+}`;
+// As main.ts drew them on the 2D canvas: the lens clipped to the drop, then
+// the rim sprite (a dark edge, a fine bright ring, the window's light top
+// left and a faint glint opposite), worked out per pixel.
+const DROP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uSnap;
+uniform vec2 uPx;
+uniform float uDpr;
+in vec2 vD;
+flat in vec3 vDrop;
+out vec4 o;
+vec4 over(vec4 top, vec4 under){ return top + under * (1. - top.a); }
+void main(){
+  float rho = length(vD);
+  float rPx = vDrop.z * uDpr;
+  float cover = clamp((1. - rho) * rPx + .5, 0., 1.);
+  if (cover <= 0.) discard;
+  // The lens: 2.6× as much as the drop covers, flipped, kept inside the picture.
+  float R = min(vDrop.z * 2.6 * uDpr, min(uPx.x, uPx.y) * .5);
+  vec2 c = clamp(vDrop.xy * uDpr - R, vec2(0.), uPx - 2. * R) + R;
+  vec2 src = c - vD * R;
+  vec4 col = texture(uSnap, vec2(src.x, uPx.y - src.y) / uPx);
+  // The rim sprite, in its own 64 px (m = 32).
+  float m = 32., q = rho * m;
+  float t = clamp((rho - .55) / .45, 0., 1.);
+  float edge = t < .75 ? t / .75 * .15 : .15 + (t - .75) / .25 * .5;
+  col = over(vec4(0., 0., 0., edge), col);
+  float ring = clamp(.75 - abs(q - (m - 1.)) + .5, 0., 1.) * .35;
+  col = over(vec4(ring), col);
+  vec2 e = vD * m + vec2(.38, .42) * m;
+  float ca = cos(.75), sa = sin(.75);
+  vec2 er = vec2(e.x * ca - e.y * sa, e.x * sa + e.y * ca) / (vec2(.2, .11) * m);
+  float shine = clamp((1. - length(er)) * m * .11 + .5, 0., 1.) * .85;
+  col = over(vec4(shine), col);
+  float an = atan(vD.y, vD.x);
+  float glint = an > .15 * 3.14159265 && an < .55 * 3.14159265 ? clamp(1. - abs(q - .78 * m) + .5, 0., 1.) * .3 : 0.;
+  col = over(vec4(glint), col);
+  o = col * cover;
+}`;
+
 export class GLSprites {
   readonly canvas = document.createElement('canvas');
   readonly gl: WebGL2RenderingContext;
@@ -622,6 +1275,8 @@ export class GLSprites {
   private cells = new Map<HTMLCanvasElement, number>();
   private rprog: WebGLProgram;
   private ru = new Map<string, WebGLUniformLocation | null>();
+  private lprog: WebGLProgram;
+  private lu = new Map<string, WebGLUniformLocation | null>();
   private rjobs: ResJob[] = [];
   private uView: WebGLUniformLocation;
   private fillProg: WebGLProgram;
@@ -673,10 +1328,13 @@ export class GLSprites {
     this.fillProg = link(QUAD_VS, FILL_FS);
     this.texProg = link(QUAD_VS, TEX_FS);
     this.rprog = link(RVS, FS);
-    const nU = gl.getProgramParameter(this.rprog, gl.ACTIVE_UNIFORMS) as number;
-    for (let k = 0; k < nU; k++) {
-      const info = gl.getActiveUniform(this.rprog, k)!;
-      this.ru.set(info.name.replace(/\[0\]$/, ''), gl.getUniformLocation(this.rprog, info.name));
+    this.lprog = link(LVS, LFS);
+    for (const [pr, um] of [[this.rprog, this.ru], [this.lprog, this.lu]] as const) {
+      const nU = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS) as number;
+      for (let k = 0; k < nU; k++) {
+        const info = gl.getActiveUniform(pr, k)!;
+        um.set(info.name.replace(/\[0\]$/, ''), gl.getUniformLocation(pr, info.name));
+      }
     }
     this.uCol = gl.getUniformLocation(this.fillProg, 'col')!;
     this.uFlipFill = gl.getUniformLocation(this.fillProg, 'flip')!;
@@ -815,9 +1473,12 @@ export class GLSprites {
   // A resident batch, into whatever is bound (the picture or the halo layer).
   private drawJob(j: ResJob, vw: number, vh: number) {
     const gl = this.gl;
-    gl.useProgram(this.rprog);
+    if (j.sand) return this.drawSand(j, vw, vh);
+    const P = j.pairs;
+    gl.useProgram(P ? this.lprog : this.rprog);
     gl.bindVertexArray(this.quadVao);
-    const U = (k: string) => this.ru.get(k) ?? null;
+    const um = P ? this.lu : this.ru;
+    const U = (k: string) => um.get(k) ?? null;
     const cells = (list: HTMLCanvasElement[]) => {
       const a = new Float32Array(RES_SHADES * 2);
       for (let k = 0; k < RES_SHADES; k++) a.set(this.cellUV(list[Math.min(k, list.length - 1)]), k * 2);
@@ -852,8 +1513,195 @@ export class GLSprites {
     gl.uniform3f(U('envBot'), this.env[4], this.env[5], this.env[6]);
     gl.uniform1i(U('part'), j.part);
     gl.uniform1i(U('kind'), j.kind);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, j.K ?? this.lutTex());
+    gl.uniform1i(U('rK'), 5);
+    gl.uniform1i(U('useK'), j.K ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE10);
+    gl.bindTexture(gl.TEXTURE_2D, j.M ?? this.lutTex());
+    gl.uniform1i(U('rM'), 10);
+    gl.uniform1i(U('useM'), j.M ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTex());
+    if (j.cells || j.tints || j.rows) {
+      const L = this.lutBuf;
+      L.fill(0);
+      j.cells?.slice(0, LUT_W).forEach((c, k) => L.set(this.cellUV(c), k * 4));
+      j.tints?.slice(0, LUT_W).forEach((c, k) => L.set(c, (LUT_W + k) * 4));
+      if (j.rows) for (let k = 0; k * 2 < j.rows.length && k < LUT_W; k++) L.set([j.rows[k * 2], j.rows[k * 2 + 1]], (LUT_W * 2 + k) * 4);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_W, 3, gl.RGBA, gl.FLOAT, L);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    }
+    gl.uniform1i(U('rL'), 6);
+    gl.uniform1i(U('tintK'), j.tints ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0);
     resUniforms(gl, U, j.f);
+    if (P) {
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, P.N);
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, P.H ?? null);
+      gl.activeTexture(gl.TEXTURE9);
+      gl.bindTexture(gl.TEXTURE_2D, P.key ?? null);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.uniform1i(U('rKey'), 9);
+      gl.uniform1i(U('rN'), 7);
+      gl.uniform1i(U('rH'), 8);
+      gl.uniform1i(U('pmode'), P.pmode);
+      gl.uniform1i(U('per'), P.per);
+      gl.uniform1i(U('seg'), P.seg);
+      gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, j.n * P.per * P.seg);
+      return;
+    }
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, j.n);
+  }
+
+  // Sand: fade the layer, add this frame's grains, lay it on what's bound.
+  private sandP: { dep: WebGLProgram; fade: WebGLProgram; show: WebGLProgram; du: Map<string, WebGLUniformLocation | null> } | null = null;
+  private sandT: { t: WebGLTexture[]; f: WebGLFramebuffer[]; w: number; h: number; cur: number } | null = null;
+  private drawSand(j: ResJob, vw: number, vh: number) {
+    const gl = this.gl;
+    const sd = j.sand!;
+    if (!this.sandP) {
+      const sh = (type: number, src: string) => {
+        const o = gl.createShader(type)!;
+        gl.shaderSource(o, src);
+        gl.compileShader(o);
+        return o;
+      };
+      const link = (vs: string, fs: string) => {
+        const p = gl.createProgram()!;
+        gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+        gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+        gl.bindAttribLocation(p, 0, 'corner');
+        gl.linkProgram(p);
+        if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.warn('sand:', gl.getProgramInfoLog(p));
+        return p;
+      };
+      const dep = link(SAND_DEP_VS, SAND_DEP_FS);
+      const du = new Map<string, WebGLUniformLocation | null>();
+      const nU = gl.getProgramParameter(dep, gl.ACTIVE_UNIFORMS) as number;
+      for (let k = 0; k < nU; k++) {
+        const info = gl.getActiveUniform(dep, k)!;
+        du.set(info.name.replace(/\[0\]$/, ''), gl.getUniformLocation(dep, info.name));
+      }
+      this.sandP = { dep, fade: link(QUAD_VS, SAND_FADE_FS), show: link(QUAD_VS, SAND_SHOW_FS), du };
+    }
+    const P = this.sandP;
+    const lw = Math.max(1, Math.round(vw * sd.k));
+    const lh = Math.max(1, Math.round(vh * sd.k));
+    let T = this.sandT;
+    if (!T || T.w !== lw || T.h !== lh) {
+      if (T) for (let k = 0; k < 2; k++) (gl.deleteTexture(T.t[k]), gl.deleteFramebuffer(T.f[k]));
+      const t: WebGLTexture[] = [];
+      const f: WebGLFramebuffer[] = [];
+      for (let k = 0; k < 2; k++) {
+        const tx = gl.createTexture()!;
+        gl.bindTexture(gl.TEXTURE_2D, tx);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA16F, lw, lh);
+        const fb = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tx, 0);
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        t.push(tx);
+        f.push(fb);
+      }
+      T = this.sandT = { t, f, w: lw, h: lh, cur: 0 };
+    }
+    const fb0 = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    const vp = gl.getParameter(gl.VIEWPORT) as Int32Array;
+    const blend = gl.isEnabled(gl.BLEND);
+    const bf = [gl.BLEND_SRC_RGB, gl.BLEND_DST_RGB, gl.BLEND_SRC_ALPHA, gl.BLEND_DST_ALPHA].map((k) => gl.getParameter(k) as number);
+    const nx = 1 - T.cur;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, T.f[nx]);
+    gl.viewport(0, 0, lw, lh);
+    gl.disable(gl.BLEND);
+    gl.bindVertexArray(this.quadVao);
+    if (sd.clear) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    } else {
+      gl.useProgram(P.fade);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, T.t[T.cur]);
+      gl.uniform1i(gl.getUniformLocation(P.fade, 'tex'), 0);
+      gl.uniform1f(gl.getUniformLocation(P.fade, 'keep'), Math.exp(-sd.dt / sd.memory));
+      gl.uniform1f(gl.getUniformLocation(P.fade, 'flip'), 0);
+      gl.uniform2f(gl.getUniformLocation(P.fade, 'scale'), 1, 1);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    // This frame's grains, added.
+    gl.useProgram(P.dep);
+    const U = (k: string) => P.du.get(k) ?? null;
+    const Tx = j.tex;
+    [Tx.S, Tx.C, Tx.A, Tx.G].forEach((t, k) => {
+      gl.activeTexture(gl.TEXTURE1 + k);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+    });
+    gl.uniform1i(U('rS'), 1);
+    gl.uniform1i(U('rC'), 2);
+    gl.uniform1i(U('rA'), 3);
+    gl.uniform1i(U('rG'), 4);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.bindTexture(gl.TEXTURE_2D, j.K ?? this.lutTex());
+    gl.uniform1i(U('rK'), 5);
+    gl.uniform1i(U('useK'), j.K ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, this.lutTex());
+    const L = this.lutBuf;
+    L.fill(0);
+    j.tints?.slice(0, LUT_W).forEach((c, k) => L.set(c, (LUT_W + k) * 4));
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, LUT_W, 3, gl.RGBA, gl.FLOAT, L);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+    gl.uniform1i(U('rL'), 6);
+    gl.uniform1i(U('rM'), 6);
+    gl.uniform1i(U('side'), Tx.side);
+    gl.uniform2f(U('view'), vw, vh);
+    gl.uniform2f(U('layer'), lw, lh);
+    gl.uniform1f(U('layerK'), lw / vw);
+    gl.uniform1f(U('dep0'), 0.09);
+    resUniforms(gl, U, j.f);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.bindVertexArray(null);
+    gl.drawArrays(gl.POINTS, 0, j.n);
+    T.cur = nx;
+    // Onto the picture.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb0);
+    gl.viewport(vp[0], vp[1], vp[2], vp[3]);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(P.show);
+    gl.bindVertexArray(this.quadVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, T.t[nx]);
+    gl.uniform1i(gl.getUniformLocation(P.show, 'tex'), 0);
+    gl.uniform1f(gl.getUniformLocation(P.show, 'flip'), 0);
+    gl.uniform2f(gl.getUniformLocation(P.show, 'scale'), 1, 1);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.blendFuncSeparate(bf[0], bf[1], bf[2], bf[3]);
+    if (!blend) gl.disable(gl.BLEND);
+  }
+
+  // A small float table for the resident shaders (glyph and sprite cells, tints).
+  private lut: WebGLTexture | null = null;
+  private lutBuf = new Float32Array(LUT_W * 3 * 4);
+  private lutTex() {
+    const gl = this.gl;
+    if (!this.lut) {
+      this.lut = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, this.lut);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, LUT_W, 3);
+    }
+    return this.lut;
   }
 
   private fit(cw: number, ch: number) {
@@ -904,6 +1752,134 @@ export class GLSprites {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.viewport(0, 0, cw, ch);
     return fresh;
+  }
+
+  // A small program made on first use (the passes below).
+  private extra = new Map<string, { p: WebGLProgram; u: (n: string) => WebGLUniformLocation | null } | null>();
+  private use2(key: string, vs: string, fs: string) {
+    if (this.extra.has(key)) return this.extra.get(key)!;
+    const gl = this.gl;
+    const sh = (type: number, src: string) => {
+      const o = gl.createShader(type)!;
+      gl.shaderSource(o, src);
+      gl.compileShader(o);
+      if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.warn(key, gl.getShaderInfoLog(o));
+      return o;
+    };
+    const p = gl.createProgram()!;
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(p, 0, 'a0');
+    gl.bindAttribLocation(p, 1, 'a1');
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      console.warn(key, gl.getProgramInfoLog(p));
+      this.extra.set(key, null);
+      return null;
+    }
+    const U = new Map<string, WebGLUniformLocation | null>();
+    const P = { p, u: (n: string) => (U.has(n) ? U.get(n)! : (U.set(n, gl.getUniformLocation(p, n)), U.get(n)!)) };
+    this.extra.set(key, P);
+    return P;
+  }
+  private triVao: WebGLVertexArrayObject | null = null;
+  private triBuf: WebGLBuffer | null = null;
+  /** Flat triangles onto the picture (only mode): x, y (CSS px), r, g, b (0..1) per corner, nv corners. */
+  triangles(cw: number, ch: number, w: number, h: number, data: Float32Array, nv: number) {
+    const P = this.use2('tris', TRI_VS, TRI_FS);
+    if (!P || nv < 3) return;
+    const gl = this.gl;
+    if (this.toPic(cw, ch)) this.clearPic(0, 0, 0);
+    if (!this.triVao) {
+      this.triVao = gl.createVertexArray();
+      this.triBuf = gl.createBuffer();
+      gl.bindVertexArray(this.triVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.triBuf);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 20, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
+    }
+    gl.bindVertexArray(this.triVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.triBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, nv * 5), gl.STREAM_DRAW);
+    gl.useProgram(P.p);
+    gl.uniform2f(P.u('uView'), w, h);
+    this.setBlend('over');
+    gl.drawArrays(gl.TRIANGLES, 0, nv);
+    gl.bindVertexArray(null);
+  }
+  private snap: WebGLTexture | null = null;
+  private snapFbo: WebGLFramebuffer | null = null;
+  private snapW = 0;
+  private snapH = 0;
+  private dropVao: WebGLVertexArrayObject | null = null;
+  private dropBuf: WebGLBuffer | null = null;
+  /**
+   * Glass drops onto the picture (only mode): each a small lens showing what
+   * is behind it, shrunk and upside down, with a dark edge and a shine.
+   * drops: x, y, r (CSS px) each, n of them; dpr: device px per CSS px.
+   */
+  glass(cw: number, ch: number, dpr: number, drops: Float32Array, n: number) {
+    const P = this.use2('glass', DROP_VS, DROP_FS);
+    if (!P || !n) return;
+    const gl = this.gl;
+    if (this.toPic(cw, ch)) this.clearPic(0, 0, 0);
+    // What's behind the drops, as it is before any of them.
+    if (!this.snap || this.snapW !== cw || this.snapH !== ch) {
+      if (this.snap) gl.deleteTexture(this.snap);
+      if (this.snapFbo) gl.deleteFramebuffer(this.snapFbo);
+      this.snap = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, this.snap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, cw, ch);
+      this.snapFbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.snapFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.snap, 0);
+      this.snapW = cw;
+      this.snapH = ch;
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.snapFbo);
+    gl.blitFramebuffer(0, 0, cw, ch, 0, 0, cw, ch, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    if (!this.dropVao) {
+      this.dropVao = gl.createVertexArray();
+      gl.bindVertexArray(this.dropVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quadCorners());
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      this.dropBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dropBuf);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 12, 0);
+      gl.vertexAttribDivisor(1, 1);
+    }
+    gl.bindVertexArray(this.dropVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dropBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, drops.subarray(0, n * 3), gl.STREAM_DRAW);
+    gl.useProgram(P.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.snap);
+    gl.uniform1i(P.u('uSnap'), 0);
+    gl.uniform2f(P.u('uPx'), cw, ch);
+    gl.uniform1f(P.u('uDpr'), dpr);
+    this.setBlend('over');
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    gl.bindVertexArray(null);
+  }
+  private cornerBuf: WebGLBuffer | null = null;
+  private quadCorners() {
+    const gl = this.gl;
+    if (!this.cornerBuf) {
+      this.cornerBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.cornerBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    }
+    return this.cornerBuf;
   }
 
   /** Paint the whole picture with a colour at this opacity (trail fade, flash). */
