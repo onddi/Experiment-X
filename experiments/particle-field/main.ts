@@ -24058,6 +24058,8 @@ addEventListener('resize', () => navPaint());
 // picking plays at once and the sheet stays open to try a few. A sideways
 // swipe on the name steps through the family without opening anything.
 let sceneSheetEl: HTMLElement | null = null;
+// The Stage's knob sheet (hold the Deck button), while it's open.
+let knobSheetEl: HTMLElement | null = null;
 // With a sound source on, the sheet has two tabs: Scenes (the look) and
 // Vibes (how the music moves it), each naming its current pick.
 let sheetTab: 'scenes' | 'vibes' | 'music' = 'scenes';
@@ -24100,7 +24102,7 @@ function sheetStep(d: number) {
 function closeSceneSheet() {
   sceneSheetEl?.remove();
   sceneSheetEl = null;
-  ubar.classList.remove('sheet-open');
+  if (!knobSheetEl) ubar.classList.remove('sheet-open');
 }
 // Desktop: drag the sheet by its grip or its title to anywhere on the screen
 // (remembered); double-click the grip to put it back over the bar.
@@ -24316,6 +24318,7 @@ function sheetPhoneHeight(el: HTMLElement) {
 }
 function toggleSceneSheet() {
   if (sceneSheetEl) return closeSceneSheet();
+  closeKnobSheet();
   if (dockMoreEl?.classList.contains('open')) toggleDockMore(false);
   const el = document.createElement('div');
   el.className = 'scene-sheet';
@@ -24528,6 +24531,7 @@ function stageName() {
   }
   vibeBadge = vibeOn ? badge : null;
   if (!onStage && sceneSheetEl) closeSceneSheet();
+  if (!onStage && knobSheetEl) closeKnobSheet();
 }
 setInterval(stageName, 300);
 {
@@ -24555,6 +24559,113 @@ setInterval(stageName, 300);
       e.stopPropagation();
       toggleSceneSheet();
     }
+  }, true);
+}
+
+// Stage: hold the Deck button for this scene's knobs as sliders, in a sheet
+// over the bar (the knob pill's set, all at once). A tap still opens the Deck.
+function closeKnobSheet() {
+  knobSheetEl?.remove();
+  knobSheetEl = null;
+  if (!sceneSheetEl) ubar.classList.remove('sheet-open');
+}
+// The control a knob turns now (several can share a key: the one showing).
+function knobCtl(key: string) {
+  const k = knobTarget(key);
+  const cs = CONTROLS.filter((c) => (c.kind === 'range' || c.kind === 'select' || c.kind === 'choice') && c.key === k) as Extract<Control, { kind: 'range' | 'select' | 'choice' }>[];
+  return cs.find((c) => !c.show || c.show()) ?? cs[0];
+}
+function openKnobSheet() {
+  if (knobSheetEl) return;
+  closeSceneSheet();
+  if (dockMoreEl?.classList.contains('open')) toggleDockMore(false);
+  const el = document.createElement('div');
+  el.className = 'scene-sheet knob-sheet';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-label', 'Knobs');
+  el.innerHTML = `<div class="ss-head"><div class="ss-now"><small>Knobs</small><b></b></div><button type="button" class="ks-pick">Pick ›</button><button type="button" class="ss-close" aria-label="Close">✕</button></div><div class="ks-list std-fill"></div>`;
+  const list = el.querySelector<HTMLElement>('.ks-list')!;
+  el.querySelector('.ss-close')!.addEventListener('click', closeKnobSheet);
+  // Choose which settings are knobs: the Deck's knob picking.
+  el.querySelector('.ks-pick')!.addEventListener('click', () => {
+    closeKnobSheet();
+    uGo('deck');
+    if (!ovPickKnobs) uDeckBtn('.ov-pickknobs');
+  });
+  let sig = '';
+  let updaters: (() => void)[] = [];
+  const draw = () => {
+    // The name the Stage button shows.
+    el.querySelector('.ss-now b')!.textContent = ubar.querySelector('.u-seg button[data-v="stage"] span')?.textContent || 'This scene';
+    const keys = pillKeys();
+    const s = keys.map(knobTarget).join();
+    if (s === sig) return updaters.forEach((u) => u());
+    sig = s;
+    list.textContent = '';
+    updaters = [];
+    for (const key of keys) {
+      const c = knobCtl(key);
+      if (!c) continue;
+      const std = c.kind === 'range' ? stdRange(c) : stdPick(c);
+      updaters.push(std.update);
+      std.update();
+      list.append(std.el);
+    }
+    if (!list.childElementCount) {
+      const p = document.createElement('p');
+      p.className = 'ss-none';
+      p.textContent = 'No knobs in this scene yet. Pick some in the Deck.';
+      list.append(p);
+    }
+  };
+  draw();
+  // Follows the scene (shuffles, swipes, keys) and knob moves made elsewhere.
+  const timer = window.setInterval(() => {
+    if (!el.isConnected) return clearInterval(timer);
+    draw();
+  }, 250);
+  document.body.append(el);
+  knobSheetEl = el;
+  ubar.classList.add('sheet-open');
+}
+// Tapping the field closes it.
+document.addEventListener('pointerdown', (e) => {
+  if (!knobSheetEl) return;
+  const t = e.target as HTMLElement;
+  if (knobSheetEl.contains(t) || ubar.contains(t) || t.closest('.toast, .knob-menu')) return;
+  closeKnobSheet();
+}, true);
+addEventListener('keydown', (e) => e.key === 'Escape' && knobSheetEl && closeKnobSheet());
+{
+  const b = ubar.querySelector<HTMLElement>('.u-seg button[data-v="deck"]')!;
+  let timer = 0;
+  let held = false;
+  let at = { x: 0, y: 0 };
+  b.addEventListener('pointerdown', (e) => {
+    held = false;
+    clearTimeout(timer);
+    if (uView() !== 'stage' || e.button > 0) return;
+    at = { x: e.clientX, y: e.clientY };
+    timer = window.setTimeout(() => {
+      held = true;
+      navigator.vibrate?.(12);
+      openKnobSheet();
+    }, 450);
+  });
+  b.addEventListener('pointermove', (e) => {
+    if (Math.hypot(e.clientX - at.x, e.clientY - at.y) > 12) clearTimeout(timer);
+  });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => clearTimeout(timer));
+  // The long press's menu and text callout on touch screens.
+  b.addEventListener('contextmenu', (e) => e.preventDefault());
+  // The release after a hold isn't a tap; any other tap leaves the sheet.
+  b.addEventListener('click', (e) => {
+    if (held) {
+      held = false;
+      e.stopPropagation();
+      return;
+    }
+    closeKnobSheet();
   }, true);
 }
 
@@ -24870,7 +24981,7 @@ function showBar(ms = 3500) {
   clearTimeout(mbarTimer);
   mbarTimer = window.setTimeout(() => {
     // The scene sheet sits on the bar: it stays while the sheet is open.
-    if (sceneSheetEl) return showBar(ms);
+    if (sceneSheetEl || knobSheetEl) return showBar(ms);
     mbar.classList.remove('shown');
     ubar.classList.remove('shown');
   }, ms);
