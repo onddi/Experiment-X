@@ -9,6 +9,7 @@
 import { SCOPE_PTS } from './showinst.ts';
 import { FluidGL } from './fluidgl.ts';
 import type { FluidIn } from './fluid.ts';
+import type { ModelGpu } from './media.ts';
 
 /** One frame of forces, in the CPU step's units (CSS px, per 60 fps tick). */
 export type SimForces = {
@@ -197,6 +198,8 @@ export type ResParam = {
   /** Split into copies (Fractals), its level (0: one). */
   split: number;
   spec?: { n: number; lay: number; peaks: boolean; cap: number; gap: number; w: number; spin: number; lv: Float32Array; peak: Float32Array };
+  /** An animated model posed here (modelSet, modelFrame): P.x is each particle's surface point. */
+  model?: boolean;
 };
 export type ResSteer = { mode: number; trail: Float32Array; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
 /** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
@@ -1131,8 +1134,27 @@ uniform int uSide, uN, uKind, uGeoT, uFacing, uSpecN, uLay, uPeaks;
 uniform float uR, uSpin, uTime, uSpan, uYaw, uPitch, uLight, uGlide, uSplit, uCap, uGap, uW, uRingSpin;
 uniform vec2 uC;
 uniform float uSpec[${SPEC_N}], uPeak[${SPEC_N}];
+// An animated model (uModel): each point's triangle (uTri: corners, s; uTb: u)
+// over the posed vertices (uPV), centred on uMid and scaled by uMk, y up.
+uniform sampler2D uTri, uTb, uPV;
+uniform int uModel, uTS, uVS;
+uniform vec3 uMid;
+uniform float uMk;
 const float TAU = 6.28318531;
+vec3 pv(float k){ int q = int(k); return (texelFetch(uPV, ivec2(q % uVS, q / uVS), 0).xyz - uMid) * uMk * vec3(1., -1., 1.); }
 vec3 home(int i, vec4 P, vec4 Q, out vec2 lit){
+  if (uKind == 2 && uModel == 1) {
+    int k = int(P.x);
+    ivec2 t = ivec2(k % uTS, k / uTS);
+    vec4 T = texelFetch(uTri, t, 0);
+    float u = texelFetch(uTb, t, 0).x;
+    vec3 a = pv(T.x), b = pv(T.y), c = pv(T.z);
+    P.xyz = a + (b - a) * T.w + (c - a) * u;
+    // Outward for glTF's turning order, once y is flipped.
+    vec3 nn = cross(c - a, b - a);
+    float l = length(nn);
+    Q = l > 1e-9 ? vec4(nn / l, 1.) : vec4(0.);
+  }
   lit = vec2(1.);
   vec2 q = vec2(0.);
   float z = -1.;
@@ -1241,6 +1263,41 @@ void main(){
   // As the drawing's extras (webgl.ts rK): no colour of its own, the light,
   // and 1 + how much it faces you when that is wanted.
   oL = vec4(-1., lit.x, 0., uFacing == 1 ? 1. + lit.y : 0.);
+}`;
+// An animated model's vertices posed: morph targets, then skinned by up to
+// four matrices (or its node's), from the frame's table (uFr: 4 texels a
+// matrix, then the morph weights, 4 a texel).
+const VPOSE_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uVP, uVJ, uVW, uVT, uFr;
+uniform int uVS, uV, uT, uNm, uFS;
+out vec4 o;
+vec4 fr(int i){ return texelFetch(uFr, ivec2(i % uFS, i / uFS), 0); }
+mat4 mat(int k){ int b = k * 4; return mat4(fr(b), fr(b + 1), fr(b + 2), fr(b + 3)); }
+float mw(int i){ vec4 t = fr(uNm * 4 + i / 4); int c = i % 4; return c == 0 ? t.x : c == 1 ? t.y : c == 2 ? t.z : t.w; }
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int v = ip.y * uVS + ip.x;
+  o = vec4(0.);
+  if (v >= uV) return;
+  vec4 P = texelFetch(uVP, ip, 0);
+  vec3 x = P.xyz;
+  int pr = int(P.w);
+  for (int m = 0; m < uT; m++) {
+    int q = v * uT + m;
+    float w = mw(pr * uT + m);
+    if (w != 0.) x += texelFetch(uVT, ivec2(q % uVS, q / uVS), 0).xyz * w;
+  }
+  vec4 J = texelFetch(uVJ, ip, 0), W = texelFetch(uVW, ip, 0);
+  vec3 s = vec3(0.);
+  float ws = 0.;
+  for (int i = 0; i < 4; i++) {
+    if (W[i] <= 0. || J[i] < 0.) continue;
+    s += (mat(int(J[i])) * vec4(x, 1.)).xyz * W[i];
+    ws += W[i];
+  }
+  o = vec4(ws > 0. ? s / ws : x, 1.);
 }`;
 // The CPU's colours (K.x) with the light and facing worked out here.
 const KMIX_FS = `#version 300 es
@@ -2875,6 +2932,21 @@ export class GpuSim {
     gl.uniform1i(U('uP'), 1);
     gl.uniform1i(U('uQ'), 2);
     gl.uniform1i(U('uF'), 3);
+    const md = H.model && this.mdl ? this.mdl : null;
+    gl.uniform1i(U('uModel'), md ? 1 : 0);
+    if (md) {
+      [md.tri, md.tb, md.posed].forEach((t, k) => {
+        gl.activeTexture(gl.TEXTURE4 + k);
+        gl.bindTexture(gl.TEXTURE_2D, t);
+      });
+      gl.uniform1i(U('uTri'), 4);
+      gl.uniform1i(U('uTb'), 5);
+      gl.uniform1i(U('uPV'), 6);
+      gl.uniform1i(U('uTS'), md.ts);
+      gl.uniform1i(U('uVS'), md.vs);
+      gl.uniform3f(U('uMid'), md.g.mid[0], md.g.mid[1], md.g.mid[2]);
+      gl.uniform1f(U('uMk'), md.g.k);
+    }
     gl.uniform1i(U('uSide'), s);
     gl.uniform1i(U('uN'), n);
     gl.uniform1i(U('uKind'), H.kind);
@@ -2920,6 +2992,88 @@ export class GpuSim {
     this.litOn = H.kind === 2 && (H.light > 0 || H.facing);
   }
   private hASide = 0;
+
+  // --- animated models posed here -------------------------------------------
+  private mdl: { g: ModelGpu; vs: number; ts: number; fs: number; vp: WebGLTexture; vj: WebGLTexture; vw: WebGLTexture; vt: WebGLTexture; tri: WebGLTexture; tb: WebGLTexture; fr: WebGLTexture; posed: WebGLTexture; f: WebGLFramebuffer; buf: Float32Array } | null = null;
+  // A square texture holding len texels from a (padded to its side).
+  private sqTex(a: Float32Array, len: number) {
+    const side = Math.max(4, Math.ceil(Math.sqrt(Math.max(1, len))));
+    const t = this.mkTex(side);
+    const b = new Float32Array(side * side * 4);
+    b.set(a.subarray(0, Math.min(a.length, b.length)));
+    this.upload(t, b, 0, side, side);
+    return { t, side };
+  }
+  /** The model the homes pass poses (ResParam.model): its vertices and surface points, sent once. */
+  modelSet(g: ModelGpu) {
+    if (!this.init() || this.mdl?.g === g) return !!this.mdl;
+    const gl = this.gl!;
+    const done = this.state();
+    this.modelDrop();
+    const vp = this.sqTex(g.vp, g.V);
+    const vt = (() => {
+      // The morph targets sit at v × T + m, in a texture of the vertices' side.
+      const n = Math.max(1, g.V * g.T);
+      const side = vp.side;
+      const rows = Math.max(1, Math.ceil(n / side));
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, side, rows);
+      const b = new Float32Array(side * rows * 4);
+      b.set(g.vt.subarray(0, Math.min(g.vt.length, b.length)));
+      this.upload(t, b, 0, side, rows);
+      return t;
+    })();
+    const tri = this.sqTex(g.tri, g.count);
+    const tb = this.sqTex(g.tb, g.count);
+    const texels = Math.ceil(g.frameLen / 4);
+    const fs = Math.max(4, Math.ceil(Math.sqrt(texels)));
+    const posed = this.mkTex(vp.side);
+    const f = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, posed, 0);
+    this.mdl = { g, vs: vp.side, ts: tri.side, fs, vp: vp.t, vj: this.sqTex(g.vj, g.V).t, vw: this.sqTex(g.vw, g.V).t, vt, tri: tri.t, tb: tb.t, fr: this.mkTex(fs), posed, f, buf: new Float32Array(fs * fs * 4) };
+    done();
+    return true;
+  }
+  private modelDrop() {
+    const m = this.mdl;
+    if (!m) return;
+    const gl = this.gl!;
+    for (const t of [m.vp, m.vj, m.vw, m.vt, m.tri, m.tb, m.fr, m.posed]) gl.deleteTexture(t);
+    gl.deleteFramebuffer(m.f);
+    this.mdl = null;
+  }
+  /** Pose the model for a clip at t (-1: at rest): its matrices go up, the vertices are posed here. */
+  modelFrame(clip: number, t: number) {
+    const m = this.mdl;
+    if (!m || !this.gl) return;
+    const gl = this.gl;
+    const g = m.g;
+    m.g.frame(clip, t, m.buf);
+    const done = this.state();
+    this.upload(m.fr, m.buf, 0, m.fs, Math.ceil(Math.ceil(g.frameLen / 4) / m.fs));
+    const U = this.use('vpose', VS, VPOSE_FS);
+    if (U) {
+      [m.vp, m.vj, m.vw, m.vt, m.fr].forEach((tx, k) => {
+        gl.activeTexture(gl.TEXTURE0 + k);
+        gl.bindTexture(gl.TEXTURE_2D, tx);
+      });
+      ['uVP', 'uVJ', 'uVW', 'uVT', 'uFr'].forEach((k, u) => gl.uniform1i(U(k), u));
+      gl.uniform1i(U('uVS'), m.vs);
+      gl.uniform1i(U('uV'), g.V);
+      gl.uniform1i(U('uT'), g.T);
+      gl.uniform1i(U('uNm'), g.nm);
+      gl.uniform1i(U('uFS'), m.fs);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, m.f);
+      gl.viewport(0, 0, m.vs, Math.ceil(g.V / m.vs));
+      gl.bindVertexArray(this.quad);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    done();
+  }
 
   // --- piles ----------------------------------------------------------------
   private pileT: { f: WebGLFramebuffer; ts: WebGLTexture[]; w: number; h: number } | null = null;
