@@ -15,6 +15,8 @@ const MODE: Record<GpuFieldStyle, number> = { liquid: 0, lava: 1, ferro: 2, smok
  */
 export type FieldGLExtra = {
   g?: Float32Array | null;
+  /** g already on the GPU (this context's), instead. */
+  gTex?: WebGLTexture | null;
   seeds?: Float32Array | null;
   nSeed?: number;
   fl?: number;
@@ -28,6 +30,8 @@ export type FieldGLParams = {
   t: number;
   /** 3D depth: how much each grid cell dims (1 stays as it is), or null. */
   dim?: Float32Array | null;
+  /** The same already on the GPU (this context's; its first channel), instead. */
+  dimTex?: WebGLTexture | null;
   /** Rings from the finger: x, y (CSS px), age (s), 0 each; nRip of them (up to 8). */
   rip?: Float32Array;
   nRip?: number;
@@ -634,7 +638,7 @@ export class FieldGL {
    * its colour 0..1 times that level). Returns the canvas to lay on the
    * picture, w × h CSS px, or null when the GPU can't.
    */
-  draw(style: GpuFieldStyle, data: Float32Array, gw: number, gh: number, cell: number, w: number, h: number, dpr: number, P: FieldGLParams, into: FieldInto | null = null): HTMLCanvasElement | true | null {
+  draw(style: GpuFieldStyle, data: Float32Array | WebGLTexture, gw: number, gh: number, cell: number, w: number, h: number, dpr: number, P: FieldGLParams, into: FieldInto | null = null): HTMLCanvasElement | true | null {
     if (!this.init()) return null;
     const gl = this.gl!;
     if (into && !this.shared) into = null;
@@ -661,16 +665,23 @@ export class FieldGL {
     gl.useProgram(this.prog);
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    if (gw !== this.tw || gh !== this.th) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gw, gh, 0, gl.RGBA, gl.FLOAT, data.subarray(0, gw * gh * 4));
-      this.tw = gw;
-      this.th = gh;
-    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gw, gh, gl.RGBA, gl.FLOAT, data.subarray(0, gw * gh * 4));
+    // A grid made on the GPU (FieldSim) is shaded as it is.
+    if (!(data instanceof Float32Array)) gl.bindTexture(gl.TEXTURE_2D, data);
+    else {
+      gl.bindTexture(gl.TEXTURE_2D, this.tex);
+      if (gw !== this.tw || gh !== this.th) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gw, gh, 0, gl.RGBA, gl.FLOAT, data.subarray(0, gw * gh * 4));
+        this.tw = gw;
+        this.th = gh;
+      } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gw, gh, gl.RGBA, gl.FLOAT, data.subarray(0, gw * gh * 4));
+    }
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.ramp);
     const u = (n: string) => this.u.get(n) ?? null;
-    if (P.dim) {
+    if (P.dimTex) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, P.dimTex);
+    } else if (P.dim) {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, this.ztex);
       const zd = P.dim.subarray(0, gw * gh);
@@ -681,7 +692,10 @@ export class FieldGL {
       } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gw, gh, gl.RED, gl.FLOAT, zd);
     }
     gl.uniform1i(u('uZ'), 2);
-    if (P.g) {
+    if (P.gTex) {
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, P.gTex);
+    } else if (P.g) {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.gtex);
       const gd = P.g.subarray(0, gw * gh * 4);
@@ -733,7 +747,7 @@ export class FieldGL {
     gl.uniform1i(u('uNRip'), P.nRip ?? 0);
     if (P.nRip && P.rip) gl.uniform4fv(u('uRip[0]'), P.rip);
     gl.uniform1i(u('uNPal'), np);
-    gl.uniform1i(u('uDim'), P.dim ? 1 : 0);
+    gl.uniform1i(u('uDim'), P.dim || P.dimTex ? 1 : 0);
     gl.uniform1i(u('uF'), 0);
     gl.uniform1i(u('uRamp'), 1);
     gl.uniform1i(u('uMode'), MODE[style]);

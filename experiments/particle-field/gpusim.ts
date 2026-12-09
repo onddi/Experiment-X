@@ -217,7 +217,7 @@ export type ResColour = {
   spec?: { n: number; ring: boolean; centre: boolean; lv: Float32Array } | null;
   face?: { grp: Int8Array; ver: number; faces: number; groups: number } | null;
 };
-export type ResSteer = { mode: number; trail: Float32Array; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
+export type ResSteer = { mode: number; trail: Float32Array | null; tex?: WebGLTexture | null; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
 /** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
 export type SimWrite = '' | 'gone' | 'gl' | 'tone' | 'move';
 /** Something that happened to a particle (see ResStep.evOn). */
@@ -2884,7 +2884,7 @@ export class GpuSim {
     const rows = Math.ceil(n / side);
     const a = this.rCur;
     const binds: [string, WebGLTexture | null][] = [['uS', this.rS[a]], ['uC', this.rC[a]], ['uG', this.rG[a]], ['uM', this.mT[this.mCur]]];
-    if (W) {
+    if (W && W.trail) {
       if (!this.trT || this.trW !== W.gw || this.trH !== W.gh) {
         if (this.trT) gl.deleteTexture(this.trT);
         this.trT = gl.createTexture()!;
@@ -2898,7 +2898,8 @@ export class GpuSim {
       gl.bindTexture(gl.TEXTURE_2D, this.trT);
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, W.gw, W.gh, gl.RGBA, gl.FLOAT, W.trail.subarray(0, W.gw * W.gh * 4));
     }
-    binds.push(['uT', W ? this.trT : this.rS[a]]);
+    // A trail grown on the GPU (fieldsim.ts) is read where it is.
+    binds.push(['uT', W ? (W.trail ? this.trT : W.tex ?? this.rS[a]) : this.rS[a]]);
     binds.forEach(([k, t], u) => {
       gl.activeTexture(gl.TEXTURE0 + u);
       gl.bindTexture(gl.TEXTURE_2D, t);

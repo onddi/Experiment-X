@@ -724,6 +724,12 @@ export class ResField {
     this.gh = gh;
   }
 
+  private on = { z: false, x: false };
+  /** This frame's splat as it is on the GPU: density and colour, the nearest depth, the extras (null when not made). */
+  grids() {
+    if (!this.tex[0]) return null;
+    return { D: this.tex[0], Z: this.on.z ? this.tex[1] : null, X: this.on.x ? this.tex[2] : null };
+  }
   /** A splat is on its way. */
   has() {
     return !!this.at;
@@ -735,8 +741,8 @@ export class ResField {
     this.at = null;
   }
 
-  /** Splat n resident particles into a gw × gh grid of c px cells; read back by take(). */
-  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number; K?: WebGLTexture | null; M?: WebGLTexture | null }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>) {
+  /** Splat n resident particles into a gw × gh grid of c px cells; read back by take(), or (read false) left on the GPU for grids(). */
+  splat(tex: { S: WebGLTexture; C: WebGLTexture; A: WebGLTexture; G: WebGLTexture; side: number; K?: WebGLTexture | null; M?: WebGLTexture | null }, n: number, gw: number, gh: number, c: number, zOn: boolean, shade: ArrayLike<number>[], f: Record<string, number | number[]>, read = true) {
     if (!this.init()) return false;
     const gl = this.gl;
     this.drop();
@@ -793,12 +799,16 @@ export class ResField {
       gl.blendEquation(pass === 1 ? gl.MAX : gl.FUNC_ADD);
       gl.uniform1i(U('zPass'), pass);
       gl.drawArrays(gl.POINTS, 0, n);
+      if (!read) continue;
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
       gl.readPixels(0, 0, gw, gh, gl.RGBA, gl.FLOAT, pass * gw * gh * 16);
       gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
     }
-    this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    this.at = { gw, gh, c, z: zOn, x: xOn };
+    if (read) {
+      this.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      this.at = { gw, gh, c, z: zOn, x: xOn };
+    }
+    this.on = { z: zOn, x: xOn };
     gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
     gl.viewport(vp[0], vp[1], vp[2], vp[3]);
     gl.blendEquationSeparate(eq, eqA);

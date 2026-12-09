@@ -13,6 +13,7 @@ import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
 import { Recorder, canRecord, paintField, RECORD_LENGTHS, RECORD_SIZES } from './record.ts';
 import { Projector } from './projector.ts';
+import { FieldSim } from './fieldsim.ts';
 import { GLSprites, ResField, ResSample, RES_SHADES, type Blend, type ResJob } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
 import { TIPS as ABOUT, LENSES } from './tips.ts';
@@ -834,7 +835,13 @@ function resSplat() {
   const st = settings.render;
   const xMode = st === 'marbling' || st === 'frost' ? 1 : st === 'rivals' ? 2 : st === 'ants' ? 3 : st === 'mycelium' ? 4 : 0;
   const every = Math.max(1, Math.round(resN / 140));
-  const go = () => resField!.splat({ ...gpuSim.tex(), K, M: gpuSim.memTex() }, resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h], meanV: gpuSim.meanV, xMode, every });
+  const go = (read = true) => resField!.splat({ ...gpuSim.tex(), K, M: gpuSim.memTex() }, resN, gw, gh, c, settings.depth > 0, shadeRgb, { ...resLookU(), view: [w, h], meanV: gpuSim.meanV, xMode, every }, read);
+  // The looks grown on the GPU take this frame's splat where it is.
+  if (fieldR.sim && st !== 'colonise') {
+    resField.drop();
+    if (go(false)) fieldR.simIn = resField.grids();
+    return;
+  }
   if (!resField.has() && !go()) return;
   const g = resField.take();
   go();
@@ -1853,7 +1860,7 @@ if (import.meta.env.DEV)
       Object.assign(A, { frames: 0, res: 0, why: {}, syncs: {} });
       return out;
     },
-    path: () => ({ n, resident: gpuSim.resident, homes: resParamNow ? resParamNow.kind : 0, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, look: resLook(), why: resLookWhy(), fluidGl, grid: gpuSim.fluidGrid }),
+    path: () => ({ n, resident: gpuSim.resident, sim: !!fieldR.simIn, homes: resParamNow ? resParamNow.kind : 0, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, look: resLook(), why: resLookWhy(), fluidGl, grid: gpuSim.fluidGrid }),
     spread: () => {
       const used = new Set<number>();
       let alive = 0;
@@ -9836,6 +9843,8 @@ const fieldR = new FieldRender();
 const fieldGL = new FieldGL();
 // With the GPU picture: the surfaces shade straight onto it (no canvas to copy).
 const fieldGLShared = glr ? new FieldGL(glr.gl) : null;
+// …and the grid looks (smoke, rain, slime, Turing, Lenia…) grow there too, from the resident splat.
+const fieldSim = glr && !/[?&]fieldsim=0/.test(location.search) ? new FieldSim(glr.gl) : null;
 let substWas = '';
 let substLast = 0;
 function drawSubstance(style: string, s: number, light: boolean) {
@@ -9855,6 +9864,8 @@ function drawSubstance(style: string, s: number, light: boolean) {
     fieldR.soft = settings.fieldSoft;
     const direct = glOnly && !!glr && !!fieldGLShared && !fieldGLShared.failed;
     fieldR.gpu = direct ? fieldGLShared : fieldGL;
+    fieldR.sim = direct && fieldSim && !fieldSim.failed ? fieldSim : null;
+    fieldR.simIn = null;
     if (direct) {
       // What the 2D canvas holds goes first, so the surface lands on top of it.
       glTake2d('over');

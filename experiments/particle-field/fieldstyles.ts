@@ -5,7 +5,9 @@
 // nearest each particle. The grid is drawn scaled up with smoothing, so
 // edges stay soft at a fraction of the cost of full resolution.
 
+import type { FieldSim } from './fieldsim.ts';
 import type { FieldGL, FieldGLExtra, FieldGLParams, FieldInto, GpuFieldStyle } from './fieldgl.ts';
+type Crystal = { x: number; y: number; a: number; L: number; r: number; col: number[]; seed: number };
 type Rgb = readonly [number, number, number] | number[];
 /** What Frost draws its crystals with: the 2D context, or the GPU pen that acts like one. */
 export type FieldPen = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'arc' | 'stroke' | 'fill'> & {
@@ -625,6 +627,9 @@ export class FieldRender {
     const mode = st === 'slime' ? 1 : st === 'rivals' ? 2 : st === 'mycelium' ? 3 : st === 'ants' ? 4 : st === 'termites' ? 5 : 0;
     if (!mode) return null;
     const N = this.gw * this.gh;
+    const spots = { food: this.antSpots().flat(), nest: [this.w / 2, this.h / 2] as [number, number], reach: Math.max(18, Math.min(this.w, this.h) * 0.04) };
+    // Grown on the GPU: smelt straight from there.
+    if (this.simTrail) return { mode, trail: null, tex: this.simTrail, gw: this.gw, gh: this.gh, c: this.c, ...spots };
     const L = mode === 2 ? this.rd : this.sm;
     if (!L[0] || L[0].length < N || (mode === 5 && !this.grainReady)) return null;
     if (this.trailBuf.length < N * 4) this.trailBuf = new Float32Array(N * 4);
@@ -637,13 +642,14 @@ export class FieldRender {
       T[q + 1] = b ? b[o] : 0;
       T[q + 2] = c ? c[o] : 0;
     }
-    return { mode, trail: T, gw: this.gw, gh: this.gh, c: this.c, food: this.antSpots().flat(), nest: [this.w / 2, this.h / 2] as [number, number], reach: Math.max(18, Math.min(this.w, this.h) * 0.04) };
+    return { mode, trail: T, tex: null, gw: this.gw, gh: this.gh, c: this.c, ...spots };
   }
   /** A termite on the GPU picked a grain up (act 1) or dropped one (2 + q: the q-th cell round) at cell o. */
   private carried = 0;
   termite(act: number, o: number) {
     const G = this.sm[0];
     if (!G || !this.grainReady || o < 0 || o >= G.length) return;
+    this.termDirty = true;
     if (act === 1) {
       if (G[o] > 0.5) (G[o] = 0, this.carried++);
       return;
@@ -1192,18 +1198,22 @@ export class FieldRender {
     }
   }
 
+  // Scatter the grains once.
+  private grainInit() {
+    const G = this.sm[0];
+    const N = this.gw * this.gh;
+    // Several grains for every termite, so most lie about rather than being carried.
+    const fill = Math.min(0.35, Math.max(0.08, (3 * this.total) / N));
+    for (let i = 0; i < N; i++) G[i] = Math.random() < fill ? 1 : 0;
+    this.grainReady = true;
+    this.carried = 0;
+    this.termDirty = true;
+  }
   private termites() {
     const { gw, gh } = this;
     const [G, S] = this.sm;
     const N = gw * gh;
-    if (!this.grainReady) {
-      // Scatter the grains once.
-      // Several grains for every termite, so most lie about rather than being carried.
-      const fill = Math.min(0.35, Math.max(0.08, (3 * this.total) / N));
-      for (let i = 0; i < N; i++) G[i] = Math.random() < fill ? 1 : 0;
-      this.grainReady = true;
-      this.carried = 0;
-    }
+    if (!this.grainReady) this.grainInit();
     // Mounds: how crowded each grain's neighbourhood is picks its colour.
     S.set(G);
     boxBlur(S, this.tmp, gw, gh, 2);
@@ -1274,6 +1284,8 @@ export class FieldRender {
 
   /** Smoke left over from earlier frames still drifts after the particles go. */
   forget() {
+    this.simTrail = null;
+    this.sim?.reset();
     for (const a of this.sm) a.fill(0);
     for (const a of this.rain) a.fill(0);
     this.rdReady = false;
@@ -1291,6 +1303,13 @@ export class FieldRender {
    */
   draw(ctx: CanvasRenderingContext2D, s: number, t: number, dt: number, light: boolean, alpha = 1, pen: FieldPen = ctx) {
     const st = this.style;
+    // The grid looks run on the GPU from the splat there, and shade straight onto the picture.
+    if (this.simOk(st)) {
+      this.intoNow = { ...this.into!, add: ADDS.has(st) && !light, alpha };
+      if (st === 'frost') return this.frost(pen, s, t, dt, light, alpha);
+      const out = this.simFrame(st, s, t, dt, light);
+      if (out === 'none' || out === true) return;
+    } else this.simTrail = null;
     // The GPU shades the surface at full resolution (3D depth's per-cell dimming goes along as a second grid).
     if (this.gpu && !this.gpu.failed && (GPU_STYLES.has(st) || GPU_MORE.has(st))) {
       this.intoNow = this.into ? { ...this.into, add: ADDS.has(st) && !light, alpha } : null;
@@ -1366,6 +1385,238 @@ export class FieldRender {
     }
     const m = 2 * r + 1;
     return passes === 1 ? m * m : m * m * 0.75;
+  }
+
+  /** The grid looks' own GPU (FieldSim, sharing gpu's context), and this frame's splat there: set both and the grids never come to the CPU. */
+  sim: FieldSim | null = null;
+  simIn: { D: WebGLTexture; Z: WebGLTexture | null; X: WebGLTexture | null } | null = null;
+  private simGen = -1;
+  private simReady = new Set<string>();
+  // The trail the steering looks smell, on the GPU (a frame old by the time they read it).
+  private simTrail: WebGLTexture | null = null;
+  private termDirty = true;
+  // CPU blur's radius in cells and the scale for a lone particle's peak (see blur()).
+  private blurR(rad: number) {
+    return Math.max(1, Math.round((rad * (0.6 + 0.8 * this.soft)) / this.c));
+  }
+  private blurNorm(r: number, passes: number) {
+    const m = 2 * r + 1;
+    return passes === 1 ? m * m : m * m * 0.75;
+  }
+  /** Can this look run on the GPU from the splat as it is there? */
+  simOk(st: string) {
+    return !!(this.sim && !this.sim.failed && this.simIn && this.gpu && !this.gpu.failed && this.into && st !== 'colonise');
+  }
+  // Every grid look on the GPU: the same steps as the CPU methods below, as
+  // passes over textures, ending in FieldGL's pack (and second grid).
+  private simFrame(st: FieldStyle, s: number, t: number, dt: number, light: boolean): true | null | 'none' {
+    const S = this.sim!, In = this.simIn!;
+    const { gw, gh, c } = this;
+    if (!S.size(gw, gh)) return null;
+    if (S.gen !== this.simGen) {
+      this.simGen = S.gen;
+      this.simReady.clear();
+      this.termDirty = true;
+    }
+    const once = (k: string) => (this.simReady.has(k) ? false : (this.simReady.add(k), true));
+    const saved = S.save();
+    let back = false;
+    const restore = () => {
+      if (!back) (back = true), saved();
+    };
+    const f = Math.min(3, dt * 60);
+    const D = In.D;
+    let pack: WebGLTexture | null = null;
+    let gTex: WebGLTexture | null = null;
+    let mode: GpuFieldStyle = 'dye';
+    this.gx = null;
+    this.simTrail = null;
+    const blurred = (rad: number, passes: number, name = '_blur') => {
+      const r = this.blurR(rad);
+      return { t: S.blur(D, name, r, passes).t, n: this.blurNorm(r, passes) };
+    };
+    const asIs = (src: WebGLTexture) => S.pack(src, [1, 1 / 255, 1 / 255, 1 / 255]).t;
+    const heatRamp = () => {
+      if (this.lavaFor !== this.rgb) {
+        this.lavaFor = this.rgb;
+        this.lavaRamp = lavaStops(this.rgb);
+      }
+      const stops = this.lavaRamp;
+      this.gpu!.setRamp(stops, (v) => ramp(stops, v, [0, 0, 0]));
+    };
+    let ripOn = false;
+    try {
+      if (st === 'liquid' || st === 'lava' || st === 'ferro' || st === 'caustics' || st === 'terrain' || st === 'wash') {
+        const b = st === 'liquid' ? blurred(s * 3.2, 2) : st === 'lava' ? blurred(s * 5, 2) : st === 'ferro' ? blurred(Math.max(7, s * 5), 2) : st === 'caustics' ? blurred(Math.max(8, s * 6), 2) : st === 'terrain' ? blurred(Math.max(10, s * 7), 3) : blurred(Math.max(11, s * 7), 3);
+        const colour = st !== 'lava' && st !== 'terrain';
+        pack = S.pack(b.t, [b.n, colour ? b.n : 0, colour ? b.n : 0, colour ? b.n : 0]).t;
+        mode = st === 'wash' ? 'dye' : st;
+        if (st === 'lava') heatRamp();
+        if (st === 'wash') this.dye(0, 0.3, 85 / 255, 0, 0.01, 0, 0, 0, 0.8);
+        ripOn = st === 'liquid' || st === 'caustics';
+      } else if (st === 'smoke') {
+        const b = blurred(s * 3, 1);
+        const tc = this.touch;
+        const Rr = Math.max(36, s * 12);
+        S.advect('smS', 'smS2', b.t, null, { f: { uT: t, uF: f, uRise: (22 * dt) / c, uKeep: Math.pow(0.972, f), uAdd: 0.07 * f, uNorm: b.n, uC: c, uTouch: tc ? [Math.round(tc[0] / c), Math.round(tc[1] / c), Rr / c] : [0, 0, 0] }, i: { uMode: 0 } });
+        // It spreads a little as it goes.
+        S.blur(S.tex('smS').t, 'smS', 1, 1);
+        pack = asIs(S.tex('smS').t);
+        mode = 'smoke';
+      } else if (st === 'flames') {
+        const b = blurred(Math.max(3, s * 2), 1);
+        S.advect('flS', 'flS2', b.t, null, { f: { uT: t, uF: f, uRise: (95 * dt) / c, uNorm: b.n }, i: { uMode: 2 } });
+        pack = S.pack(S.tex('flS').t, [1, 0, 0, 0]).t;
+        heatRamp();
+        this.dye(1, 0.9, 1, 0, 0.01);
+      } else if (st === 'aurora') {
+        const b = blurred(Math.max(3, s * 2.5), 1);
+        const hang = Math.exp(-c / 70);
+        S.aurora('auS', 'auS2', b.t, { f: { uHang: hang, uKeep: Math.pow(0.86, f), uNorm: b.n }, i: { uReach: Math.min(gh, Math.ceil(Math.log(1e-3) / Math.log(hang))) } });
+        pack = asIs(S.tex('auS').t);
+        this.dye(8, 2.2, (light ? 200 : 235) / 255, 0, 0.004, 0, 0, 0, 1.1);
+      } else if (st === 'marbling') {
+        const b = blurred(Math.max(2, s * 1.5), 1);
+        const V = In.X ? S.blur(In.X, '_vel', Math.max(1, Math.round(Math.max(6, s * 5) / c)), 1).t : null;
+        S.advect('maS', 'maS2', b.t, V, { f: { uF: f, uKeep: Math.pow(0.9985, f), uAdd: 0.05 * f, uNorm: b.n, uC: c }, i: { uMode: V ? 1 : 0 } });
+        pack = asIs(S.tex('maS').t);
+        this.dye(0, 1.6, 1);
+      } else if (st === 'rain') {
+        S.rainDrops(D, this.dropP, Math.random() * 1000);
+        const steps = dt > 0.024 ? 2 : 1;
+        for (let k = 0; k < steps; k++) S.rainWave();
+        gTex = S.rainFade(Math.pow(0.985, f)).t;
+        pack = S.pack(S.tex('rainH').t, [1, 0, 0, 0]).t;
+        mode = 'rain';
+      } else if (st === 'slime' || st === 'rivals' || st === 'mycelium' || st === 'ants') {
+        const mode0 = st === 'slime' ? 1 : st === 'rivals' ? 2 : st === 'mycelium' ? 3 : 4;
+        const keep = Math.pow(st === 'slime' ? 0.93 : st === 'rivals' ? 0.92 : st === 'mycelium' ? 0.997 : 0.985, f);
+        const pal = this.palBuf();
+        let spots: Float32Array | null = null;
+        let nSpots = 0;
+        if (st === 'ants') {
+          const r = Math.max(2, Math.round((Math.min(this.w, this.h) * 0.03) / c));
+          const at: [number, number][] = [[this.w / 2, this.h / 2] as [number, number], ...this.antSpots()].slice(0, 9);
+          spots = new Float32Array(36);
+          at.forEach(([x, y], k) => spots!.set([(x / c) | 0, (y / c) | 0, r, 0], k * 4));
+          nSpots = at.length;
+        }
+        S.trail('trS', 'trS2', D, In.X ?? D, mode0, keep, pal, Math.min(64, this.rgb.length), spots, nSpots);
+        if (st !== 'mycelium') S.blur(S.tex('trS').t, 'trS', 1, 1);
+        const T = S.tex('trS').t;
+        this.simTrail = T;
+        const P = (f: number) => this.pick(f) as number[];
+        if (st === 'slime') (pack = asIs(T)), this.dye(0, 1.4, light ? 230 / 255 : 1, 0, 0.003, 0.6, 0.5);
+        else if (st === 'mycelium') (pack = asIs(T)), this.dye(0, 2.2, light ? 230 / 255 : 1, 0, 0.01, 1.2, 0.4);
+        else if (st === 'rivals') (pack = S.trailPack(T, 2, pal, 1, P(0.1), P(0.55), P(1)).t), this.dye(0, 1.4, light ? 230 / 255 : 1, 0, 0.003, 0.6, 0.5);
+        else (pack = S.trailPack(T, 4, pal, 1, P(0.15), P(0.95), [0, 0, 0]).t), this.dye(0, 1.3, light ? 230 / 255 : 1, 0, 0.01);
+      } else if (st === 'termites') {
+        // The grains are moved by events (termite()), so they come up when they change.
+        const G = this.sm[0];
+        if (!this.grainReady || !G) this.grainInit();
+        if (this.termDirty || once('teG')) {
+          const N = gw * gh;
+          if (this.gp2.length < N * 4) this.gp2 = new Float32Array(N * 4);
+          const Q = this.gp2;
+          for (let i = 0, o = 0; i < N; i++, o += 4) Q[o] = Q[o + 1] = this.sm[0][i];
+          S.put('teG', Q);
+          this.termDirty = false;
+        }
+        const B = S.blur(S.tex('teG').t, '_teB', 2, 1);
+        const M = S.tex('_teM');
+        S.mix(S.tex('teG').t, [1, 0, 0, 0], B.t, [0, 1, 0, 0], [0, 0, 0, 0], M);
+        this.simTrail = S.tex('teG').t;
+        pack = S.trailPack(M.t, 5, this.palBuf(), Math.min(64, this.rgb.length), [0, 0, 0], [0, 0, 0], [0, 0, 0]).t;
+        // A lone grain peaks under half once FieldGL smooths it: a low threshold keeps it a whole cell.
+        this.dye(0, 3, 1, 0.08, 0.05);
+      } else if (st === 'turing') {
+        if (once('tu')) S.fill('tuRD', [1, 0, 0, 0]);
+        const b = blurred(Math.max(4, s * 3), 1);
+        S.turing(b.t, { f: { uKeep: Math.pow(0.992, f), uNorm: b.n, uF: f, uSeed: Math.random() * 1000 } }, Math.round(6 * Math.min(1.5, f)));
+        pack = S.turingPack(this.mid01()).t;
+        this.dye(4, 7, 1, 0.12, 0.05, 0, 0, light ? 0.75 : 0.65);
+      } else if (st === 'lenia') {
+        const Hb = S.blur(D, '_leHb', 3, 2);
+        const hmax = S.reduce(Hb.t, 0, 0, 'leMax');
+        const mass = S.reduce(S.tex('leA').t, 0, 1, 'leMass');
+        S.lenia(Hb.t, hmax, mass, Math.random() * 1000, 0.1 * Math.min(2, dt * 60));
+        pack = S.pack(S.tex('leA').t, [1, 0, 0, 0]).t;
+        this.dye(2, 4, light ? 230 / 255 : 1, 0.03, 0.03);
+      } else if (st === 'contours') {
+        const r = this.blurR(Math.max(8, s * 6));
+        const b = S.blur(D, '_blur', r, 2);
+        pack = S.contours(b.t, this.blurNorm(r, 2), once('ct')).t;
+        mode = 'contours';
+        this.gx = { mode, k: [1, 0, 0, 0] };
+      } else if (st === 'cells' || st === 'stained') {
+        if (!this.sx.length) return 'none';
+        const { seeds, ns, B } = this.seedsKept();
+        pack = S.seeds(S.seedTex(seeds, ns), ns, c).t;
+        mode = 'cells';
+        this.gx = { mode, fl: st === 'stained' ? 1 : 0, k: [B, 0, 0, 0], seeds, nSeed: ns };
+      } else return null;
+      if (!this.gx) this.gx = { mode };
+      // 3D depth's dimming, made from the nearest depths there too.
+      let dimTex: WebGLTexture | null = null;
+      if (this.depth > 0 && In.Z) {
+        const r = Math.max(1, Math.round(Math.max(10, s * 5, 1.7 * Math.sqrt((this.w * this.h) / Math.max(1, this.total))) / c));
+        dimTex = S.dim(In.Z, r, this.depth, this.fog).t;
+      }
+      restore();
+      const x = this.gx as FieldGLExtra & { mode: GpuFieldStyle };
+      const nRip = ripOn ? this.ripples(t) : 0;
+      const isMore = x.mode !== 'liquid' && x.mode !== 'lava' && x.mode !== 'ferro' && x.mode !== 'smoke';
+      const out = this.gpu!.draw(x.mode, pack!, gw, gh, c, this.w, this.h, this.dpr, { dimTex, t, s, light, soft: this.soft, bass: this.bass, caustics: isMore ? 0 : this.causticAmt, lamp: this.lamp, ...this.look, ...(isMore ? { mat: 0, pal: this.rgb, mid: this.mid01() } : {}), rip: this.ripBuf, nRip, ...x, gTex }, this.intoNow);
+      return out === true ? true : null;
+    } finally {
+      restore();
+    }
+  }
+  private palF = new Float32Array(64 * 3);
+  private palFor: Rgb[] | null = null;
+  // The palette (0..255) as up to 64 colours for the passes.
+  private palBuf() {
+    if (this.palFor !== this.rgb) {
+      this.palFor = this.rgb;
+      this.palF.fill(0);
+      this.rgb.slice(0, 64).forEach((q, k) => this.palF.set([q[0], q[1], q[2]], k * 3));
+    }
+    return this.palF;
+  }
+  // Cells: the seeds as x, y, colour, and 1 for the ones that own a cell
+  // (of two almost on top of each other only one does, so no sliver of a
+  // cell is all wall), and the bucket size.
+  private seedsKept() {
+    const { sx, sy, sk } = this;
+    const ns = sx.length;
+    const B = Math.max(8, Math.sqrt((this.w * this.h) / ns));
+    const bw = Math.ceil(this.w / B) + 1;
+    const bh = Math.ceil(this.h / B) + 1;
+    const head = new Int32Array(bw * bh).fill(-1);
+    const next = new Int32Array(ns);
+    const near = (B * 0.4) ** 2;
+    if (this.seedBuf.length < ns * 4) this.seedBuf = new Float32Array(Math.max(ns, 64) * 8);
+    const out = this.seedBuf;
+    for (let j = 0; j < ns; j++) {
+      const bx = Math.min(bw - 1, Math.max(0, Math.floor(sx[j] / B)));
+      const by = Math.min(bh - 1, Math.max(0, Math.floor(sy[j] / B)));
+      let clash = false;
+      for (let yy = Math.max(0, by - 1); yy <= Math.min(bh - 1, by + 1) && !clash; yy++)
+        for (let xx = Math.max(0, bx - 1); xx <= Math.min(bw - 1, bx + 1) && !clash; xx++)
+          for (let q = head[yy * bw + xx]; q >= 0; q = next[q])
+            if ((sx[q] - sx[j]) ** 2 + (sy[q] - sy[j]) ** 2 < near) {
+              clash = true;
+              break;
+            }
+      out[j * 4] = sx[j];
+      out[j * 4 + 1] = sy[j];
+      out[j * 4 + 2] = sk[j];
+      out[j * 4 + 3] = clash ? 0 : 1;
+      if (clash) continue;
+      next[j] = head[by * bw + bx];
+      head[by * bw + bx] = j;
+    }
+    return { seeds: out, ns, B };
   }
 
   // The GPU path: build the field as usual, pack it (level, colour × level)
@@ -2276,56 +2527,104 @@ export class FieldRender {
   // Frost: ice crystals grow where the particles are, six arms each with
   // feathered side branches, in the colour of the crowd that started them.
   // Where the particles leave, the crystals melt back.
-  private frosts: { x: number; y: number; a: number; L: number; r: number; col: number[]; seed: number }[] = [];
+  private frosts: Crystal[] = [];
+  // Frost on the GPU: what was looked up a frame ago, per crystal and at a few random spots.
+  private frostSpot = new Float32Array(0);
+  private frostAsk: { C: Crystal | null }[] = [];
   private frost(ctx: FieldPen, s: number, t: number, dt: number, light: boolean, alpha: number) {
     const { gw, gh, c } = this;
     const N = gw * gh;
-    const norm = this.any ? this.blur(Math.max(6, s * 4), true, 1) : 0;
-    const [M] = this.sm;
-    const { dens, cr, cg, cb } = this;
     const f = Math.min(3, dt * 60);
     const keep = Math.pow(0.985, f);
-    for (let i = 0; i < N; i++) M[i] = M[i] * keep + dens[i] * norm * 0.06 * f;
-    // The particles' motion, smoothed: crystals ride it, and a fast push breaks them.
-    const { vu, vv, vw, tmp } = this;
-    const vr = Math.max(1, Math.round(Math.max(10, s * 6) / c));
-    boxBlur(vu, tmp, gw, gh, vr);
-    boxBlur(vv, tmp, gw, gh, vr);
-    boxBlur(vw, tmp, gw, gh, vr);
     const fr = this.frosts;
     const big = Math.sqrt(this.w * this.h);
     const maxN = Math.round(Math.min(90, Math.max(25, (this.w * this.h) / 9000)));
-    // New crystals: a few tries a frame at random spots in the crowd.
-    for (let k = 0; k < 4 && fr.length < maxN; k++) {
-      if (Math.random() > 0.35 * f) continue;
-      const i = (Math.random() * N) | 0;
-      const D = dens[i] * norm;
-      if (D < 0.5) continue;
-      const x = ((i % gw) + 0.5) * c;
-      const y = (((i / gw) | 0) + 0.5) * c;
+    // Each crystal's damp (M) and the crowd's motion there: u, v, weight.
+    const at = new Map<Crystal, [number, number, number, number]>();
+    const fresh = (x: number, y: number, D: number, col: number[]) => {
+      if (D < 0.5) return;
       const L = big * (0.035 + 0.05 * Math.random()) + s * 4;
-      if (fr.some((q) => (q.x - x) ** 2 + (q.y - y) ** 2 < ((q.L + L) * 0.75) ** 2)) continue;
-      const inv = 1 / Math.max(1e-6, dens[i]);
-      fr.push({ x, y, a: Math.random() * Math.PI, L, r: 0, col: [cr[i] * inv, cg[i] * inv, cb[i] * inv], seed: Math.random() * 1000 });
+      if (fr.some((q) => (q.x - x) ** 2 + (q.y - y) ** 2 < ((q.L + L) * 0.75) ** 2)) return;
+      fr.push({ x, y, a: Math.random() * Math.PI, L, r: 0, col, seed: Math.random() * 1000 });
+    };
+    if (this.simOk('frost')) {
+      // The damp and the motion stay on the GPU; only the crystals' spots come back, a frame late.
+      const S = this.sim!, In = this.simIn!;
+      if (!S.size(gw, gh)) return;
+      const restore = S.save();
+      try {
+        const got = S.probeTake();
+        if (got) {
+          this.frostAsk.forEach((q, k) => {
+            if (k >= got.n) return;
+            const a = got.a, b = got.b;
+            if (q.C) at.set(q.C, [a[k * 4], a[k * 4 + 1], a[k * 4 + 2], a[k * 4 + 3]]);
+            else if (fr.length < maxN && Math.random() <= 0.35 * f) fresh(this.frostSpot[k * 2], this.frostSpot[k * 2 + 1], b[k * 4], [b[k * 4 + 1], b[k * 4 + 2], b[k * 4 + 3]]);
+          });
+        }
+        const r = this.blurR(Math.max(6, s * 4));
+        const norm = this.blurNorm(r, 1);
+        const Db = S.blur(In.D, '_blur', r, 1);
+        S.mix(S.tex('frM').t, [keep, keep, keep, keep], Db.t, [norm * 0.06 * f, 0, 0, 0], [0, 0, 0, 0], S.tex('frM2'));
+        S.swap('frM', 'frM2');
+        const V = In.X ? S.blur(In.X, '_vel', Math.max(1, Math.round(Math.max(10, s * 6) / c)), 1).t : S.tex('_zero').t;
+        // This frame's: the crystals, then four random spots for new ones.
+        this.frostAsk = fr.slice(0, 124).map((C) => ({ C }));
+        const pts: number[] = [];
+        for (const q of this.frostAsk) pts.push(q.C!.x, q.C!.y);
+        for (let k = 0; k < 4; k++) {
+          const i = (Math.random() * N) | 0;
+          pts.push(((i % gw) + 0.5) * c, (((i / gw) | 0) + 0.5) * c);
+          this.frostAsk.push({ C: null });
+        }
+        this.frostSpot = Float32Array.from(pts);
+        S.probe(this.frostSpot, this.frostAsk.length, S.tex('frM').t, V, Db.t, c, norm);
+      } finally {
+        restore();
+      }
+    } else {
+      const norm = this.any ? this.blur(Math.max(6, s * 4), true, 1) : 0;
+      const [M] = this.sm;
+      const { dens, cr, cg, cb } = this;
+      for (let i = 0; i < N; i++) M[i] = M[i] * keep + dens[i] * norm * 0.06 * f;
+      // The particles' motion, smoothed: crystals ride it, and a fast push breaks them.
+      const { vu, vv, vw, tmp } = this;
+      const vr = Math.max(1, Math.round(Math.max(10, s * 6) / c));
+      boxBlur(vu, tmp, gw, gh, vr);
+      boxBlur(vv, tmp, gw, gh, vr);
+      boxBlur(vw, tmp, gw, gh, vr);
+      // New crystals: a few tries a frame at random spots in the crowd.
+      for (let k = 0; k < 4 && fr.length < maxN; k++) {
+        if (Math.random() > 0.35 * f) continue;
+        const i = (Math.random() * N) | 0;
+        const inv = 1 / Math.max(1e-6, dens[i]);
+        fresh(((i % gw) + 0.5) * c, (((i / gw) | 0) + 0.5) * c, dens[i] * norm, [cr[i] * inv, cg[i] * inv, cb[i] * inv]);
+      }
+      for (const C of fr) {
+        const gx = C.x / c - 0.5, gy = C.y / c - 0.5;
+        at.set(C, [sample(M, gw, gh, gx, gy), sample(vu, gw, gh, gx, gy), sample(vv, gw, gh, gx, gy), sample(vw, gw, gh, gx, gy)]);
+      }
     }
     ctx.lineCap = 'round';
     for (let q = fr.length - 1; q >= 0; q--) {
       const C = fr[q];
-      const gx = C.x / c - 0.5, gy = C.y / c - 0.5;
-      const m = sample(M, gw, gh, gx, gy);
-      const w = sample(vw, gw, gh, gx, gy);
-      const u = w > 0.01 ? sample(vu, gw, gh, gx, gy) / w : 0;
-      const v = w > 0.01 ? sample(vv, gw, gh, gx, gy) / w : 0;
-      const sp = Math.hypot(u, v);
-      C.x += u * f * 0.8;
-      C.y += v * f * 0.8;
-      C.a += (u * 0.002 - v * 0.002) * f;
-      // Grows while it's damp and calm here; melts where it's dry, shatters
-      // where the particles are thrown about (a touch, a burst).
-      if (sp > 3.5) C.r -= C.L * 0.06 * f;
-      else if (m > 0.05) C.r = Math.min(C.L, C.r + C.L * 0.012 * f);
-      else C.r -= C.L * 0.02 * f;
-      if (C.r <= 0) {
+      const A = at.get(C);
+      // (A new one, not looked up yet, just shows.)
+      if (A) {
+        const [m, su, sv, w] = A;
+        const u = w > 0.01 ? su / w : 0;
+        const v = w > 0.01 ? sv / w : 0;
+        const sp = Math.hypot(u, v);
+        C.x += u * f * 0.8;
+        C.y += v * f * 0.8;
+        C.a += (u * 0.002 - v * 0.002) * f;
+        // Grows while it's damp and calm here; melts where it's dry, shatters
+        // where the particles are thrown about (a touch, a burst).
+        if (sp > 3.5) C.r -= C.L * 0.06 * f;
+        else if (m > 0.05) C.r = Math.min(C.L, C.r + C.L * 0.012 * f);
+        else C.r -= C.L * 0.02 * f;
+      }
+      if (C.r <= 0 && A) {
         fr.splice(q, 1);
         continue;
       }
