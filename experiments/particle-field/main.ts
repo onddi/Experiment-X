@@ -8590,8 +8590,6 @@ function glWhy() {
   if (RENDERER !== 'only') return 'chosen';
   // FX run on the WebGL picture itself (gpuFxGL); without it they need the 2D canvas.
   if (gfxOn() && !gpuFxGL?.ok) return 'FX';
-  // Glass drops look through the picture, so it has to be on the 2D canvas.
-  if (settings.render === 'glass') return 'Glass drops';
   return '';
 }
 function glSetOnly(on: boolean) {
@@ -9605,6 +9603,28 @@ function drawLowPoly(s: number) {
     if (!g) lpGroups.set(key, (g = []));
     g.push(ax, ay, bx, by, cx, cy);
   }
+  if (glOnly && glr) {
+    // Straight onto the GPU picture, as triangles.
+    let nv = 0;
+    for (const g of lpGroups.values()) nv += g.length / 2;
+    if (lpTri.length < nv * 5) lpTri = new Float32Array(nv * 5 + 600);
+    let o = 0;
+    for (const [key, g] of lpGroups) {
+      const C = shadeRgb[key >> 3] ?? [255, 255, 255];
+      const lit = 0.55 + 0.65 * (((key & 7) + 0.5) / 8);
+      const r = Math.min(1, (C[0] * lit) / 255), gg = Math.min(1, (C[1] * lit) / 255), b = Math.min(1, (C[2] * lit) / 255);
+      for (let q = 0; q < g.length; q += 2) {
+        lpTri[o++] = g[q];
+        lpTri[o++] = g[q + 1];
+        lpTri[o++] = r;
+        lpTri[o++] = gg;
+        lpTri[o++] = b;
+      }
+    }
+    glTake2d('over');
+    glr.triangles(canvas.width, canvas.height, w, h, lpTri, nv);
+    return;
+  }
   ctx.lineJoin = 'round';
   ctx.lineWidth = 0.8;
   for (const [key, g] of lpGroups) {
@@ -9622,6 +9642,7 @@ function drawLowPoly(s: number) {
   }
 }
 const lpGroups = new Map<number, number[]>();
+let lpTri = new Float32Array(0);
 
 // Field lines: a few particles act as magnet poles, north and south in
 // turn, each as strong as the crowd around it. Lines run from the north
@@ -9953,10 +9974,32 @@ function glassRimSprite() {
   return c;
 }
 const glassList: number[] = [];
+let glassDrops = new Float32Array(0);
 function drawGlass(s: number) {
   const cw = canvas.width;
   const ch = canvas.height;
   if (!cw || !ch) return;
+  // On the GPU picture: the drops look through it there.
+  if (glOnly && glr) {
+    glTake2d('over');
+    glassList.length = 0;
+    for (const bk of buckets) for (const i of bk) glassList.push(i);
+    for (const lv of fadeBuckets) for (const bk of lv) for (const i of bk) glassList.push(i);
+    const stride = Math.max(1, Math.ceil(glassList.length / 350));
+    if (glassDrops.length < 351 * 3) glassDrops = new Float32Array(351 * 3);
+    let nd = 0;
+    for (let q = 0; q < glassList.length && nd < 351; q += stride) {
+      const i = glassList[q];
+      const r = s * 4.5 * (uniformSize ? 1 : psz[i]);
+      if (r < 1.5) continue;
+      glassDrops[nd * 3] = px[i];
+      glassDrops[nd * 3 + 1] = py[i];
+      glassDrops[nd * 3 + 2] = r;
+      nd++;
+    }
+    glr.glass(cw, ch, dpr, glassDrops, nd);
+    return;
+  }
   if (glassSnap.width !== cw || glassSnap.height !== ch) {
     glassSnap.width = cw;
     glassSnap.height = ch;

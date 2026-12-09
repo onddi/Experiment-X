@@ -1188,6 +1188,73 @@ void main() { o = texture(tex, uv); }`;
 
 export type Blend = 'over' | 'add' | 'multiply' | 'copy';
 
+
+// Flat triangles (Low-poly): CSS px and a colour per corner.
+const TRI_VS = `#version 300 es
+in vec2 a0;
+in vec3 a1;
+uniform vec2 uView;
+out vec3 vC;
+void main(){ vC = a1; gl_Position = vec4(a0.x / uView.x * 2. - 1., 1. - a0.y / uView.y * 2., 0., 1.); }`;
+const TRI_FS = `#version 300 es
+precision mediump float;
+in vec3 vC;
+out vec4 o;
+void main(){ o = vec4(vC, 1.); }`;
+// Glass drops: one quad per drop (x, y, r in CSS px); the picture behind, upside down.
+const DROP_VS = `#version 300 es
+in vec2 a0;
+in vec3 a1;
+uniform vec2 uPx;
+uniform float uDpr;
+out vec2 vD;
+flat out vec3 vDrop;
+void main(){
+  vD = a0;
+  vDrop = a1;
+  vec2 p = (a1.xy + a0 * a1.z) * uDpr;
+  gl_Position = vec4(p.x / uPx.x * 2. - 1., 1. - p.y / uPx.y * 2., 0., 1.);
+}`;
+// As main.ts drew them on the 2D canvas: the lens clipped to the drop, then
+// the rim sprite (a dark edge, a fine bright ring, the window's light top
+// left and a faint glint opposite), worked out per pixel.
+const DROP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uSnap;
+uniform vec2 uPx;
+uniform float uDpr;
+in vec2 vD;
+flat in vec3 vDrop;
+out vec4 o;
+vec4 over(vec4 top, vec4 under){ return top + under * (1. - top.a); }
+void main(){
+  float rho = length(vD);
+  float rPx = vDrop.z * uDpr;
+  float cover = clamp((1. - rho) * rPx + .5, 0., 1.);
+  if (cover <= 0.) discard;
+  // The lens: 2.6× as much as the drop covers, flipped, kept inside the picture.
+  float R = min(vDrop.z * 2.6 * uDpr, min(uPx.x, uPx.y) * .5);
+  vec2 c = clamp(vDrop.xy * uDpr - R, vec2(0.), uPx - 2. * R) + R;
+  vec2 src = c - vD * R;
+  vec4 col = texture(uSnap, vec2(src.x, uPx.y - src.y) / uPx);
+  // The rim sprite, in its own 64 px (m = 32).
+  float m = 32., q = rho * m;
+  float t = clamp((rho - .55) / .45, 0., 1.);
+  float edge = t < .75 ? t / .75 * .15 : .15 + (t - .75) / .25 * .5;
+  col = over(vec4(0., 0., 0., edge), col);
+  float ring = clamp(.75 - abs(q - (m - 1.)) + .5, 0., 1.) * .35;
+  col = over(vec4(ring), col);
+  vec2 e = vD * m + vec2(.38, .42) * m;
+  float ca = cos(.75), sa = sin(.75);
+  vec2 er = vec2(e.x * ca - e.y * sa, e.x * sa + e.y * ca) / (vec2(.2, .11) * m);
+  float shine = clamp((1. - length(er)) * m * .11 + .5, 0., 1.) * .85;
+  col = over(vec4(shine), col);
+  float an = atan(vD.y, vD.x);
+  float glint = an > .15 * 3.14159265 && an < .55 * 3.14159265 ? clamp(1. - abs(q - .78 * m) + .5, 0., 1.) * .3 : 0.;
+  col = over(vec4(glint), col);
+  o = col * cover;
+}`;
+
 export class GLSprites {
   readonly canvas = document.createElement('canvas');
   readonly gl: WebGL2RenderingContext;
@@ -1685,6 +1752,134 @@ export class GLSprites {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
     gl.viewport(0, 0, cw, ch);
     return fresh;
+  }
+
+  // A small program made on first use (the passes below).
+  private extra = new Map<string, { p: WebGLProgram; u: (n: string) => WebGLUniformLocation | null } | null>();
+  private use2(key: string, vs: string, fs: string) {
+    if (this.extra.has(key)) return this.extra.get(key)!;
+    const gl = this.gl;
+    const sh = (type: number, src: string) => {
+      const o = gl.createShader(type)!;
+      gl.shaderSource(o, src);
+      gl.compileShader(o);
+      if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) console.warn(key, gl.getShaderInfoLog(o));
+      return o;
+    };
+    const p = gl.createProgram()!;
+    gl.attachShader(p, sh(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
+    gl.bindAttribLocation(p, 0, 'a0');
+    gl.bindAttribLocation(p, 1, 'a1');
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      console.warn(key, gl.getProgramInfoLog(p));
+      this.extra.set(key, null);
+      return null;
+    }
+    const U = new Map<string, WebGLUniformLocation | null>();
+    const P = { p, u: (n: string) => (U.has(n) ? U.get(n)! : (U.set(n, gl.getUniformLocation(p, n)), U.get(n)!)) };
+    this.extra.set(key, P);
+    return P;
+  }
+  private triVao: WebGLVertexArrayObject | null = null;
+  private triBuf: WebGLBuffer | null = null;
+  /** Flat triangles onto the picture (only mode): x, y (CSS px), r, g, b (0..1) per corner, nv corners. */
+  triangles(cw: number, ch: number, w: number, h: number, data: Float32Array, nv: number) {
+    const P = this.use2('tris', TRI_VS, TRI_FS);
+    if (!P || nv < 3) return;
+    const gl = this.gl;
+    if (this.toPic(cw, ch)) this.clearPic(0, 0, 0);
+    if (!this.triVao) {
+      this.triVao = gl.createVertexArray();
+      this.triBuf = gl.createBuffer();
+      gl.bindVertexArray(this.triVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.triBuf);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 20, 0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 20, 8);
+    }
+    gl.bindVertexArray(this.triVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.triBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, data.subarray(0, nv * 5), gl.STREAM_DRAW);
+    gl.useProgram(P.p);
+    gl.uniform2f(P.u('uView'), w, h);
+    this.setBlend('over');
+    gl.drawArrays(gl.TRIANGLES, 0, nv);
+    gl.bindVertexArray(null);
+  }
+  private snap: WebGLTexture | null = null;
+  private snapFbo: WebGLFramebuffer | null = null;
+  private snapW = 0;
+  private snapH = 0;
+  private dropVao: WebGLVertexArrayObject | null = null;
+  private dropBuf: WebGLBuffer | null = null;
+  /**
+   * Glass drops onto the picture (only mode): each a small lens showing what
+   * is behind it, shrunk and upside down, with a dark edge and a shine.
+   * drops: x, y, r (CSS px) each, n of them; dpr: device px per CSS px.
+   */
+  glass(cw: number, ch: number, dpr: number, drops: Float32Array, n: number) {
+    const P = this.use2('glass', DROP_VS, DROP_FS);
+    if (!P || !n) return;
+    const gl = this.gl;
+    if (this.toPic(cw, ch)) this.clearPic(0, 0, 0);
+    // What's behind the drops, as it is before any of them.
+    if (!this.snap || this.snapW !== cw || this.snapH !== ch) {
+      if (this.snap) gl.deleteTexture(this.snap);
+      if (this.snapFbo) gl.deleteFramebuffer(this.snapFbo);
+      this.snap = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, this.snap);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, cw, ch);
+      this.snapFbo = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.snapFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.snap, 0);
+      this.snapW = cw;
+      this.snapH = ch;
+    }
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.fbo);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, this.snapFbo);
+    gl.blitFramebuffer(0, 0, cw, ch, 0, 0, cw, ch, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
+    if (!this.dropVao) {
+      this.dropVao = gl.createVertexArray();
+      gl.bindVertexArray(this.dropVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.quadCorners());
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      this.dropBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.dropBuf);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 12, 0);
+      gl.vertexAttribDivisor(1, 1);
+    }
+    gl.bindVertexArray(this.dropVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.dropBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, drops.subarray(0, n * 3), gl.STREAM_DRAW);
+    gl.useProgram(P.p);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.snap);
+    gl.uniform1i(P.u('uSnap'), 0);
+    gl.uniform2f(P.u('uPx'), cw, ch);
+    gl.uniform1f(P.u('uDpr'), dpr);
+    this.setBlend('over');
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+    gl.bindVertexArray(null);
+  }
+  private cornerBuf: WebGLBuffer | null = null;
+  private quadCorners() {
+    const gl = this.gl;
+    if (!this.cornerBuf) {
+      this.cornerBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.cornerBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    }
+    return this.cornerBuf;
   }
 
   /** Paint the whole picture with a colour at this opacity (trail fade, flash). */
