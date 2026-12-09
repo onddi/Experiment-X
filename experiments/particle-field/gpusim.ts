@@ -203,6 +203,20 @@ export type ResParam = {
   /** A fractal curve zooming into itself (fractals.ts fractalZoomSpec), or the Julia set (mode 4, c). */
   frac?: { mode: number; p: [number, number]; k: number; turn: number; L: number; zoom: number; c: [number, number] } | null;
 };
+/**
+ * Colours worked out here from data the CPU sends only when it changes
+ * (colours): 1 a grid of shades looked up at each home (camera, picture or
+ * image colours; map: grid cell = home × (x, z) + (y, w)), 2 the spectrum
+ * along a bars or ring shape (its u in the homes' P), 3 face features (each
+ * particle's group, -1 none).
+ */
+export type ResColour = {
+  mode: number;
+  shades: number;
+  grid?: { data: Float32Array; ver: number; gw: number; gh: number; map: [number, number, number, number] } | null;
+  spec?: { n: number; ring: boolean; centre: boolean; lv: Float32Array } | null;
+  face?: { grp: Int8Array; ver: number; faces: number; groups: number } | null;
+};
 export type ResSteer = { mode: number; trail: Float32Array; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
 /** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
 export type SimWrite = '' | 'gone' | 'gl' | 'tone' | 'move';
@@ -1359,6 +1373,41 @@ void main(){
   vec2 sq = vec2(sqrt(max(0., (m + a.x) / 2.)), sqrt(max(0., (m - a.x) / 2.)) * (a.y < 0. ? -1. : 1.));
   if (dot(me - sq, me - sq) > dot(me + sq, me + sq)) sq = -sq;
   o = vec4(sq / JS, 0., 1.);
+}`;
+// The drawing's extras (K) with colours worked out here (ResColour), and the
+// light and facing when the homes pass has them (uLitOn).
+const KCOL_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uA, uC, uL, uG, uP, uGrp;
+uniform int uSide, uN, uMode, uLitOn, uShades, uSpecN, uRing, uCentre, uFaces, uGroups;
+uniform vec4 uMap;
+uniform ivec2 uGN;
+uniform float uSpec[${SPEC_N}];
+out vec4 o;
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int i = ip.y * uSide + ip.x;
+  vec4 A = texelFetch(uA, ip, 0);
+  float u = texelFetch(uC, ip, 0).z;
+  if (uMode == 1) {
+    ivec2 g = clamp(ivec2(floor(A.x * uMap.x + uMap.y), floor(A.y * uMap.z + uMap.w)), ivec2(0), uGN - 1);
+    float r = texelFetch(uG, g, 0).x;
+    if (r >= 0.) u = r;
+  } else if (uMode == 2) {
+    float pu = texelFetch(uP, ip, 0).x;
+    float f = uRing == 1 ? abs(mod(pu * 2., 2.) - 1.) : uCentre == 1 ? abs(pu - .5) * 2. : pu;
+    u = min(1., f * .85 + uSpec[min(uSpecN - 1, int(f * float(uSpecN)))] * .15);
+  } else if (uMode == 3 && A.w < 15.5) {
+    float g = texelFetch(uGrp, ip, 0).x;
+    if (g >= 0.) {
+      u = (g + .5) / float(uGroups);
+      if (uFaces > 1 && i % uFaces == 1) u = fract(u + .5);
+    }
+  }
+  float k = clamp(floor(u * float(uShades)), 0., float(uShades - 1));
+  vec4 L = uLitOn == 1 ? texelFetch(uL, ip, 0) : vec4(-1., 1., 0., 0.);
+  o = vec4((k + .5) / float(uShades), L.y, 0., L.w);
 }`;
 // The CPU's colours (K.x) with the light and facing worked out here.
 const KMIX_FS = `#version 300 es
@@ -3433,6 +3482,96 @@ export class GpuSim {
     }
     done();
     return this.kMix.t;
+  }
+  // Colours worked out here (ResColour): the grid and groups as last sent.
+  private kc: { f: WebGLFramebuffer; t: WebGLTexture; side: number } | null = null;
+  private cg: { t: WebGLTexture; w: number; h: number; data: Float32Array | null; ver: number } | null = null;
+  private grp: { t: WebGLTexture; side: number; data: Int8Array | null; ver: number } | null = null;
+  /** The drawing's extras with colours worked out here, from what changed since last time. */
+  colours(n: number, R: ResColour) {
+    if (!this.resident || !this.gl || n <= 0) return null;
+    const gl = this.gl;
+    const s = this.side;
+    const done = this.state();
+    if (!this.kc || this.kc.side !== s) {
+      if (this.kc) (gl.deleteTexture(this.kc.t), gl.deleteFramebuffer(this.kc.f));
+      const t = this.mkTex(s);
+      const f = gl.createFramebuffer()!;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+      this.kc = { f, t, side: s };
+    }
+    const G = R.mode === 1 ? R.grid : null;
+    if (G) {
+      if (!this.cg || this.cg.w !== G.gw || this.cg.h !== G.gh) {
+        if (this.cg) gl.deleteTexture(this.cg.t);
+        const t = gl.createTexture()!;
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.R32F, G.gw, G.gh);
+        this.cg = { t, w: G.gw, h: G.gh, data: null, ver: -1 };
+      }
+      if (this.cg.data !== G.data || this.cg.ver !== G.ver) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.cg.t);
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, G.gw, G.gh, gl.RED, gl.FLOAT, G.data.subarray(0, G.gw * G.gh));
+        this.cg.data = G.data;
+        this.cg.ver = G.ver;
+      }
+    }
+    const F = R.mode === 3 ? R.face : null;
+    if (F) {
+      if (!this.grp || this.grp.side !== s) {
+        if (this.grp) gl.deleteTexture(this.grp.t);
+        this.grp = { t: this.mkTex(s), side: s, data: null, ver: -1 };
+      }
+      if (this.grp.data !== F.grp || this.grp.ver !== F.ver) {
+        const b = new Float32Array(s * s * 4);
+        const m = Math.min(F.grp.length, s * s, n);
+        for (let i = 0; i < m; i++) b[i * 4] = F.grp[i];
+        for (let i = m; i < s * s; i++) b[i * 4] = -1;
+        this.upload(this.grp.t, b, 0, s, s);
+        this.grp.data = F.grp;
+        this.grp.ver = F.ver;
+      }
+    }
+    const U = this.use('kcol', VS, KCOL_FS);
+    if (U) {
+      const lit = this.litOn && this.litT ? this.litT : null;
+      const T = [this.texA!, this.rC[this.rCur]!, lit ?? this.texA!, this.cg?.t ?? this.texA!, this.pT[0] ?? this.texA!, this.grp?.t ?? this.texA!];
+      ['uA', 'uC', 'uL', 'uG', 'uP', 'uGrp'].forEach((k, u) => {
+        gl.activeTexture(gl.TEXTURE0 + u);
+        gl.bindTexture(gl.TEXTURE_2D, T[u]);
+        gl.uniform1i(U(k), u);
+      });
+      const mode = R.mode === 1 && !G ? 0 : R.mode === 2 && (!R.spec || !this.pT[0]) ? 0 : R.mode === 3 && !F ? 0 : R.mode;
+      gl.uniform1i(U('uSide'), s);
+      gl.uniform1i(U('uN'), n);
+      gl.uniform1i(U('uMode'), mode);
+      gl.uniform1i(U('uLitOn'), lit ? 1 : 0);
+      gl.uniform1i(U('uShades'), R.shades);
+      if (G) {
+        gl.uniform4f(U('uMap'), G.map[0], G.map[1], G.map[2], G.map[3]);
+        gl.uniform2i(U('uGN'), G.gw, G.gh);
+      }
+      if (R.spec) {
+        gl.uniform1i(U('uSpecN'), Math.min(SPEC_N, R.spec.n));
+        gl.uniform1i(U('uRing'), R.spec.ring ? 1 : 0);
+        gl.uniform1i(U('uCentre'), R.spec.centre ? 1 : 0);
+        gl.uniform1fv(U('uSpec[0]'), R.spec.lv.subarray(0, SPEC_N));
+      }
+      if (F) {
+        gl.uniform1i(U('uFaces'), F.faces);
+        gl.uniform1i(U('uGroups'), F.groups);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.kc.f);
+      gl.viewport(0, 0, s, Math.ceil(n / s));
+      gl.bindVertexArray(this.quad);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    }
+    done();
+    return this.kc.t;
   }
   /** Room in K for the resident textures. */
   kRoom() {

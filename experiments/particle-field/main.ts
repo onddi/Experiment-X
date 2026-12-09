@@ -35,7 +35,7 @@ import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
 import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
-import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules, type ResSteer, type ResParam } from './gpusim.ts';
+import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules, type ResSteer, type ResParam, type ResColour } from './gpusim.ts';
 
 // --- settings ----------------------------------------------------------------
 
@@ -609,7 +609,40 @@ function resColK() {
 }
 // The extras the GPU draws with (gpusim.ts extras): a colour of its own, the
 // light on a solid, a firefly's phase. Null when none is needed.
+// The colours the GPU works out itself (gpusim.ts colours), from the grid of
+// shades, the spectrum shape or the face groups: sent only when they change.
+function resColGpu(): ResColour | null {
+  const S = settings;
+  const c = S.colorBy;
+  const shades = SHADES;
+  if (c === 'spectrum') {
+    const p = resParamNow;
+    if (!p || p.kind < 3) return { mode: 0, shades };
+    return { mode: 2, shades, spec: { n: specN(), ring: p.kind === 4, centre: S.specLayout === 'centre', lv: spec } };
+  }
+  if (c === 'camera') {
+    if (!camShades || !(cam.on || picOn())) return { mode: 0, shades };
+    let map: [number, number, number, number];
+    if (cam.on) {
+      const k = camMap.sc * camMap.mir;
+      map = [CG_W / (cam.width * k), ((camMap.ox - w / 2 / k) * CG_W) / cam.width, CG_H / (cam.height * camMap.sc), ((camMap.oy - h / 2 / camMap.sc) * CG_H) / cam.height];
+    } else map = [CG_W / imgMap.w, (-imgMap.x * CG_W) / imgMap.w, CG_H / imgMap.h, (-imgMap.y * CG_H) / imgMap.h];
+    return { mode: 1, shades, grid: { data: camRank, ver: camRankVer, gw: CG_W, gh: CG_H, map } };
+  }
+  if (c === 'image') {
+    const g = imgCol;
+    if (!g || !imgShades || S.shape !== 'image') return { mode: 0, shades };
+    return { mode: 1, shades, grid: { data: g.rank, ver: 0, gw: g.iw, gh: g.ih, map: [1 / g.step, -g.ix, 1 / g.step, -g.iy] } };
+  }
+  if (c === 'face') {
+    if (!partGroup.length || !isCam() || !faceMode()) return { mode: 0, shades };
+    return { mode: 3, shades, face: { grp: partGroup, ver: 0, faces: cam.faces.length, groups: FACE_GROUPS } };
+  }
+  return null;
+}
 function resExtras() {
+  const cg = resColGpu();
+  if (cg) return gpuSim.colours(Math.min(resN, n), cg);
   const col = resColK();
   // A shape whose homes the GPU works out brings its light and facing (gpusim.ts extrasLit).
   const gpuLit = !!resParamNow && resParamNow.kind === 2 && (lightOn || facingOn);
@@ -5570,8 +5603,10 @@ function rankColours(src: CanvasImageSource) {
     shades.push([r / c + lift, g / c + lift, bl / c + lift]);
   }
   camShades = shades;
+  camRankVer++;
   buildShades();
 }
+let camRankVer = 0;
 function camShade(i: number) {
   if (!camShades) return tone[i];
   if (!cam.on) {
