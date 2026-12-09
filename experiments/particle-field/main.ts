@@ -7,7 +7,7 @@ import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
 import { xframe } from './xframe.ts';
 import { GLYPH_SETS, PALETTES, PAL_GROUPS, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type GlyphSet, type Settings, type PaletteDef } from './settings.ts';
 import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, geoPoint, GEO_SPINS, solidPoint, setModel, modelClips, poseModel, hasModel, modelGpu, MODEL_SOLIDS, setTextSolid, textNormal } from './shapes.ts';
-import { setFractal, juliaC, splitPoint, isFractalGeo, hilbertXY, fractalHasDepth, fractalZooms, FRACTAL_ICONS } from './fractals.ts';
+import { setFractal, juliaC, splitPoint, isFractalGeo, fractalBase, fractalZoomSpec, juliaPoints, fractalDepthNow, hilbertXY, fractalHasDepth, fractalZooms, FRACTAL_ICONS } from './fractals.ts';
 import { modelFromFile, gltfModel, decodeFrames, sliceSheet, detectGrid, keyBackground, butterflySheet } from './media.ts';
 import { VIBE_FAMILIES, CARDS_OFF, vibe, quiet, VIBES, PRESETS, FAMILIES, FAMILY_OF, ADDED, type VibeFamily, type VibeLead, type VibeDef, type Family } from './scenes.ts';
 import { Camera, FACE_GROUPS, type Task } from './camera.ts';
@@ -6598,11 +6598,11 @@ let paramQ = new Float32Array(0);
 const GEO_T: Record<string, number> = { rose: 1, lissajous: 2, wave: 3 };
 // Points that change by themselves (a fractal zooming, an animated model) are
 // sent again every frame; the rest once, when the shape is built.
-const paramMoves = (ps: NonNullable<typeof paramShape>) => (ps.kind === 'geo' ? isFractalGeo(settings.shapeGeo) : ps.kind === 'solid' && modelClips(settings.shapeSolid).length > 0 && !modelG());
+const paramMoves = (ps: NonNullable<typeof paramShape>) => ps.kind === 'solid' && modelClips(settings.shapeSolid).length > 0 && !modelG();
 function paramSend(ps: NonNullable<typeof paramShape>, t: number, R: number) {
   const S = settings;
   const G = ps.kind === 'solid' ? modelG() : null;
-  const key = `${resGen}|${gpuSim.capacity}|${n}|${S.shapeGeo}|${S.shapeSolid}|${G ? G.count : hasModel(S.shapeSolid)}|${lightOn || facingOn}|${w}x${h}|${S.shapeSize}`;
+  const key = `${resGen}|${gpuSim.capacity}|${n}|${S.shapeGeo}|${S.shapeSolid}|${G ? G.count : hasModel(S.shapeSolid)}|${fractalDepthNow()}|${lightOn || facingOn}|${w}x${h}|${S.shapeSize}`;
   const moves = paramMoves(ps);
   if (key === paramSentKey && paramSentFor === ps && !moves) return;
   const first = paramSentFor !== ps || key !== paramSentKey;
@@ -6615,9 +6615,13 @@ function paramSend(ps: NonNullable<typeof paramShape>, t: number, R: number) {
   if (ps.kind === 'geo') {
     const geoT = GEO_T[S.shapeGeo] ?? 0;
     const asp = w / 2 / Math.max(1, R);
+    // Fractals: the points before the zoom; the Julia set's start from here and move on the GPU.
+    const frac = isFractalGeo(S.shapeGeo);
+    if (S.shapeGeo === 'julia') gpuSim.juliaSet(juliaPoints(n), n);
     for (let i = 0, q = 0; i < n; i++, q += 4) {
       const u = ps.u[i], v = ps.v[i];
       if (geoT) (P[q] = 0), (P[q + 1] = 0);
+      else if (frac) [P[q], P[q + 1]] = fractalBase(S.shapeGeo, u, v, n);
       else {
         const [x, y] = geoPoint(S.shapeGeo, u, v, t, asp, n);
         P[q] = x;
@@ -6712,6 +6716,7 @@ function paramGpu(ps: NonNullable<typeof paramShape>, t: number, R: number, glid
     glide,
     split,
     model: kind === 2 && !!modelG(),
+    frac: kind === 1 && isFractalGeo(S.shapeGeo) ? { ...fractalZoomSpec(S.shapeGeo), zoom: fracZoomZ, c: juliaNow } : null,
     spec: kind >= 3 ? { n: specN(), lay, peaks: !!S.specPeaks, cap: SPEC_CAP, gap: S.specGap, w, spin: shapeT * S.shapeSpin * 0.4, lv: spec, peak: specPeak } : undefined,
   };
 }
@@ -6748,6 +6753,7 @@ let fracSplitNow = 0;
 let fracBarT = 0;
 let fracBars = 0;
 const splitOut = [0, 0];
+const juliaNow: [number, number] = [0, 0];
 function fractalStep(dt: number, on: boolean, L: typeof audio.levels, barSec: number) {
   const S = settings;
   if (S.fracZoom > 0) fracZoomZ += (dt / barSec) * S.fracZoom * 0.5;
@@ -6767,6 +6773,8 @@ function fractalStep(dt: number, on: boolean, L: typeof audio.levels, barSec: nu
   if (Math.abs(fracSplitLv - fracSplitNow) < 1e-3) fracSplitNow = fracSplitLv;
   const [cr, ci] = juliaC(S.juliaShape + fracBass * S.juliaBass * 0.1);
   setFractal(S.fracDepth, fracZoomZ, cr, ci);
+  juliaNow[0] = cr;
+  juliaNow[1] = ci;
 }
 // Grow: Depth ramps from one level to seven over four bars, then starts again.
 const growOn = () => animMap().fracDepth?.m === 'wave' && (animMap().fracDepth as { s: string }).s === 'ramp';

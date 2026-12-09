@@ -200,6 +200,8 @@ export type ResParam = {
   spec?: { n: number; lay: number; peaks: boolean; cap: number; gap: number; w: number; spin: number; lv: Float32Array; peak: Float32Array };
   /** An animated model posed here (modelSet, modelFrame): P.x is each particle's surface point. */
   model?: boolean;
+  /** A fractal curve zooming into itself (fractals.ts fractalZoomSpec), or the Julia set (mode 4, c). */
+  frac?: { mode: number; p: [number, number]; k: number; turn: number; L: number; zoom: number; c: [number, number] } | null;
 };
 export type ResSteer = { mode: number; trail: Float32Array; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
 /** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
@@ -1140,7 +1142,41 @@ uniform sampler2D uTri, uTb, uPV;
 uniform int uModel, uTS, uVS;
 uniform vec3 uMid;
 uniform float uMk;
+// Fractals (uFrac): 1 the Sierpiński triangle, 2 the carpet, 3 the fern
+// zooming in on uFz.xy by uFz.z a level, turning uFz.w, within reach uFL;
+// 4 the Julia set's points (uJ, by cloud index in P.x).
+uniform int uFrac;
+uniform vec4 uFz;
+uniform float uFL, uZoom;
+uniform sampler2D uJ;
 const float TAU = 6.28318531;
+bool inFrac(vec2 p){
+  if (uFrac == 2) return abs(p.x) <= .9201 && abs(p.y) <= .9201;
+  if (uFrac != 1) return true;
+  for (int j = 0; j < 3; j++) {
+    float a = -1.57079633 + float(j) * TAU / 3.;
+    if (-(p.x * cos(a) + (p.y - .15) * sin(a)) > .5001) return false;
+  }
+  return true;
+}
+// fractals.ts zoomed(): k^(zoom − j) further out, j the fewest levels back that keep it in view.
+vec2 fracZoom(vec2 p0){
+  vec2 r = p0;
+  vec2 d = p0 - uFz.xy;
+  float dl = length(d);
+  if (uZoom > 0. && dl > 1e-9) {
+    float lk = log(uFz.z);
+    float j = max(0., ceil(uZoom - log(uFL / dl) / lk));
+    for (int it = 0; it < 64; it++) {
+      float e = uZoom - j, sc = exp(e * lk), a = uFz.w * e;
+      r = uFz.xy + vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) * sc;
+      if (uFrac == 3 || e <= 0. || inFrac(r)) break;
+      j += 1.;
+    }
+  }
+  if (uFrac == 3) r = vec2((r.x - .25) / 5.2, -(r.y - 5.) / 5.2);
+  return r;
+}
 vec3 pv(float k){ int q = int(k); return (texelFetch(uPV, ivec2(q % uVS, q / uVS), 0).xyz - uMid) * uMk * vec3(1., -1., 1.); }
 vec3 home(int i, vec4 P, vec4 Q, out vec2 lit){
   if (uKind == 2 && uModel == 1) {
@@ -1160,6 +1196,8 @@ vec3 home(int i, vec4 P, vec4 Q, out vec2 lit){
   float z = -1.;
   if (uKind == 1) {
     q = P.xy;
+    if (uFrac == 4) { int k = int(P.x); q = texelFetch(uJ, ivec2(k % uSide, k / uSide), 0).xy; }
+    else if (uFrac > 0) q = fracZoom(P.xy);
     float u = P.z, wob = (P.w - .5) * .05;
     if (uGeoT == 1) { float a = u * TAU, r = cos(4. * a) * (.9 + .1 * sin(uTime * 1.3)) + wob; q = vec2(cos(a), sin(a)) * r; }
     else if (uGeoT == 2) { float t = u * TAU; q = vec2(sin(3. * t + uTime * .4), sin(2. * t) * .8) * (1. + wob); }
@@ -1298,6 +1336,29 @@ void main(){
     ws += W[i];
   }
   o = vec4(ws > 0. ? s / ws : x, 1.);
+}`;
+// The Julia set by running z → z² + c backwards, all at once: each point the
+// root of the one before it (as last step had it), the root nearest its own
+// last place, so the points slide as c changes (fractals.ts juliaCloud).
+const JULIA_FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uJ;
+uniform int uSide, uN;
+uniform vec2 uCc;
+out vec4 o;
+const float JS = 1.45;
+vec2 at(int i){ return texelFetch(uJ, ivec2(i % uSide, i / uSide), 0).xy * JS; }
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  int i = ip.y * uSide + ip.x;
+  o = vec4(0.);
+  if (i >= uN) return;
+  vec2 a = at(i == 0 ? uN - 1 : i - 1) - uCc, me = at(i);
+  float m = length(a);
+  vec2 sq = vec2(sqrt(max(0., (m + a.x) / 2.)), sqrt(max(0., (m - a.x) / 2.)) * (a.y < 0. ? -1. : 1.));
+  if (dot(me - sq, me - sq) > dot(me + sq, me + sq)) sq = -sq;
+  o = vec4(sq / JS, 0., 1.);
 }`;
 // The CPU's colours (K.x) with the light and facing worked out here.
 const KMIX_FS = `#version 300 es
@@ -2922,8 +2983,19 @@ export class GpuSim {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texA, 0);
       this.hASide = s;
     }
+    const fr = H.kind === 1 && H.frac && H.frac.mode > 0 ? H.frac : null;
+    if (fr?.mode === 4) this.juliaStep(n, fr.c);
     const U = this.use('homes', VS, HOMES_FS);
     if (!U) return;
+    gl.uniform1i(U('uFrac'), fr ? fr.mode : 0);
+    if (fr) {
+      gl.uniform4f(U('uFz'), fr.p[0], fr.p[1], fr.k, fr.turn);
+      gl.uniform1f(U('uFL'), fr.L);
+      gl.uniform1f(U('uZoom'), fr.zoom);
+      gl.activeTexture(gl.TEXTURE7);
+      gl.bindTexture(gl.TEXTURE_2D, this.jT ? this.jT[this.jCur] : null);
+      gl.uniform1i(U('uJ'), 7);
+    }
     [this.texA, this.pT[0], this.pT[1], this.pT[2]].forEach((t, u) => {
       gl.activeTexture(gl.TEXTURE0 + u);
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -2992,6 +3064,51 @@ export class GpuSim {
     this.litOn = H.kind === 2 && (H.light > 0 || H.facing);
   }
   private hASide = 0;
+  // The Julia set's points, ping-ponged (juliaSet, juliaStep).
+  private jT: WebGLTexture[] | null = null;
+  private jF: WebGLFramebuffer[] = [];
+  private jCur = 0;
+  private jSide = 0;
+  /** Start the Julia set's points (count, x and y each, as fractals.ts juliaPoints has them). */
+  juliaSet(pts: Float32Array, count: number) {
+    if (!this.resident || !this.gl) return;
+    const gl = this.gl;
+    const s = this.side;
+    const done = this.state();
+    if (!this.jT || this.jSide !== s) {
+      if (this.jT) (this.jT.forEach((t) => gl.deleteTexture(t)), this.jF.forEach((f) => gl.deleteFramebuffer(f)));
+      this.jT = [this.mkTex(s), this.mkTex(s)];
+      this.jF = this.jT.map((t) => {
+        const f = gl.createFramebuffer()!;
+        gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+        return f;
+      });
+      this.jSide = s;
+    }
+    const b = new Float32Array(s * s * 4);
+    for (let i = 0; i < Math.min(count, s * s); i++) (b[i * 4] = pts[i * 2]), (b[i * 4 + 1] = pts[i * 2 + 1]);
+    this.jCur = 0;
+    this.upload(this.jT[0], b, 0, s, s);
+    done();
+  }
+  private juliaStep(n: number, c: [number, number]) {
+    const gl = this.gl!;
+    if (!this.jT || this.jSide !== this.side) return;
+    const U = this.use('julia', VS, JULIA_FS);
+    if (!U) return;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, this.jT[this.jCur]);
+    gl.uniform1i(U('uJ'), 0);
+    gl.uniform1i(U('uSide'), this.side);
+    gl.uniform1i(U('uN'), n);
+    gl.uniform2f(U('uCc'), c[0], c[1]);
+    this.jCur ^= 1;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.jF[this.jCur]);
+    gl.viewport(0, 0, this.side, Math.ceil(n / this.side));
+    gl.bindVertexArray(this.quad);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
 
   // --- animated models posed here -------------------------------------------
   private mdl: { g: ModelGpu; vs: number; ts: number; fs: number; vp: WebGLTexture; vj: WebGLTexture; vw: WebGLTexture; vt: WebGLTexture; tri: WebGLTexture; tb: WebGLTexture; fr: WebGLTexture; posed: WebGLTexture; f: WebGLFramebuffer; buf: Float32Array } | null = null;
