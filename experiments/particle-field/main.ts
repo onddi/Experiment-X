@@ -9834,6 +9834,8 @@ const FIELD_GPU = new Set(['liquid', 'lava', 'ferro', 'smoke']);
 const fieldLit = () => FIELD_GPU.has(settings.render) && !fieldGL.failed;
 const fieldR = new FieldRender();
 const fieldGL = new FieldGL();
+// With the GPU picture: the surfaces shade straight onto it (no canvas to copy).
+const fieldGLShared = glr ? new FieldGL(glr.gl) : null;
 let substWas = '';
 let substLast = 0;
 function drawSubstance(style: string, s: number, light: boolean) {
@@ -9851,7 +9853,14 @@ function drawSubstance(style: string, s: number, light: boolean) {
   }
   else {
     fieldR.soft = settings.fieldSoft;
-    fieldR.gpu = fieldGL;
+    const direct = glOnly && !!glr && !!fieldGLShared && !fieldGLShared.failed;
+    fieldR.gpu = direct ? fieldGLShared : fieldGL;
+    if (direct) {
+      // What the 2D canvas holds goes first, so the surface lands on top of it.
+      glTake2d('over');
+      const P = glPic();
+      fieldR.into = { fbo: P.fbo, w: P.w, h: P.h };
+    } else fieldR.into = null;
     fieldR.dpr = dpr;
     fieldR.causticAmt = settings.causticsAmt;
     fieldR.depth = settings.depth;

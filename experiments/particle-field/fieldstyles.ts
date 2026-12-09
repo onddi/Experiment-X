@@ -5,7 +5,7 @@
 // nearest each particle. The grid is drawn scaled up with smoothing, so
 // edges stay soft at a fraction of the cost of full resolution.
 
-import type { FieldGL, FieldGLExtra, FieldGLParams, GpuFieldStyle } from './fieldgl.ts';
+import type { FieldGL, FieldGLExtra, FieldGLParams, FieldInto, GpuFieldStyle } from './fieldgl.ts';
 type Rgb = readonly [number, number, number] | number[];
 /** What Frost draws its crystals with: the 2D context, or the GPU pen that acts like one. */
 export type FieldPen = Pick<CanvasRenderingContext2D, 'beginPath' | 'moveTo' | 'lineTo' | 'arc' | 'stroke' | 'fill'> & {
@@ -98,6 +98,10 @@ export class FieldRender {
   c = 3;
   /** Shades Liquid, Lava, Ferrofluid and Smoke per screen pixel when set. */
   gpu: FieldGL | null = null;
+  /** The GPU picture to shade straight onto (gpu shares its context), or null for gpu's own canvas. */
+  into: Omit<FieldInto, 'add' | 'alpha'> | null = null;
+  // This frame's blend and opacity, for into.
+  private intoNow: FieldInto | null = null;
   dpr = 1;
   /** Liquid's caustics, 0..1 (GPU only). */
   causticAmt = 0;
@@ -1289,8 +1293,9 @@ export class FieldRender {
     const st = this.style;
     // The GPU shades the surface at full resolution (3D depth's per-cell dimming goes along as a second grid).
     if (this.gpu && !this.gpu.failed && (GPU_STYLES.has(st) || GPU_MORE.has(st))) {
+      this.intoNow = this.into ? { ...this.into, add: ADDS.has(st) && !light, alpha } : null;
       const out = GPU_STYLES.has(st) ? this.gpuFrame(st as GpuFieldStyle, s, t, dt, light) : this.gpuMore(st, s, t, dt, light);
-      if (out === 'none') return;
+      if (out === 'none' || out === true) return;
       if (out) {
         ctx.save();
         ctx.globalCompositeOperation = ADDS.has(st) && !light ? 'lighter' : 'source-over';
@@ -1365,7 +1370,7 @@ export class FieldRender {
 
   // The GPU path: build the field as usual, pack it (level, colour × level)
   // and let the GPU shade it. 'none' when there's nothing to draw.
-  private gpuMore(st: FieldStyle, s: number, t: number, dt: number, light: boolean): HTMLCanvasElement | null | 'none' {
+  private gpuMore(st: FieldStyle, s: number, t: number, dt: number, light: boolean): HTMLCanvasElement | true | null | 'none' {
     const N = this.gw * this.gh;
     if (this.pack.length < N * 4) this.pack = new Float32Array(N * 4);
     this.gp = this.pack;
@@ -1393,14 +1398,14 @@ export class FieldRender {
     if (!x) return 'none';
     const dim = this.depth > 0 && this.pz ? this.depthDim(s) : null;
     const nRip = st === 'caustics' ? this.ripples(t) : 0;
-    return this.gpu!.draw(x.mode, this.pack, this.gw, this.gh, this.c, this.w, this.h, this.dpr, { dim, t, s, light, soft: this.soft, bass: this.bass, caustics: 0, lamp: this.lamp, ...this.look, mat: 0, pal: this.rgb, mid: this.mid01(), rip: this.ripBuf, nRip, ...x });
+    return this.gpu!.draw(x.mode, this.pack, this.gw, this.gh, this.c, this.w, this.h, this.dpr, { dim, t, s, light, soft: this.soft, bass: this.bass, caustics: 0, lamp: this.lamp, ...this.look, mat: 0, pal: this.rgb, mid: this.mid01(), rip: this.ripBuf, nRip, ...x }, this.intoNow);
   }
   /** A Dye look: alpha 1 − e^(−k·v) (or, with th, (v − th)·k), up to amax; whiter past hot0 by hotK. */
   private dye(fl: number, k: number, amax: number, th = 0, min = 0.003, hot0 = 0, hotK = 0, base = 0, mul = 0) {
     this.gx = { mode: 'dye', fl, k: [k, amax, th, min], k2: [hot0, hotK, base, mul] };
   }
 
-  private gpuFrame(st: GpuFieldStyle, s: number, t: number, dt: number, light: boolean): HTMLCanvasElement | null | 'none' {
+  private gpuFrame(st: GpuFieldStyle, s: number, t: number, dt: number, light: boolean): HTMLCanvasElement | true | null | 'none' {
     const { gw, gh } = this;
     const N = gw * gh;
     if (this.pack.length < N * 4) this.pack = new Float32Array(N * 4);
@@ -1437,7 +1442,7 @@ export class FieldRender {
     }
     const dim = this.depth > 0 && this.pz ? this.depthDim(s) : null;
     const nRip = st === 'liquid' ? this.ripples(t) : 0;
-    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { dim, rip: this.ripBuf, nRip, t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp, ...this.look });
+    return this.gpu!.draw(st, P, gw, gh, this.c, this.w, this.h, this.dpr, { dim, rip: this.ripBuf, nRip, t, s, light, soft: this.soft, bass: this.bass, caustics: this.causticAmt, lamp: this.lamp, ...this.look }, this.intoNow);
   }
 
   // Liquid: where the field passes a level it's a surface, lit from the top
