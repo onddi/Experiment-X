@@ -784,10 +784,12 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
       return;
     }
     g.restore();
-    g.drawImage(bodyWithFace(String(g.fillStyle)), 0, 0, w, h);
+    g.drawImage(withFace(String(g.fillStyle), 'body'), 0, 0, w, h);
   } else if (S.obstacles === 'head') {
     // Your head (or its features) from face tracking, where the camera shows you on screen.
-    for (const p of headPts) traceHead(g, p, settings.obsHeadParts, settings.obsHead);
+    if (settings.obsHeadParts === 'both') {
+      if (headPts.length) g.drawImage(withFace(String(g.fillStyle), 'head'), 0, 0, w, h);
+    } else for (const p of headPts) traceHead(g, p, settings.obsHeadParts, settings.obsHead);
   }
 }
 
@@ -4096,29 +4098,38 @@ function bodyMask(colour: string) {
   return e.c;
 }
 
-// The silhouette with the face cut out of it and the features drawn in, in
-// screen pixels; redrawn when the cut-out or the face moves.
-const bodyFace = { key: '', c: document.createElement('canvas') };
-function bodyWithFace(colour: string) {
-  const key = [colour, bodyFrame, headFrame, w, h].join('|');
-  const c = bodyFace.c;
-  if (bodyFace.key === key) return c;
-  bodyFace.key = key;
+// The silhouette (or the whole head) with the face cut out of it and the
+// features drawn in, in screen pixels; one picture per colour, redrawn when
+// the cut-out or the face moves.
+const faceCuts = new Map<string, { key: string; c: HTMLCanvasElement }>();
+function withFace(colour: string, base: 'body' | 'head') {
+  const key = [base, bodyFrame, headFrame, settings.obsHead, w, h].join('|');
+  let e = faceCuts.get(colour);
+  if (!e) {
+    if (faceCuts.size > 8) faceCuts.clear();
+    faceCuts.set(colour, (e = { key: '', c: document.createElement('canvas') }));
+  }
+  const c = e.c;
+  if (e.key === key) return c;
+  e.key = key;
   c.width = Math.max(1, Math.round(w));
   c.height = Math.max(1, Math.round(h));
   const g = c.getContext('2d')!;
-  const m = cam.body!;
-  g.save();
-  g.translate(toSx(0), toSy(0));
-  g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
-  g.drawImage(bodyMask(colour), 0, 0);
-  g.restore();
   g.fillStyle = colour;
-  // The face a little inside its outline, so a rim of the silhouette stays round it.
+  const grow = base === 'head' ? settings.obsHead : 1;
+  if (base === 'body') {
+    const m = cam.body!;
+    g.save();
+    g.translate(toSx(0), toSy(0));
+    g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+    g.drawImage(bodyMask(colour), 0, 0);
+    g.restore();
+  } else for (const p of headPts) traceHead(g, p, 'head', grow);
+  // The face a little inside its outline, so a rim stays round it.
   g.globalCompositeOperation = 'destination-out';
-  for (const p of headPts) traceHead(g, p, 'face', 0.94);
+  for (const p of headPts) traceHead(g, p, 'face', grow * 0.94);
   g.globalCompositeOperation = 'source-over';
-  for (const p of headPts) traceHead(g, p, 'features', 1);
+  for (const p of headPts) traceHead(g, p, 'features', grow);
   return c;
 }
 
@@ -4133,8 +4144,12 @@ const FACE_EYES = [
   [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7],
   [263, 466, 388, 387, 386, 385, 384, 398, 362, 382, 381, 380, 374, 373, 390, 249],
 ];
-const FACE_BROWS = [[46, 70, 63, 105, 66, 107], [276, 300, 293, 334, 296, 336]];
+const FACE_BROWS = [
+  [70, 63, 105, 66, 107, 55, 65, 52, 53, 46],
+  [300, 293, 334, 296, 336, 285, 295, 282, 283, 276],
+];
 const FACE_NOSE = [168, 6, 197, 195, 5, 4];
+const FACE_NOSE_TIP = [98, 97, 2, 326, 327, 4];
 const FACE_LIPS = [
   [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191, 78],
   [291, 375, 321, 405, 314, 17, 84, 181, 91, 146, 61, 78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308],
@@ -4148,24 +4163,38 @@ function headTick(now: number) {
     if (headPts.length) (headPts = []), headFrame++;
     return;
   }
-  // The distance grid rebuilds with each move: at most 30 times a second.
-  if (now - headAt < 33) return;
+  // The distance grid rebuilds with each move: at most 60 times a second.
+  if (now - headAt < 16) return;
   const dt = Math.min(0.1, (now - headAt) / 1000);
   headAt = now;
-  // Follow: how much of the way to the new place it gets in a 30th of a second.
-  const ease = headPts.length === faces.length ? 1 - Math.pow(1 - (0.15 + settings.obsHeadFollow * 0.85), dt * 30) : 1;
+  const same = headPts.length === faces.length;
+  // Follow eases where the head is (how much of the way it gets in a 30th of
+  // a second); the expression (each landmark's place on the face) follows
+  // nearly at once, so a fast mouth or blink isn't smoothed away.
+  const ease = same ? 1 - Math.pow(1 - (0.15 + settings.obsHeadFollow * 0.85), dt * 30) : 1;
+  const snap = same ? 1 - Math.pow(0.1, dt * 30) : 1;
   const next: Float32Array[] = [];
   let moved = 0;
   faces.forEach((f, slot) => {
     const N = f.x.length;
     if (N <= 454) return;
     const prev = headPts[slot];
-    const out = prev && prev.length === N * 2 && ease < 1 ? prev : new Float32Array(N * 2);
+    const fresh = !(prev && prev.length === N * 2 + 2 && same);
+    const out = fresh ? new Float32Array(N * 2 + 2) : prev;
+    // The face's centre (nose bridge, 168), eased; stored after the landmarks.
+    const rx = toSx(f.x[168]), ry = toSy(f.y[168]);
+    const pcx = fresh ? rx : out[N * 2], pcy = fresh ? ry : out[N * 2 + 1];
+    const cx = pcx + (rx - pcx) * ease, cy = pcy + (ry - pcy) * ease;
+    out[N * 2] = cx;
+    out[N * 2 + 1] = cy;
     for (let k = 0; k < N; k++) {
-      const ox = out[k * 2], oy = out[k * 2 + 1];
-      out[k * 2] = ox + (toSx(f.x[k]) - ox) * ease;
-      out[k * 2 + 1] = oy + (toSy(f.y[k]) - oy) * ease;
-      moved = Math.max(moved, Math.abs(out[k * 2] - ox), Math.abs(out[k * 2 + 1] - oy));
+      const ox = out[k * 2] - pcx, oy = out[k * 2 + 1] - pcy;
+      const tx = toSx(f.x[k]) - rx, ty = toSy(f.y[k]) - ry;
+      const x = cx + (fresh ? tx : ox + (tx - ox) * snap);
+      const y = cy + (fresh ? ty : oy + (ty - oy) * snap);
+      moved = Math.max(moved, Math.abs(x - out[k * 2]), Math.abs(y - out[k * 2 + 1]));
+      out[k * 2] = x;
+      out[k * 2 + 1] = y;
     }
     next.push(out);
   });
@@ -4212,22 +4241,53 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
     return;
   }
   // Face features: line widths scale with the face, so they hold at any distance.
-  const lw = Math.max(3, len * grow * 0.035);
+  // No outline: the flow runs across the face and round each feature.
+  const lw = Math.max(2.5, len * grow * 0.016);
   g.save();
   g.strokeStyle = g.fillStyle;
   g.lineCap = g.lineJoin = 'round';
-  g.lineWidth = lw;
-  // No outline: the flow runs across the face and round each feature.
+  // Brows: filled, thick at the inner end and tapering out.
+  g.lineWidth = lw * 0.6;
+  g.beginPath();
+  for (const b of FACE_BROWS) curve(b, true);
+  g.fill();
+  g.stroke();
+  // Nose: the bridge, and the tip and nostrils as one shape.
+  g.lineWidth = lw * 0.8;
   g.beginPath();
   curve(FACE_NOSE, false);
   g.stroke();
-  g.lineWidth = lw * 1.8;
+  g.lineWidth = lw * 0.6;
   g.beginPath();
-  for (const b of FACE_BROWS) curve(b, false);
+  curve(FACE_NOSE_TIP, true);
+  g.fill();
   g.stroke();
-  g.lineWidth = lw * 0.7;
+  // Eyes: the outline, a heavier upper lid, and the iris (inside the eye, so a blink hides it).
   g.beginPath();
   for (const e of FACE_EYES) curve(e, true);
+  g.stroke();
+  g.lineWidth = lw * 1.7;
+  g.beginPath();
+  for (const e of FACE_EYES) curve(e.slice(0, 9), false);
+  g.stroke();
+  if (p.length >= 478 * 2) {
+    FACE_EYES.forEach((e, k) => {
+      const c = k === 0 ? 468 : 473;
+      const [ix, iy] = at(c, false);
+      const [ex, ey] = at(c + 1, false);
+      g.save();
+      g.beginPath();
+      curve(e, true);
+      g.clip();
+      g.beginPath();
+      g.arc(ix, iy, Math.max(lw, Math.hypot(ex - ix, ey - iy) * 0.9), 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    });
+  }
+  // Lips: each its own shape, so an open mouth opens on the field too.
+  g.lineWidth = lw * 0.6;
+  g.beginPath();
   for (const l of FACE_LIPS) curve(l, true);
   g.fill();
   g.stroke();
@@ -11930,9 +11990,9 @@ const CONTROLS: Control[] = [
 
   { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsBodyFace', 'obsHeadParts', 'obsHead', 'obsHeadFollow'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
-    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : settings.obstacles === 'head' ? (settings.obsHeadParts === 'features' ? 'your face' : 'your head') : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
+    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : settings.obstacles === 'head' ? (settings.obsHeadParts === 'head' ? 'your head' : 'your face') : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)']] },
-  { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features']], show: headObs },
+  { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features'], ['both', 'Head and face']], show: headObs },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: headObs },
   { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => headObs() || bodyFaceOn() },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
@@ -20794,7 +20854,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     folds.push([1, wrap, det]);
     refreshers.push(() => {
       const o = settings.obstacles;
-      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'body' ? 'Your silhouette' : o === 'head' ? (settings.obsHeadParts === 'features' ? 'Your face' : 'Your head') : 'off';
+      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'body' ? 'Your silhouette' : o === 'head' ? (settings.obsHeadParts === 'head' ? 'Your head' : 'Your face') : 'off';
     });
     wrap.append(row, det);
     list.append(wrap);

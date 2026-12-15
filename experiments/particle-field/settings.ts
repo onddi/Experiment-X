@@ -445,7 +445,7 @@ export interface Settings {
   showWells: boolean;
   obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body' | 'head';
   obsBodyFace: boolean; // the silhouette with your face (eyes, brows, nose, lips) in it
-  obsHeadParts: 'head' | 'features'; // the whole head, or eyes, brows, nose and lips
+  obsHeadParts: 'head' | 'features' | 'both'; // the whole head, eyes, brows, nose and lips, or the head with the face in it
   obsHead: number; // head obstacle size, × the face outline
   obsHeadFollow: number; // 0 … 1, how tightly it follows your head
   obsIcon: string;
