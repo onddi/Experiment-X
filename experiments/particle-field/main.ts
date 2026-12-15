@@ -506,7 +506,7 @@ const macroFmt = (v: number) => (Math.abs(v - 0.5) < 0.01 ? 'as set' : `${v > 0.
 // What plays: each layer on or off; off remembers its level for when it comes back.
 const SND_LAYER_CHIPS: [string, keyof Settings][] = [['Strings', 'sndStrings'], ['Pad', 'sndDrone'], ['Steps', 'sndSeq'], ['Chimes', 'sndHits'], ['Grains', 'sndGrain'], ['Scanline', 'sndScan'], ['Touch', 'sndTouch'], ['Bass', 'sndBass'], ['Drums', 'sndDrums'], ['Accents', 'sndAccents']];
 const SND_MEM_KEY = 'particle-field:sound-layer-levels';
-const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndPadLayers', 'sndPad2', 'sndPad2Sound', 'sndPad2Tone', 'sndPad2Oct', 'sndPad3', 'sndPad3Sound', 'sndPad3Tone', 'sndPad3Oct', 'sndPad4', 'sndPad4Sound', 'sndPad4Tone', 'sndPad4Oct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndEngine', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
+const SND_KEYS = ['sndVol', 'sndField', 'sndScale', 'sndKey', 'sndTimbre', 'sndProg', 'sndTempo', 'sndStrings', 'sndStringCount', 'sndStringOct', 'sndSeqOct', 'sndOctave', 'sndRange', 'sndSeq', 'sndAccents', 'sndHits', 'sndHitSound', 'sndHitFrom', 'sndSeqSound', 'sndSeqRate', 'sndSeqNotes', 'sndSeqSens', 'sndSongForm', 'sndSongVary', 'sndSeqStyle', 'sndSeqVary', 'sndSeqTick', 'sndSeqTickSound', 'sndTick', 'sndTickPattern', 'sndTickMove', 'sndGrainSound', 'sndGrainFrom', 'sndGrainGrid', 'sndGrainRate', 'sndGrainLen', 'sndDrone', 'sndGrain', 'sndScan', 'sndScanSecs', 'sndScanDir', 'sndScanSound', 'sndScanNotes', 'sndTouch', 'sndAccScene', 'sndAccShape', 'sndAccBirth', 'sndAccBurst', 'sndAccVoice', 'sndMBusy', 'sndMBright', 'sndMSpace', 'sndMGroove', 'sndTouchSound', 'sndTouchMode', 'sndTouchGlide', 'sndTouchVib', 'sndTouchAxis', 'sndTouchOct', 'sndReverb', 'sndMusic', 'sndShow', 'sndProgText', 'sndChordMove', 'sndChordBars', 'sndLength', 'sndDyn', 'sndBend', 'sndSwing', 'sndArp', 'sndEcho', 'sndSweep', 'sndChorus', 'sndDepth', 'sndBass', 'sndBassSound', 'sndDrums', 'sndKit', 'sndGenre', 'sndStyle', 'sndBeat', 'sndVary', 'sndFills', 'sndFollow', 'sndBeatChange', 'sndPadSound', 'sndPadPump', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadHold', 'sndPadOct', 'sndPadLevel', 'sndPadChop', 'sndPadChopDepth', 'sndPadLayers', 'sndPad2Chop', 'sndPad2ChopDepth', 'sndPad3Chop', 'sndPad3ChopDepth', 'sndPad4Chop', 'sndPad4ChopDepth', 'sndPad2Hold', 'sndPad2Width', 'sndPad2Breath', 'sndPad2Glide', 'sndPad2Pump', 'sndPad3Hold', 'sndPad3Width', 'sndPad3Breath', 'sndPad3Glide', 'sndPad3Pump', 'sndPad4Hold', 'sndPad4Width', 'sndPad4Breath', 'sndPad4Glide', 'sndPad4Pump', 'sndPad2', 'sndPad2Sound', 'sndPad2Tone', 'sndPad2Oct', 'sndPad3', 'sndPad3Sound', 'sndPad3Tone', 'sndPad3Oct', 'sndPad4', 'sndPad4Sound', 'sndPad4Tone', 'sndPad4Oct', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassMove', 'sndBassPattern', 'sndBassWalk', 'sndBassOct', 'sndBassGlide', 'sndBassLen', 'sndBassGhost', 'sndAttack', 'sndBright', 'sndDrive', 'sndLofi', 'sndLofiMode', 'sndMove', 'sndBassDrive', 'sndNoteDrive', 'sndPing', 'sndPhaser', 'sndTrem', 'sndTremMode', 'sndShimmer', 'sndGlue', 'sndTape', 'sndGrid', 'sndLowEnd', 'sndKickPunch', 'sndKickTune', 'sndKickLen', 'sndSnareTune', 'sndSnap', 'sndHats', 'sndRoom', 'sndCrunch', 'sndSub', 'sndPolishAmt', 'sndVerb', 'sndUnisonAmt', 'sndWaveAmt', 'sndHumanAmt', 'sndEngine', 'sndDrumSrc', 'sndGroove', 'sndGrooveTight', 'sndGrooveDyn'] as const;
 const SND_NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 let sndOn = false;
 const sndHitQ: number[] = [];
@@ -10409,7 +10409,11 @@ const CHIME_SOUNDS: [string, string][] = [['same', 'Like the strings'], ['wind',
 // Pads layered on top of the first (Pad 2, 3 and 4), as many as are added.
 const PAD_LAYER_N = [2, 3, 4] as const;
 type PadLayerN = (typeof PAD_LAYER_N)[number];
-const padKey = <S extends '' | 'Sound' | 'Tone' | 'Oct'>(n: PadLayerN, s: S) => `sndPad${n}${s}` as `sndPad${PadLayerN}${S}`;
+const PAD_PARTS = ['Sound', '', 'Hold', 'Oct', 'Tone', 'Width', 'Breath', 'Glide', 'Chop', 'ChopDepth', 'Pump'] as const;
+const PAD_CHOPS: [string, string][] = [['off', 'Off'], ['quarter', 'Quarters'], ['eighth', 'Eighths'], ['sixteenth', 'Sixteenths'], ['triplet', 'Triplets'], ['offbeat', 'Offbeats'], ['dotted', 'Dotted'], ['trance', 'Trance gate'], ['stutter', 'Stutter']];
+const chopFmt = (v: number) => (v >= 1 ? 'to silence' : pct(v));
+type PadPart = (typeof PAD_PARTS)[number];
+const padKey = <S extends PadPart>(n: PadLayerN, s: S) => `sndPad${n}${s}` as `sndPad${PadLayerN}${S}`;
 const PAD_SOUNDS: [string, string][] = [['soft', 'Soft'], ['warm', 'Warm analog'], ['strings', 'Strings'], ['bowed', 'Bowed'], ['tape', 'Tape (wobbly)'], ['glass', 'Glass'], ['shimmer', 'Shimmer'], ['air', 'Air'], ['choir', 'Choir'], ['organ', 'Organ'], ['dark', 'Dark drone'], ['brass', 'Brass'], ['reed', 'Reed (accordion)'], ['hollow', 'Hollow (resonant)'], ['ooh', 'Ooh (low voices)'], ['cello', 'Cello section'], ['ice', 'Ice (high, sparkling)'], ['pwm', 'Wide synth'], ['velvet', 'Velvet (soft and dark)'], ['analog', 'Analog (bright, wide)'], ['vox', 'Aah (high voices)'], ['drone', 'Tanpura drone'], ['mist', 'Mist (soft, breathy)'], ['supersaw', 'Supersaw'], ['harmonium', 'Harmonium'], ['cosmic', 'Cosmic (resonant, high)'], ['gated', 'Gated (chopped in time)'], ['reverse', 'Reverse swell'], ['sweep', 'Resonant sweep'], ['bells', 'FM bells'], ['whisper', 'Whisper choir'], ['throat', 'Throat drone'], ['frozen', 'Frozen (glittering)'], ['ocean', 'Ocean waves'], ['wind', 'Wind'], ['rain', 'Rain'], ['whale', 'Whale song'], ['crickets', 'Crickets at night'], ['storm', 'Distant storm'], ['horror', 'Horror strings'], ['chant', 'Monk chant'], ['factory', 'Factory drone'], ['juno', 'Juno chorus'], ['epic', 'Cinematic strings'], ['vocoder', 'Vocoder'], ['shepard', 'Endless rise'], ['granular', 'Granular cloud']];
 const ENGINES: [Engine, string][] = [['classic', 'Classic'], ['analog', 'Analog'], ['fm', 'FM'], ['wavetable', 'Wavetable'], ['acoustic', 'Acoustic'], ['chip', 'Chip'], ['granular', 'Granular']];
 const BASS_SOUNDS: [string, string][] = [
@@ -12104,15 +12108,25 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'sndPadWidth', label: 'Width', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'mono' : pct(v)), show: () => settings.sndDrone > 0 },
   { kind: 'range', key: 'sndPadBreath', label: 'Breath', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'steady' : pct(v)), show: () => settings.sndDrone > 0 },
   { kind: 'range', key: 'sndPadGlide', label: 'Chord glide', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'snap' : pct(v)), show: () => settings.sndDrone > 0 },
+  { kind: 'select', key: 'sndPadChop', label: 'Chop', options: PAD_CHOPS, show: () => settings.sndDrone > 0 },
+  { kind: 'range', key: 'sndPadChopDepth', label: 'Chop depth', min: 0.1, max: 1, step: 0.05, format: chopFmt, show: () => settings.sndDrone > 0 && settings.sndPadChop !== 'off' },
   { kind: 'range', key: 'sndPadPump', label: 'Pump', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : `${pct(v)}${settings.sndDrums > 0 ? ' · with the kick' : ' · each beat'}`), show: () => settings.sndDrone > 0 },
-  // Pads layered on top (Pad 2, 3, 4): each its own sound, level, octave and tone.
+  { kind: 'range', key: 'sndPadLevel', label: 'Level', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'silent' : pct(v)), show: () => settings.sndDrone > 0 && settings.sndPadLayers > 0 },
+  // Pads layered on top (Pad 2, 3, 4): each with every setting the first has.
   ...PAD_LAYER_N.flatMap((n): Control[] => {
     const show = () => settings.sndDrone > 0 && settings.sndPadLayers >= n - 1;
     return [
       { kind: 'select', key: padKey(n, 'Sound'), label: 'Sound', options: PAD_SOUNDS, show },
-      { kind: 'range', key: padKey(n, ''), label: 'Level', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'silent' : v === 1 ? 'as loud as the first' : pct(v)), show },
+      { kind: 'range', key: padKey(n, ''), label: 'Level', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'silent' : pct(v)), show },
+      { kind: 'toggle', key: padKey(n, 'Hold'), label: 'Play when still', show },
       { kind: 'select', key: padKey(n, 'Oct'), label: 'Octave', options: [['low', 'Low'], ['mid', 'Mid'], ['high', 'High']], show },
       { kind: 'range', key: padKey(n, 'Tone'), label: 'Tone', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as the sound' : v < 0 ? `darker ${pct(-v)}` : `brighter ${pct(v)}`), show },
+      { kind: 'range', key: padKey(n, 'Width'), label: 'Width', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'mono' : pct(v)), show },
+      { kind: 'range', key: padKey(n, 'Breath'), label: 'Breath', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'steady' : pct(v)), show },
+      { kind: 'range', key: padKey(n, 'Glide'), label: 'Chord glide', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'snap' : pct(v)), show },
+      { kind: 'select', key: padKey(n, 'Chop'), label: 'Chop', options: PAD_CHOPS, show },
+      { kind: 'range', key: padKey(n, 'ChopDepth'), label: 'Chop depth', min: 0.1, max: 1, step: 0.05, format: chopFmt, show: () => show() && settings[padKey(n, 'Chop')] !== 'off' },
+      { kind: 'range', key: padKey(n, 'Pump'), label: 'Pump', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : `${pct(v)}${settings.sndDrums > 0 ? ' · with the kick' : ' · each beat'}`), show },
     ];
   }),
   { kind: 'range', key: 'sndLength', label: 'Note length', min: 0.3, max: 3, step: 0.1, format: (v) => (v === 1 ? 'normal' : `×${v.toFixed(1)}`) },
@@ -19274,7 +19288,7 @@ const SND_TRACKS: SndTrack[] = [
     } },
   { name: 'Bass', how: 'Plays the root of the chord, low. A calm field holds one long note a bar. As the particles speed up it walks between root and fifth, then plays eighth notes.', key: 'sndBass', dot: '#f0a46a', keys: ['sndBassPattern', 'sndBassMove', 'sndBassWalk', 'sndBassSound', 'sndBassOct', 'sndSub', 'sndBassTone', 'sndBassSnap', 'sndBassRes', 'sndBassGrit', 'sndBassDecay', 'sndBassWidth', 'sndBassGlide', 'sndBassLen', 'sndBassGhost'], sub: () => optLabel(BASS_SOUNDS, settings.sndBassSound) },
   { name: 'Strings', how: 'Invisible strings run up and down the screen. A particle crossing one plucks it. Strings further right play higher in the chord, and the top half of the screen plays higher still. The more particles cross at once, the louder the note.', key: 'sndStrings', dot: '#7fb3ff', keys: ['sndTimbre', 'sndStringCount', 'sndArp', 'sndStringOct', 'sndRange', 'sndLength', 'sndAttack', 'sndDyn', 'sndBend'], sub: () => `${optLabel(TIMBRES, settings.sndTimbre)} · ${settings.sndStringCount} strings` },
-  { name: 'Pad', how: 'Holds the chord underneath. It swells as the field gets busier, spreads wider in stereo as the particles spread out, and gets brighter as they speed up. Births and bursts make it bloom.', key: 'sndDrone', dot: '#b48cff', keys: ['sndPadSound', 'sndPadHold', 'sndPadOct', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadPump'], sub: () => [settings.sndPadSound, ...padLayersOf(settings).map((l) => l.sound)].map((k) => optLabel(PAD_SOUNDS, k)).join(' + ') + (settings.sndPadPump > 0 ? ' · pumping' : '') },
+  { name: 'Pad', how: 'Holds the chord underneath. It swells as the field gets busier, spreads wider in stereo as the particles spread out, and gets brighter as they speed up. Births and bursts make it bloom.', key: 'sndDrone', dot: '#b48cff', keys: ['sndPadSound', 'sndPadLevel', 'sndPadHold', 'sndPadOct', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadChop', 'sndPadChopDepth', 'sndPadPump'], sub: () => [settings.sndPadSound, ...padLayersOf(settings).map((l) => l.sound)].map((k) => optLabel(PAD_SOUNDS, k)).join(' + ') + (settings.sndPadPump > 0 ? ' · pumping' : '') },
   { name: 'Steps', how: 'A step sequencer that reads the screen left to right, one column per sixteenth note. Where particles crowd in the current column, that height plays a note: higher on the screen, higher note.', key: 'sndSeq', dot: '#6fd3b0', keys: ['sndSeqSound', 'sndSeqStyle', 'sndSeqVary', 'sndSeqRate', 'sndSeqOct', 'sndSeqNotes', 'sndSeqSens'], sub: () => `${optLabel(STEP_RATES, settings.sndSeqRate)} notes on ${(settings.sndSeqSound === 'same' ? optLabel(TIMBRES, settings.sndTimbre) : optLabel(STEP_SOUNDS, settings.sndSeqSound)).toLowerCase()}` },
   { name: 'Pulse', how: 'A tick that keeps time under the music. Pick where it lands (eighths, off the beat, a clave …) and its sound; Move lets the field push it around: louder where particles crowd, a little higher where they sit high, and ghost ticks now and then.', key: 'sndTick', dot: '#e3cf7a', keys: ['sndTickPattern', 'sndSeqTickSound', 'sndTickMove'], sub: () => `${optLabel(TICK_PATTERNS, settings.sndTickPattern)} · ${optLabel(TICK_SOUNDS, settings.sndSeqTickSound).toLowerCase()}` },
   { name: 'Chimes', how: 'A note when particles bounce off an edge or an obstacle, louder the harder they hit and higher near the top of the screen. With nothing to bounce off, the fastest movers ring them on the eighth notes instead.', key: 'sndHits', dot: '#9fe3f0', keys: ['sndHitSound', 'sndHitFrom'], notes: ['Chimes need'], sub: () => { const on = ({ any: 'bounces and fast movers', bounce: 'bounces', edge: 'edges', fast: 'fast movers' } as Record<string, string>)[settings.sndHitFrom] ?? 'bounces'; return settings.sndHitSound === 'same' ? `on ${on}` : `${optLabel(CHIME_SOUNDS, settings.sndHitSound)} · on ${on}`; } },
@@ -19882,43 +19896,55 @@ function renderSoundPage(body: HTMLElement) {
   paintFolds();
   paintTabs();
 }
-// The Pad's layers: a card for each pad stacked on the first (its sound,
-// level, octave and tone), a × to take it away and a button to add one.
+// The Pad's layers: a card for each pad (the first, then the ones stacked on
+// it), each with the same settings and a Remove button, and one to add more.
+// With a single pad its settings sit there as before, no card around them.
+const PAD1_KEYS = ['sndPadSound', 'sndPadLevel', 'sndPadHold', 'sndPadOct', 'sndPadTone', 'sndPadWidth', 'sndPadBreath', 'sndPadGlide', 'sndPadChop', 'sndPadChopDepth', 'sndPadPump'];
 function padLayerCards(det: HTMLElement, take: (k: string) => HTMLElement | null, mk: <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, html?: string) => HTMLElementTagNameMap[K]) {
-  const cards = PAD_LAYER_N.map((n) => {
-    const card = mk('div', 'sndp-layer');
+  const card = (title: string, rows: (HTMLElement | null)[], remove?: () => void) => {
+    const c = mk('div', 'sndp-layer');
     const head = mk('div', 'sndp-layer-head');
-    head.append(mk('h3', 'sndp-gh', `Pad ${n}`));
-    const x = mk('button', 'sndp-layer-x', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>');
-    x.setAttribute('aria-label', `Remove pad ${n}`);
-    x.addEventListener('click', () => removePadLayer(n));
-    head.append(x);
-    card.append(head);
-    for (const s of ['Sound', '', 'Oct', 'Tone'] as const) {
-      const e = take(padKey(n, s));
-      if (e) card.append(e);
+    head.append(mk('h3', 'sndp-gh', title));
+    if (remove) {
+      const x = mk('button', 'sndp-layer-x', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Remove</span>');
+      x.setAttribute('aria-label', `Remove ${title.toLowerCase()}`);
+      x.addEventListener('click', remove);
+      head.append(x);
     }
-    det.append(card);
-    return card;
-  });
+    c.append(head, ...rows.filter((e): e is HTMLElement => !!e));
+    det.append(c);
+    return c;
+  };
+  // The first pad's rows are already in; gather them into its card.
+  const first = card('Pad 1', PAD1_KEYS.map((k) => det.querySelector<HTMLElement>(`:scope > [data-key="${k}"]`)));
+  const cards = PAD_LAYER_N.map((n) => card(`Pad ${n}`, PAD_PARTS.map((s) => take(padKey(n, s))), () => removePadLayer(n)));
   const add = mk('button', 'sndp-add', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Layer another pad</span>');
   add.addEventListener('click', () => addPadLayer());
   det.append(add);
   refreshers.push(() => {
     const on = settings.sndDrone > 0;
+    first.classList.toggle('bare', settings.sndPadLayers <= 0);
+    first.hidden = !on;
     cards.forEach((c, i) => (c.hidden = !on || settings.sndPadLayers <= i));
     add.hidden = !on || settings.sndPadLayers >= PAD_LAYER_N.length;
   });
 }
-// A new layer starts as a sound not playing yet, a little under the first.
+// A new layer: a sound not playing yet, as loud as the rest, shaped as the defaults have it.
 function addPadLayer() {
   const n = settings.sndPadLayers;
   if (n >= PAD_LAYER_N.length) return;
   const L = PAD_LAYER_N[n];
   const used = new Set([settings.sndPadSound, ...padLayersOf(settings).map((l) => l.sound)]);
-  const pick = ['shimmer', 'strings', 'mist', 'choir', 'warm', 'glass', 'dark'].find((k) => !used.has(k as SndPad)) as SndPad | undefined;
-  const keys: (keyof Settings)[] = [padKey(L, 'Sound'), padKey(L, ''), padKey(L, 'Tone'), padKey(L, 'Oct'), 'sndPadLayers'];
-  Object.assign(settings, { [padKey(L, 'Sound')]: pick ?? settings[padKey(L, 'Sound')], [padKey(L, '')]: 0.7, [padKey(L, 'Tone')]: 0, [padKey(L, 'Oct')]: 'mid', sndPadLayers: n + 1 });
+  const pick = ['shimmer', 'choir', 'strings', 'mist', 'warm', 'glass', 'dark'].find((k) => !used.has(k as SndPad)) as SndPad | undefined;
+  const S = settings as unknown as Record<string, unknown>;
+  const D = DEFAULTS as unknown as Record<string, unknown>;
+  const keys: (keyof Settings)[] = ['sndPadLayers'];
+  for (const s of PAD_PARTS) {
+    const k = padKey(L, s);
+    S[k] = s === 'Sound' ? pick ?? D[k] : D[k];
+    keys.push(k);
+  }
+  settings.sndPadLayers = n + 1;
   changed(new Set(keys));
   tlHold(keys);
   refresh();
@@ -19929,7 +19955,7 @@ function removePadLayer(L: PadLayerN) {
   const keys: (keyof Settings)[] = ['sndPadLayers'];
   const S = settings as unknown as Record<string, unknown>;
   for (let i = PAD_LAYER_N.indexOf(L); i < n - 1; i++)
-    for (const s of ['Sound', '', 'Tone', 'Oct'] as const) {
+    for (const s of PAD_PARTS) {
       S[padKey(PAD_LAYER_N[i], s)] = S[padKey(PAD_LAYER_N[i + 1], s)];
       keys.push(padKey(PAD_LAYER_N[i], s));
     }
@@ -21900,7 +21926,7 @@ function sndFingers() {
 function padLayersOf(S: Settings): PadLayerParams[] {
   return PAD_LAYER_N.slice(0, Math.max(0, Math.min(3, Math.round(S.sndPadLayers)))).map((n) => {
     const oc = S[padKey(n, 'Oct')];
-    return { sound: S[padKey(n, 'Sound')], level: S[padKey(n, '')], tone: S[padKey(n, 'Tone')], oct: oc === 'low' ? -1 : oc === 'high' ? 1 : 0 };
+    return { sound: S[padKey(n, 'Sound')], level: S[padKey(n, '')], tone: S[padKey(n, 'Tone')], oct: oc === 'low' ? -1 : oc === 'high' ? 1 : 0, hold: S[padKey(n, 'Hold')], width: S[padKey(n, 'Width')], breath: S[padKey(n, 'Breath')], glide: S[padKey(n, 'Glide')], pump: S[padKey(n, 'Pump')], chop: S[padKey(n, 'Chop')], chopDepth: S[padKey(n, 'ChopDepth')] };
   });
 }
 function sndParams(): SoundParams {
@@ -21925,7 +21951,7 @@ function sndParams(): SoundParams {
   return { vol: sndMute ? 0 : S.sndVol, scale: S.sndScale, root: sndRoot(), timbre: S.sndTimbre, prog: S.sndProg, tempo: S.sndTempo, strings: S.sndStrings, stringCount: S.sndStringCount, stringOct: S.sndStringOct, seqOct: S.sndSeqOct, octave: S.sndOctave, range: S.sndRange, pad: S.sndDrone, seq: S.sndSeq, accents: S.sndAccents, accScene: S.sndAccScene, accShape: S.sndAccShape, accBirth: S.sndAccBirth, accBurst: S.sndAccBurst, accVoice: S.sndAccVoice, hits: S.sndHits, hitSound: S.sndHitSound, hitFrom: S.sndHitFrom, seqSound: S.sndSeqSound, seqRate: Number(S.sndSeqRate), seqNotes: S.sndSeqNotes, seqSens: S.sndSeqSens, seqStyle: S.sndSeqStyle, seqVary: S.sndSeqVary, seqTick: S.sndSeqTickSound === 'off' ? 'soft' : S.sndSeqTickSound, tick: tickLevelNow(), tickPattern: S.sndTickPattern, tickMove: S.sndTickMove, grainSound: S.sndGrainSound, grainFrom: S.sndGrainFrom, grainGrid: S.sndGrainGrid, grainRate: S.sndGrainRate, grainLen: S.sndGrainLen, grain: S.sndGrain, scan: S.sndScan, scanSecs: S.sndScanSecs, scanDir: S.sndScanDir, scanSound: S.sndScanSound, scanNotes: S.sndScanNotes, touch: S.sndTouch, touchSound: S.sndTouchSound, touchMode: S.sndTouchMode, touchGlide: S.sndTouchGlide, touchVib: S.sndTouchVib, touchAxis: S.sndTouchAxis, touchOctave: S.sndTouchOct, reverb: S.sndReverb, music: S.sndMusic,
     progList: sndProgList(S.sndProgText), chordMove: S.sndChordMove, chordBars: S.sndChordBars,
     length: S.sndLength, dyn: S.sndDyn, bend: S.sndBend, swing: liveG ? liveG.swing : S.sndSwing, arp: S.sndArp,
-    echo: S.sndEcho, sweep: S.sndSweep, field: S.sndField, chorus: S.sndChorus, depth: S.sndDepth, bass: S.sndBass, bassSound: S.sndBassSound, bassTone: S.sndBassTone, bassShape: [S.sndBassSnap, S.sndBassRes, S.sndBassGrit, S.sndBassDecay, S.sndBassWidth], bassMove: S.sndBassMove, bassPattern: S.sndBassPattern, bassWalk: S.sndBassWalk, bassOct: S.sndBassOct === 'sub' ? -1 : S.sndBassOct === 'mid' ? 1 : 0, bassGlide: S.sndBassGlide, bassLen: S.sndBassLen, bassGhost: S.sndBassGhost, drums: S.sndDrums, kit: S.sndKit, genre: S.sndGenre, beat: S.sndBeat, vary: S.sndVary, fills: S.sndFills, follow: S.sndFollow, beatChange: S.sndBeatChange, padSound: S.sndPadSound, padPump: S.sndPadPump, padTone: S.sndPadTone, padWidth: S.sndPadWidth, padBreath: S.sndPadBreath, padGlide: S.sndPadGlide, padHold: S.sndPadHold, padOct: S.sndPadOct === 'low' ? -1 : S.sndPadOct === 'high' ? 1 : 0, padLayers: padLayersOf(S), attack: S.sndAttack, bright: S.sndBright, drive: S.sndDrive, lofi: S.sndLofi, lofiMode: S.sndLofiMode, ping: S.sndPing, phaser: S.sndPhaser, trem: S.sndTrem, tremMode: S.sndTremMode, shimmer: S.sndShimmer, glue: S.sndGlue, lowEnd: S.sndLowEnd, kickPunch: S.sndKickPunch, kitShape: [S.sndKickTune, S.sndKickLen, S.sndSnareTune, S.sndSnap, S.sndHats, S.sndRoom], crunch: S.sndCrunch, sub: S.sndSub, tape: S.sndTape, groove: liveG, grooveTight: S.sndGrooveTight, grooveDyn: S.sndGrooveDyn, grid: S.sndGrid, polish: S.sndPolishAmt, verb: S.sndVerb, unison: S.sndUnisonAmt, wave: S.sndWaveAmt, human: S.sndHumanAmt, engine: S.sndEngine };
+    echo: S.sndEcho, sweep: S.sndSweep, field: S.sndField, chorus: S.sndChorus, depth: S.sndDepth, bass: S.sndBass, bassSound: S.sndBassSound, bassTone: S.sndBassTone, bassShape: [S.sndBassSnap, S.sndBassRes, S.sndBassGrit, S.sndBassDecay, S.sndBassWidth], bassMove: S.sndBassMove, bassPattern: S.sndBassPattern, bassWalk: S.sndBassWalk, bassOct: S.sndBassOct === 'sub' ? -1 : S.sndBassOct === 'mid' ? 1 : 0, bassGlide: S.sndBassGlide, bassLen: S.sndBassLen, bassGhost: S.sndBassGhost, drums: S.sndDrums, kit: S.sndKit, genre: S.sndGenre, beat: S.sndBeat, vary: S.sndVary, fills: S.sndFills, follow: S.sndFollow, beatChange: S.sndBeatChange, padSound: S.sndPadSound, padPump: S.sndPadPump, padTone: S.sndPadTone, padWidth: S.sndPadWidth, padBreath: S.sndPadBreath, padGlide: S.sndPadGlide, padHold: S.sndPadHold, padOct: S.sndPadOct === 'low' ? -1 : S.sndPadOct === 'high' ? 1 : 0, padLevel: S.sndPadLevel, padChop: S.sndPadChop, padChopDepth: S.sndPadChopDepth, padLayers: padLayersOf(S), attack: S.sndAttack, bright: S.sndBright, drive: S.sndDrive, lofi: S.sndLofi, lofiMode: S.sndLofiMode, ping: S.sndPing, phaser: S.sndPhaser, trem: S.sndTrem, tremMode: S.sndTremMode, shimmer: S.sndShimmer, glue: S.sndGlue, lowEnd: S.sndLowEnd, kickPunch: S.sndKickPunch, kitShape: [S.sndKickTune, S.sndKickLen, S.sndSnareTune, S.sndSnap, S.sndHats, S.sndRoom], crunch: S.sndCrunch, sub: S.sndSub, tape: S.sndTape, groove: liveG, grooveTight: S.sndGrooveTight, grooveDyn: S.sndGrooveDyn, grid: S.sndGrid, polish: S.sndPolishAmt, verb: S.sndVerb, unison: S.sndUnisonAmt, wave: S.sndWaveAmt, human: S.sndHumanAmt, engine: S.sndEngine };
 }
 // Your chords: "1 5 6 4" (or 1-5-6-4, I V vi IV) to scale degrees from 0.
 const ROMAN: Record<string, number> = { i: 1, ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7 };
@@ -22220,7 +22246,8 @@ function soundTick(dt: number) {
     if (L.note) songNow[L.notePc] += 1;
   }
   const P = sndParams();
-  const sig = Object.values(P).join();
+  // Lists of settings (the pad layers) spelled out, or a change inside one would go unnoticed.
+  const sig = Object.values(P).map((v) => (Array.isArray(v) && v.some((x) => x && typeof x === 'object') ? JSON.stringify(v) : v)).join();
   if (sig !== sndSig) {
     sndSig = sig;
     snd.set(P);
