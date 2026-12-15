@@ -214,7 +214,7 @@ export const TIPS: Record<string, string> = {
   spaceDist: 'How far apart particles try to stay.',
   obstacles: 'Something particles flow around: circles, a word, your silhouette or your head.',
   obsBodyFace: 'Opens your face in the silhouette: particles flow in round your eyes, brows, nose and lips, which follow your expressions.',
-  obsHeadParts: 'Whole head: one shape the particles part round. Face features: your eyes, brows, nose and lips, which move with your expressions: raise your brows or open your mouth and the shapes follow.',
+  obsHeadParts: 'Whole head: one shape the particles part round. Face features: your eyes, brows, nose and lips, which move with your expressions: raise your brows or open your mouth and the shapes follow. Head and face: the whole head with your face in it.',
   obsHead: 'How big your head obstacle is, from just the face to the whole head with room round it.',
   obsHeadFollow: 'How tightly the obstacle follows your head: low glides behind, high snaps to every move.',
   camRate: 'How often the camera picture is read. Lower is lighter on the device.',
