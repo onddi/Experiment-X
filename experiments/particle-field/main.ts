@@ -778,11 +778,16 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
     g.save();
     g.translate(toSx(0), toSy(0));
     g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
-    g.drawImage(bodyMask(String(g.fillStyle)), 0, 0);
+    if (!bodyFaceOn() || !headPts.length) {
+      g.drawImage(bodyMask(String(g.fillStyle)), 0, 0);
+      g.restore();
+      return;
+    }
     g.restore();
+    g.drawImage(bodyWithFace(String(g.fillStyle)), 0, 0, w, h);
   } else if (S.obstacles === 'head') {
     // Your head (or its features) from face tracking, where the camera shows you on screen.
-    for (const p of headPts) traceHead(g, p);
+    for (const p of headPts) traceHead(g, p, settings.obsHeadParts, settings.obsHead);
   }
 }
 
@@ -790,7 +795,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'body' ? bodyFrame : S.obstacles === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}` : 0, obFontGen].join('|');
+  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'body' ? `${bodyFrame}:${bodyFaceOn() ? headFrame : -1}` : S.obstacles === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}` : 0, obFontGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -938,10 +943,9 @@ function obTile(kind: 'stripes' | 'dots', g: CanvasRenderingContext2D): CanvasPa
   return g.createPattern(t, 'repeat');
 }
 function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], colour: Settings['obsColour']): HTMLCanvasElement | null {
-  const S = settings;
   const tint = OB_TINTS[colour];
   const col = tint ?? (colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : (colour === 'dark') !== light ? '#000' : '#fff');
-  const key = [obKey, id, style, col, w, h, S.obstacles === 'body' ? bodyFrame : S.obstacles === 'head' ? headFrame : 0].join('|');
+  const key = [obKey, id, style, col, w, h].join('|');
   const had = obSprites.get(id);
   if (had && had.key === key) return had.c;
   const keep = (c: HTMLCanvasElement) => (obSprites.set(id, { key, c }), c);
@@ -3047,14 +3051,16 @@ const macro = { speed: 1, flow: 1, flowMin: 0, jitter: 1, jitterAdd: 0, friction
 let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
-const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || linkNeed.face;
+const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || linkNeed.face;
 const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands;
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
 const bodyObs = () => settings.obstacles === 'body';
 const headObs = () => settings.obstacles === 'head';
+// The silhouette with your face in it: the face open, its features as obstacles.
+const bodyFaceOn = () => bodyObs() && settings.obsBodyFace;
 const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
 // Which keys can turn the camera or a tracker on or off.
-const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'maskFx', 'gaze', 'voice', 'links'];
+const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'obsBodyFace', 'maskFx', 'gaze', 'voice', 'links'];
 
 function grabCamera() {
   if (!cam.ready) return;
@@ -4090,6 +4096,32 @@ function bodyMask(colour: string) {
   return e.c;
 }
 
+// The silhouette with the face cut out of it and the features drawn in, in
+// screen pixels; redrawn when the cut-out or the face moves.
+const bodyFace = { key: '', c: document.createElement('canvas') };
+function bodyWithFace(colour: string) {
+  const key = [colour, bodyFrame, headFrame, w, h].join('|');
+  const c = bodyFace.c;
+  if (bodyFace.key === key) return c;
+  bodyFace.key = key;
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d')!;
+  const m = cam.body!;
+  g.save();
+  g.translate(toSx(0), toSy(0));
+  g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+  g.drawImage(bodyMask(colour), 0, 0);
+  g.restore();
+  g.fillStyle = colour;
+  // The face a little inside its outline, so a rim of the silhouette stays round it.
+  g.globalCompositeOperation = 'destination-out';
+  for (const p of headPts) traceHead(g, p, 'face', 0.94);
+  g.globalCompositeOperation = 'source-over';
+  for (const p of headPts) traceHead(g, p, 'features', 1);
+  return c;
+}
+
 // Head obstacle: from face tracking, every landmark in screen pixels, eased
 // toward each new detection. Drawn as the whole head (the face outline grown
 // up over the skull) or as the face's features, which move with expressions.
@@ -4141,8 +4173,7 @@ function headTick(now: number) {
   headPts = next;
 }
 // One face as obstacle shapes, in the colour g is set to.
-function traceHead(g: CanvasRenderingContext2D, p: Float32Array) {
-  const grow = settings.obsHead;
+function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' | 'features' | 'face', grow: number) {
   // Up the face: chin (152) to the top of the forehead (10).
   const tx = p[20], ty = p[21], bx = p[304], by = p[305];
   const len = Math.hypot(tx - bx, ty - by) || 1;
@@ -4173,9 +4204,10 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array) {
       g.lineTo(P[N - 1][0], P[N - 1][1]);
     }
   };
-  if (settings.obsHeadParts === 'head') {
+  if (parts !== 'features') {
+    // The whole head, or just the face outline (to cut out of the silhouette).
     g.beginPath();
-    curve(FACE_OVAL, true, true);
+    curve(FACE_OVAL, true, parts === 'head');
     g.fill();
     return;
   }
@@ -4472,7 +4504,7 @@ function cameraTick(now: number) {
   if (!handsTracked()) cam.hands = [];
   if (!poseTracked()) cam.poses = [];
   updateCamMap();
-  if (headObs()) headTick(now);
+  if (headObs() || bodyFaceOn()) headTick(now);
   else if (headPts.length) (headPts = []), headFrame++;
   if (isCam() && faceMode()) faceHomes();
   if (isCam() && skelMode()) skelHomes();
@@ -11888,15 +11920,16 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'flockRange', label: 'Sees as far as', min: 15, max: 100, step: 1, format: (v) => `${v}px`, show: () => settings.flock > 0 },
   { kind: 'range', key: 'spaceDist', label: 'Spacing', min: 4, max: 40, step: 1, format: (v) => `${v}px`, show: () => settings.space > 0 },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsHeadParts', 'obsHead', 'obsHeadFollow'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsBodyFace', 'obsHeadParts', 'obsHead', 'obsHeadFollow'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
     summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : settings.obstacles === 'head' ? (settings.obsHeadParts === 'features' ? 'your face' : 'your head') : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)']] },
   { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features']], show: headObs },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: headObs },
-  { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: headObs },
+  { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => headObs() || bodyFaceOn() },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
   { kind: 'range', key: 'camRate', label: 'Silhouette updates per second', min: 1, max: 15, step: 1, show: bodyObs },
+  { kind: 'toggle', key: 'obsBodyFace', label: 'Your face in it', show: bodyObs },
   { kind: 'toggle', key: 'obsPlace', label: 'Tap adds or removes circles, drag moves them', show: () => settings.obstacles === 'circles' },
   { kind: 'range', key: 'obsRadius', label: 'Circle size', min: 15, max: 220, step: 5, format: (v) => `${v}px`, show: () => settings.obstacles === 'circles' },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => settings.obstacles === 'text' },
@@ -12365,6 +12398,7 @@ const CONTROLS: Control[] = [
   { kind: 'section', id: 'mirror', label: 'Silhouette & mirror world', tab: 'camera', about: 'Particles flow round you, or the left half is reflected.',
     summary: () => [settings.obstacles === 'body' ? 'silhouette' : settings.obstacles === 'head' ? 'head' : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'buttons', buttons: [['Particles flow round your silhouette', () => set('obstacles', settings.obstacles === 'body' ? 'none' : 'body')]], active: () => settings.obstacles === 'body' },
+  { kind: 'toggle', key: 'obsBodyFace', label: 'Your face in it', show: bodyObs },
   { kind: 'buttons', buttons: [['Particles flow round your head', () => set('obstacles', settings.obstacles === 'head' ? 'none' : 'head')]], active: () => settings.obstacles === 'head' },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
   { kind: 'note', text: 'The silhouette and head are obstacles: Push, Follow and how often the silhouette updates are in Obstacles on the Motion tab.' },
@@ -20652,7 +20686,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsHeadParts', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsBodyFace', 'obsHeadParts', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }

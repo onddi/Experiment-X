@@ -404,6 +404,7 @@ export interface Settings {
   placeWell: PlaceWell;
   showWells: boolean;
   obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body' | 'head';
+  obsBodyFace: boolean; // the silhouette with your face (eyes, brows, nose, lips) in it
   obsHeadParts: 'head' | 'features'; // the whole head, or eyes, brows, nose and lips
   obsHead: number; // head obstacle size, × the face outline
   obsHeadFollow: number; // 0 … 1, how tightly it follows your head
@@ -1169,6 +1170,7 @@ export const DEFAULTS: Settings = {
   obsSpin: 0,
   obsDrift: 0,
   obsInside: false,
+  obsBodyFace: false,
   obsHeadParts: 'head',
   obsHead: 1.2,
   obsHeadFollow: 0.6,
