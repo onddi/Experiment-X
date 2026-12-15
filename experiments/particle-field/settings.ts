@@ -403,7 +403,9 @@ export interface Settings {
   wellRange: number;
   placeWell: PlaceWell;
   showWells: boolean;
-  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body';
+  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body' | 'head';
+  obsHead: number; // head obstacle size, × the face outline
+  obsHeadFollow: number; // 0 … 1, how tightly it follows your head
   obsIcon: string;
   obsX: number;
   obsY: number;
@@ -1166,6 +1168,8 @@ export const DEFAULTS: Settings = {
   obsSpin: 0,
   obsDrift: 0,
   obsInside: false,
+  obsHead: 1.2,
+  obsHeadFollow: 0.6,
   topScene: '',
   topOpacity: 1,
   topBlend: 'normal',
