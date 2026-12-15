@@ -780,6 +780,21 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
     g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
     g.drawImage(bodyMask(String(g.fillStyle)), 0, 0);
     g.restore();
+  } else if (S.obstacles === 'head') {
+    // Your head from face tracking, where the camera shows you on screen.
+    g.beginPath();
+    for (const p of headPts) {
+      const N = p.length / 2;
+      // A smooth closed curve through the midpoints, the points as handles.
+      g.moveTo((p[0] + p[2]) / 2, (p[1] + p[3]) / 2);
+      for (let k = 1; k <= N; k++) {
+        const a = k % N;
+        const b = (k + 1) % N;
+        g.quadraticCurveTo(p[a * 2], p[a * 2 + 1], (p[a * 2] + p[b * 2]) / 2, (p[a * 2 + 1] + p[b * 2 + 1]) / 2);
+      }
+      g.closePath();
+    }
+    g.fill();
   }
 }
 
@@ -787,7 +802,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'body' ? bodyFrame : 0, obFontGen].join('|');
+  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'body' ? bodyFrame : S.obstacles === 'head' ? headFrame : 0, obFontGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -938,7 +953,7 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
   const S = settings;
   const tint = OB_TINTS[colour];
   const col = tint ?? (colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : (colour === 'dark') !== light ? '#000' : '#fff');
-  const key = [obKey, id, style, col, w, h, S.obstacles === 'body' ? bodyFrame : 0].join('|');
+  const key = [obKey, id, style, col, w, h, S.obstacles === 'body' ? bodyFrame : S.obstacles === 'head' ? headFrame : 0].join('|');
   const had = obSprites.get(id);
   if (had && had.key === key) return had.c;
   const keep = (c: HTMLCanvasElement) => (obSprites.set(id, { key, c }), c);
@@ -3044,11 +3059,12 @@ const macro = { speed: 1, flow: 1, flowMin: 0, jitter: 1, jitterAdd: 0, friction
 let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
-const faceTracked = () => (isCam() && faceMode()) || faceExtras() || linkNeed.face;
+const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || linkNeed.face;
 const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands;
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
 const bodyObs = () => settings.obstacles === 'body';
-const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
+const headObs = () => settings.obstacles === 'head';
+const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
 // Which keys can turn the camera or a tracker on or off.
 const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'maskFx', 'gaze', 'voice', 'links'];
 
@@ -4086,6 +4102,61 @@ function bodyMask(colour: string) {
   return e.c;
 }
 
+// Head obstacle: the face outline from face tracking, grown up over the skull
+// and out by Head size, in screen pixels, eased toward each new detection.
+// The outline's landmarks in order round the face, from the top of the forehead.
+const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+let headPts: Float32Array[] = [];
+let headFrame = 0;
+let headAt = 0;
+function headTick(now: number) {
+  const faces = cam.faces;
+  if (!faces.length || !cam.ready) {
+    if (headPts.length) (headPts = []), headFrame++;
+    return;
+  }
+  // The distance grid rebuilds with each move: at most 30 times a second.
+  if (now - headAt < 33) return;
+  const dt = Math.min(0.1, (now - headAt) / 1000);
+  headAt = now;
+  const grow = settings.obsHead;
+  // Follow: how much of the way to the new place it gets in a 30th of a second.
+  const ease = headPts.length === faces.length ? 1 - Math.pow(1 - (0.15 + settings.obsHeadFollow * 0.85), dt * 30) : 1;
+  const N = FACE_OVAL.length;
+  const next: Float32Array[] = [];
+  let moved = 0;
+  faces.forEach((f, slot) => {
+    if (f.x.length <= 454) return;
+    // Up the face: chin (152) to the top of the forehead (10), on screen.
+    const tx = toSx(f.x[10]), ty = toSy(f.y[10]);
+    const bx = toSx(f.x[152]), by = toSy(f.y[152]);
+    let ux = tx - bx, uy = ty - by;
+    const len = Math.hypot(ux, uy) || 1;
+    ux /= len;
+    uy /= len;
+    const cx = (tx + bx) / 2, cy = (ty + by) / 2;
+    const prev = headPts[slot];
+    const out = prev && prev.length === N * 2 && ease < 1 ? prev : new Float32Array(N * 2);
+    for (let k = 0; k < N; k++) {
+      const q = FACE_OVAL[k];
+      let dx = toSx(f.x[q]) - cx;
+      let dy = toSy(f.y[q]) - cy;
+      // The skull: the upper half rises above the hairline the outline stops at.
+      const up = dx * ux + dy * uy;
+      if (up > 0) (dx += ux * up * 0.45), (dy += uy * up * 0.45);
+      const x = cx + dx * grow;
+      const y = cy + dy * grow;
+      const ox = out[k * 2], oy = out[k * 2 + 1];
+      out[k * 2] = ox + (x - ox) * ease;
+      out[k * 2 + 1] = oy + (y - oy) * ease;
+      moved = Math.max(moved, Math.abs(out[k * 2] - ox), Math.abs(out[k * 2 + 1] - oy));
+    }
+    next.push(out);
+  });
+  if (next.length !== headPts.length || moved > 0.75) headFrame++;
+  headPts = next;
+}
+
 // Mirror world: the left half, mirrored onto the right in other colours.
 const mBuf = document.createElement('canvas');
 const mCtx = mBuf.getContext('2d')!;
@@ -4356,6 +4427,8 @@ function cameraTick(now: number) {
   if (!handsTracked()) cam.hands = [];
   if (!poseTracked()) cam.poses = [];
   updateCamMap();
+  if (headObs()) headTick(now);
+  else if (headPts.length) (headPts = []), headFrame++;
   if (isCam() && faceMode()) faceHomes();
   if (isCam() && skelMode()) skelHomes();
   if (faceOn) faceExpressions();
@@ -11774,10 +11847,12 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'flockRange', label: 'Sees as far as', min: 15, max: 100, step: 1, format: (v) => `${v}px`, show: () => settings.flock > 0 },
   { kind: 'range', key: 'spaceDist', label: 'Spacing', min: 4, max: 40, step: 1, format: (v) => `${v}px`, show: () => settings.space > 0 },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsHead', 'obsHeadFollow'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
-    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
-  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)']] },
+    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : settings.obstacles === 'head' ? 'your head' : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
+  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)']] },
+  { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: headObs },
+  { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: headObs },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
   { kind: 'range', key: 'camRate', label: 'Silhouette updates per second', min: 1, max: 15, step: 1, show: bodyObs },
   { kind: 'toggle', key: 'obsPlace', label: 'Tap adds or removes circles, drag moves them', show: () => settings.obstacles === 'circles' },
@@ -12256,10 +12331,11 @@ const CONTROLS: Control[] = [
 
   { kind: 'heading', label: 'Your body', tab: 'camera' },
   { kind: 'section', id: 'mirror', label: 'Silhouette & mirror world', tab: 'camera', about: 'Particles flow round you, or the left half is reflected.',
-    summary: () => [settings.obstacles === 'body' ? 'silhouette' : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
+    summary: () => [settings.obstacles === 'body' ? 'silhouette' : settings.obstacles === 'head' ? 'head' : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'buttons', buttons: [['Particles flow round your silhouette', () => set('obstacles', settings.obstacles === 'body' ? 'none' : 'body')]], active: () => settings.obstacles === 'body' },
+  { kind: 'buttons', buttons: [['Particles flow round your head', () => set('obstacles', settings.obstacles === 'head' ? 'none' : 'head')]], active: () => settings.obstacles === 'head' },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
-  { kind: 'note', text: 'The silhouette is an obstacle: Push and how often it updates are in Obstacles on the Motion tab.' },
+  { kind: 'note', text: 'The silhouette and head are obstacles: Push, Follow and how often the silhouette updates are in Obstacles on the Motion tab.' },
 
   { kind: 'section', id: 'actions', label: 'Actions', fixed: true },
   {
@@ -20601,7 +20677,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
@@ -20612,7 +20688,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     folds.push([1, wrap, det]);
     refreshers.push(() => {
       const o = settings.obstacles;
-      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'body' ? 'Your silhouette' : 'off';
+      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'body' ? 'Your silhouette' : o === 'head' ? 'Your head' : 'off';
     });
     wrap.append(row, det);
     list.append(wrap);
@@ -22366,7 +22442,7 @@ const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, f
 const REMIX_KEY = 'particle-field:remix';
 let remixCardList: RemixCard[] | null = null;
 // Scenes usable as donors: not ones that need your camera, a drawing or an image.
-const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && p.obstacles !== 'body' && !p.camHands && !p.poseOn;
+const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && p.obstacles !== 'body' && p.obstacles !== 'head' && !p.camHands && !p.poseOn;
 function remixCards(): RemixCard[] {
   if (remixCardList) return remixCardList;
   const cards: RemixCard[] = [];
@@ -22474,7 +22550,7 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
         if (Math.random() < (lead ? (wild ? 0.6 : 0.4) : wild ? 0.25 : 0.12)) {
           let opts = c.options.map(([o]) => o);
           if (c.key === 'shape') opts = opts.filter((o) => !['image', 'drawing', 'camera', 'none'].includes(o));
-          if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'body');
+          if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'body' && o !== 'head');
           if (opts.length) patch[k] = pickFresh(opts, (o) => `${k}=${o}`, seen);
         }
         used.push(`${k}=${patch[k]}`);
@@ -22602,7 +22678,7 @@ function shuffle(again?: unknown) {
       S[k] = D[k];
       keys.add(k as keyof Settings);
     }
-    if (settings.obstacles === 'body' && !('obstacles' in patch) && !locked.has('obstacles')) {
+    if ((settings.obstacles === 'body' || settings.obstacles === 'head') && !('obstacles' in patch) && !locked.has('obstacles')) {
       settings.obstacles = 'none';
       keys.add('obstacles');
     }
