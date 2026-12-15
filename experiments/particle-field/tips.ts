@@ -213,6 +213,7 @@ export const TIPS: Record<string, string> = {
   flockRange: 'How far each one looks for neighbours.',
   spaceDist: 'How far apart particles try to stay.',
   obstacles: 'Something particles flow around: circles, a word, your silhouette or your head.',
+  obsHeadParts: 'Whole head: one shape the particles part round. Face features: your eyes, brows, nose and lips, which move with your expressions: raise your brows or open your mouth and the shapes follow.',
   obsHead: 'How big your head obstacle is, from just the face to the whole head with room round it.',
   obsHeadFollow: 'How tightly the obstacle follows your head: low glides behind, high snaps to every move.',
   camRate: 'How often the camera picture is read. Lower is lighter on the device.',
