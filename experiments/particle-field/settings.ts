@@ -227,6 +227,21 @@ export interface Settings {
   sndPadGlide: number;
   sndPadHold: boolean;
   sndPadOct: 'low' | 'mid' | 'high';
+  /** Pads layered on top of the first (0 … 3): Pad 2, 3 and 4. */
+  sndPadLayers: number;
+  /** Each layer's level, relative to the first pad (the Pad level moves them all). */
+  sndPad2: number;
+  sndPad2Sound: import('./sound.ts').PadSound;
+  sndPad2Tone: number;
+  sndPad2Oct: 'low' | 'mid' | 'high';
+  sndPad3: number;
+  sndPad3Sound: import('./sound.ts').PadSound;
+  sndPad3Tone: number;
+  sndPad3Oct: 'low' | 'mid' | 'high';
+  sndPad4: number;
+  sndPad4Sound: import('./sound.ts').PadSound;
+  sndPad4Tone: number;
+  sndPad4Oct: 'low' | 'mid' | 'high';
   sndBassTone: number;
   /** Bass shape, each -1 … 1 (0: the sound as it comes). */
   sndBassSnap: number;
@@ -954,6 +969,19 @@ export const DEFAULTS: Settings = {
   sndPadGlide: 0.5,
   sndPadHold: false,
   sndPadOct: 'mid',
+  sndPadLayers: 0,
+  sndPad2: 0.7,
+  sndPad2Sound: 'shimmer',
+  sndPad2Tone: 0,
+  sndPad2Oct: 'mid',
+  sndPad3: 0.6,
+  sndPad3Sound: 'strings',
+  sndPad3Tone: 0,
+  sndPad3Oct: 'mid',
+  sndPad4: 0.5,
+  sndPad4Sound: 'mist',
+  sndPad4Tone: 0,
+  sndPad4Oct: 'mid',
   sndBassTone: 0,
   sndBassSnap: 0,
   sndBassRes: 0,
