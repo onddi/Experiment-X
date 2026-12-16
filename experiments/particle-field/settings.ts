@@ -755,6 +755,19 @@ export interface Settings {
   maskMode: 'off' | 'inside' | 'outside';
   maskShape: 'word' | 'scene' | 'circle' | 'heart' | 'band' | 'body' | 'image';
   maskText: string;
+  /** The mask word's look: font, size, thickness, slant, letter spacing and outline. */
+  maskFont: FontId;
+  maskSize: number;
+  maskWeight: number;
+  maskSlant: number;
+  maskSpacing: number;
+  maskOutline: number;
+  maskCase: 'typed' | 'upper' | 'lower';
+  maskLines: 'one' | 'stack';
+  maskX: number;
+  maskY: number;
+  maskAngle: number;
+  maskSoft: number;
   /** Music moves the light: the kick burns the highlights, the melody moves the light, the bass raises the shine. */
   audioBurn: number;
   audioLight: number;
@@ -1569,6 +1582,18 @@ export const DEFAULTS: Settings = {
   maskMode: 'off',
   maskShape: 'word',
   maskText: 'LIGHT',
+  maskFont: 'bold',
+  maskSize: 1,
+  maskWeight: 0,
+  maskSlant: 0,
+  maskSpacing: 0,
+  maskOutline: 0,
+  maskCase: 'typed',
+  maskLines: 'one',
+  maskX: 0,
+  maskY: 0,
+  maskAngle: 0,
+  maskSoft: 0.2,
   audioBurn: 0,
   audioLight: 0,
   audioShine: 0,
