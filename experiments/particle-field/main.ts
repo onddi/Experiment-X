@@ -4821,6 +4821,8 @@ const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx(
 const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
 const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal'], ['kintsugi', 'Kintsugi'], ['glass', 'Stained glass'], ['engrave', 'Engraving'], ['wood', 'Woodcarving'], ['stitch', 'Embroidery'], ['mosaic', 'Mosaic'], ['holo', 'Hologram'], ['glitch', 'Glitch'], ['type', 'Type'], ['moire', 'Op-art'], ['circuit', 'Circuit'], ['mirror', 'Broken mirror'], ['biolum', 'Bioluminescent'], ['xray', 'X-ray'], ['ink', 'Ink in water'], ['brush', 'Brushstrokes'], ['tribal', 'Tribal mask'], ['venetian', 'Venetian mask'], ['noh', 'Noh mask'], ['plague', 'Plague doctor'], ['kabuki', 'Kabuki paint'], ['aztec', 'Aztec mosaic'], ['gasmask', 'Gas mask'], ['calavera', 'Day of the Dead'], ['doll', 'Porcelain doll'], ['wireskull', 'Wireframe skull']];
 const YOU_PART_STYLES: [string, string][] = [['same', 'Same as style'], ...YOU_STYLES];
+// The body can also be just its outline, so the face and head stand out.
+const YOU_BODY_STYLES: [string, string][] = [['same', 'Same as style'], ['outline', 'Outline'], ...YOU_STYLES];
 const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Bubble'], ['egg', 'Hatching egg'], ['block', 'Cube'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice'], ['halo', 'Halo'], ['laurel', 'Laurel wreath'], ['circlet', 'Circlet'], ['veil', 'Veil'], ['visor', 'Visor'], ['plumes', 'Feather plumes'], ['shards', 'Floating shards'], ['ribbon', 'Ribbon'], ['stars', 'Constellation'], ['petals', 'Petals'], ['smoke', 'Smoke ring'], ['atom', 'Atom'], ['helm', 'Horned helm'], ['flowers', 'Flower crown'], ['phones', 'Headphones'], ['thornhalo', 'Thorn halo'], ['jelly', 'Jellyfish'], ['cloud', 'Rain cloud'], ['saturn', 'Saturn rings'], ['cranes', 'Paper cranes'], ['gears', 'Clockwork'], ['candles', 'Candle crown'], ['fireflies', 'Fireflies'], ['word', 'Orbiting word'], ['perk', 'Perky ears'], ['sun', 'Sunburst'], ['antennae', 'Antennae'], ['hair', 'Long hair'], ['mohawk', 'Mohawk'], ['braids', 'Topknot and braids'], ['beard', 'Beard'], ['collar', 'High collar'], ['scarf', 'Scarf'], ['ruff', 'Ruff'], ['pauldrons', 'Pauldrons'], ['mantle', 'Mantle'], ['wings', 'Small wings']];
 const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as style'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 // Avatars: CC0 characters from the 100Avatars set (opensourceavatars.com),
@@ -4975,7 +4977,7 @@ function youSync() {
     if (!fPlain && !fDrawn) S.obsFaceSkin = fs as Settings['obsFaceSkin'];
     if (S.obsYouShow === 'body') {
       // A mask or Your camera covers all of you (the styled figure); otherwise the silhouette.
-      const covered = bs !== 'plain' && !(YOU_DRAWN as readonly string[]).includes(bs) && bs !== 'shaded';
+      const covered = bs !== 'plain' && bs !== 'outline' && !(YOU_DRAWN as readonly string[]).includes(bs) && bs !== 'shaded';
       youAs = covered ? 'figure' : 'body';
       if (covered) S.obsFigure = bs as Settings['obsFigure'];
       S.obsBodyFace = L.has('face');
@@ -7690,6 +7692,29 @@ function withFace(colour: string, base: 'body' | 'head') {
     g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
     g.drawImage(bodyMask(colour), 0, 0);
     g.restore();
+    if (youBodyStyle() === 'outline' && !obGridPass) {
+      // Outline: only a line round you, a few pixels in from your edge.
+      const t = document.createElement('canvas');
+      t.width = c.width;
+      t.height = c.height;
+      const tg = t.getContext('2d')!;
+      tg.drawImage(c, 0, 0);
+      const px = Math.max(2, Math.min(w, h) * 0.004);
+      // Erode: what stays inside every shifted copy is the inside; take it away.
+      const inner = document.createElement('canvas');
+      inner.width = c.width;
+      inner.height = c.height;
+      const ig = inner.getContext('2d')!;
+      ig.drawImage(t, 0, 0);
+      ig.globalCompositeOperation = 'destination-in';
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        ig.drawImage(t, Math.cos(a) * px, Math.sin(a) * px);
+      }
+      g.globalCompositeOperation = 'destination-out';
+      g.drawImage(inner, 0, 0);
+      g.globalCompositeOperation = 'source-over';
+    }
   } else if (!(STYLE_FLOAT.includes(youFaceStyle()) && headShape() === 'face')) {
     // (A mask that stands on its own is worn with no head under it.)
     headPts.forEach((p, k) => traceHead(g, p, 'head', headGrow(), undefined, k));
@@ -17599,7 +17624,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: () => youOn() && !avatarOn() },
   { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
   { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
-  { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('body') },
+  { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_BODY_STYLES, show: () => youMixing() && youLayer('body') },
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
@@ -18097,7 +18122,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: () => youOn() && !avatarOn() },
   { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
   { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
-  { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('body') },
+  { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_BODY_STYLES, show: () => youMixing() && youLayer('body') },
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
