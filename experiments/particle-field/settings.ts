@@ -490,6 +490,7 @@ export interface Settings {
   showWells: boolean;
   obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'you' | 'body' | 'head' | 'figure'; // body, head and figure: older scenes, read as You
   obsYouShow: 'body' | 'head' | 'face'; // You (camera): your whole body, your head, or just your face's features
+  obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'alien' | 'hood' | 'horns' | 'ears' | 'crown' | 'spikes'; // You (camera), Head: the head's outline round your face
   obsYouHead: 'plain' | 'match' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark'; // You (camera), Head: what the head round your face is made of
   obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
   obsYouStyle: 'plain' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'shonen' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal'; // You (camera): how you're drawn
@@ -1394,6 +1395,7 @@ export const DEFAULTS: Settings = {
   obsHeadFollow: 0.6,
   obsYouShow: 'body',
   obsYouOpen: false,
+  obsYouHeadShape: 'face',
   obsYouHead: 'plain',
   obsYouStyle: 'plain',
   topScene: '',
