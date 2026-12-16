@@ -628,6 +628,8 @@ export function textNormal(u: number): [number, number, number] {
   return [textNrm[k], textNrm[k + 1], textNrm[k + 2]];
 }
 export const hasModel = (slot: string) => !!slots[slot]?.pts;
+/** An animated model's data for posing on the GPU (gpusim.ts modelSet). */
+export const modelGpu = (slot: string) => slots[slot]?.anim?.gpu ?? null;
 /** A model's animation clips (none for a still model). */
 export const modelClips = (slot = 'model') => slots[slot]?.anim?.clips ?? [];
 /** Pose a model's points: a clip (0-based) at t seconds, or its still pose for clip -1. */
