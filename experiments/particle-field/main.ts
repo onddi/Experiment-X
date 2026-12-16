@@ -1715,7 +1715,7 @@ function obTile(kind: 'stripes' | 'dots', g: CanvasRenderingContext2D): CanvasPa
 function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], colour: Settings['obsColour']): HTMLCanvasElement | null {
   const tint = OB_TINTS[colour];
   const col = tint ?? (colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : (colour === 'dark') !== light ? '#000' : '#fff');
-  const key = [obKey, id, style, col, w, h].join('|');
+  const key = [obKey, id, style, col, w, h, id === 1 ? settings.obsYouTint : 0].join('|');
   const had = obSprites.get(id);
   if (had && had.key === key) return had.c;
   const keep = (c: HTMLCanvasElement) => (obSprites.set(id, { key, c }), c);
@@ -1734,20 +1734,21 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
     mg.fillStyle = gr;
   } else mg.fillStyle = col;
   traceObstacles(mg, id);
-  // You (camera) in a material (Monk, Gold, Your camera…) keeps its own
-  // colours; a picked Colour tints it.
+  // You (camera) keeps a style's own colours; Tint pulls it toward the
+  // Colour (the scene's palette too), keeping its light and shade. A material
+  // (Monk, Gold, Your camera…) under a picked Colour is tinted by default.
   const tintAs = tint ?? (colour === 'scene' ? col : null);
-  // (The crafted and digital styles take the colour in themselves.)
-  if (id === 1 && youOn() && tintAs && !STYLE_IDS[settings.obsYouStyle] && !avatarOn()) {
+  const amt = id === 1 && youOn() ? (settings.obsYouTint > 0 ? settings.obsYouTint : tintAs && !STYLE_IDS[settings.obsYouStyle] && !avatarOn() ? 0.7 : 0) : 0;
+  if (amt > 0) {
     const t = mk();
     const tg = t.getContext('2d')!;
     tg.drawImage(m, 0, 0);
     tg.globalCompositeOperation = 'source-in';
-    tg.fillStyle = tintAs;
+    tg.fillStyle = tintAs ?? mg.fillStyle;
     tg.fillRect(0, 0, t.width, t.height);
     mg.save();
     mg.globalCompositeOperation = 'color';
-    mg.globalAlpha = 0.7;
+    mg.globalAlpha = amt;
     mg.drawImage(t, 0, 0);
     mg.restore();
   }
@@ -17227,7 +17228,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsHeadTrail'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsHeadTrail', 'obsYouTint'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
     summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['you', 'You (camera)']] },
@@ -17236,6 +17237,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
   { kind: 'buttons', buttons: [['Load a VRM or GLB…', () => avatarInput.click()]], show: () => avatarOn() && settings.obsYouAvatar === 'file' },
   { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: () => youOn() && !avatarOn() },
+  { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
   { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
   { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('body') },
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youLayer('head') },
@@ -17733,6 +17735,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
   { kind: 'buttons', buttons: [['Load a VRM or GLB…', () => avatarInput.click()]], show: () => avatarOn() && settings.obsYouAvatar === 'file' },
   { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: () => youOn() && !avatarOn() },
+  { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
   { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
   { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('body') },
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youLayer('head') },
@@ -26121,7 +26124,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsHeadTrail', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsHeadTrail', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
