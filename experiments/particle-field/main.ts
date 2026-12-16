@@ -1729,6 +1729,21 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
     mg.fillStyle = gr;
   } else mg.fillStyle = col;
   traceObstacles(mg, id);
+  // You (camera) in a material (Monk, Gold, Your camera…) keeps its own
+  // colours; a picked Colour tints it.
+  if (id === 1 && youOn() && tint) {
+    const t = mk();
+    const tg = t.getContext('2d')!;
+    tg.drawImage(m, 0, 0);
+    tg.globalCompositeOperation = 'source-in';
+    tg.fillStyle = tint;
+    tg.fillRect(0, 0, t.width, t.height);
+    mg.save();
+    mg.globalCompositeOperation = 'color';
+    mg.globalAlpha = 0.7;
+    mg.drawImage(t, 0, 0);
+    mg.restore();
+  }
   if (style === 'solid' || style === 'faint') return keep(m);
   // You (camera): the Look is for your outline, so it's built from your
   // shape with the face filled in; the face itself goes back on top, crisp.
