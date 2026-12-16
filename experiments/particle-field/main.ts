@@ -1662,7 +1662,7 @@ function drawObstacles(fade: number, light: boolean) {
   const pulse = S.obsPulse > 0 ? 1 - S.obsPulse * 0.75 + S.obsPulse * Math.min(1.6, (reacting() ? audio.levels.level : 0.3 + 0.3 * Math.sin(performance.now() / 400)) * 2.2) : 1;
   // Each obstacle in its own look, colour and strength.
   const R = S as unknown as Record<string, unknown>;
-  const looks: [1 | ObSlot, Settings['obsStyle'], Settings['obsColour'], number][] = [[1, S.obsStyle, S.obsColour, S.obsAlpha]];
+  const looks: [1 | ObSlot, Settings['obsStyle'], Settings['obsColour'], number][] = [[1, lookOf(S.obsStyle), S.obsColour, S.obsAlpha]];
   for (const n of OB_SLOTS) if (obSlot(n)) looks.push([n, R[obK(n, 'Style')] as Settings['obsStyle'], R[obK(n, 'Colour')] as Settings['obsColour'], Number(R[obK(n, 'Alpha')])]);
   for (const [id, style, colour, alpha] of looks) {
     // Revealed by flow and Dissolve: only the particles show you.
@@ -4813,6 +4813,17 @@ const AVATARS: [string, string, string][] = [['olivia', 'Olivia', 'https://arwea
 const AVATAR_OPTS: [string, string][] = [...AVATARS.map(([k, l]) => [k, l] as [string, string]), ['file', 'Your own model']];
 let avatarFile: { name: string; buf: ArrayBuffer } | null = null;
 const avatarOn = () => youOn() && settings.obsYouShow === 'avatar';
+// With a style (or an avatar) you already have a surface: Look only treats your
+// edge then. The fill looks (Glass, Stripes, Dots) are for Plain.
+const LOOK_EDGES = ['faint', 'solid', 'outline', 'glow', 'neon', 'shadow'];
+const OB1_LOOKS: [string, string][] = [...OB_LOOKS];
+const youStyled = () => youOn() && (settings.obsYouStyle !== 'plain' || settings.obsYouShow === 'avatar');
+const lookOf = (style: Settings['obsStyle']): Settings['obsStyle'] => (youStyled() && !LOOK_EDGES.includes(style) ? 'solid' : style);
+function lookSync() {
+  const want = youStyled() ? OB_LOOKS.filter(([k]) => LOOK_EDGES.includes(k)) : OB_LOOKS;
+  if (OB1_LOOKS.length !== want.length) OB1_LOOKS.splice(0, OB1_LOOKS.length, ...want);
+  settings.obsStyle = lookOf(settings.obsStyle);
+}
 function avatarWant() {
   if (!avatarOn()) return;
   const k = settings.obsYouAvatar;
@@ -4924,6 +4935,7 @@ function youSync() {
       S.obsHeadParts = S.obsYouShow === 'face' ? 'features' : face ? 'both' : 'head';
     }
   }
+  lookSync();
   headFrame++;
   if (migrated) {
     save();
@@ -17116,7 +17128,7 @@ const CONTROLS: Control[] = [
   { kind: 'buttons', buttons: [['Move it on the field', () => placeObstacle()]], show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
   { kind: 'range', key: 'obsSpin', label: 'Spin', min: -90, max: 90, step: 1, format: (v) => (v === 0 ? 'still' : `${v}°/s`), show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
   { kind: 'range', key: 'obsDrift', label: 'Drift', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'still' : pct(v)), show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
-  { kind: 'select', key: 'obsStyle', label: 'Look', options: OB_LOOKS, show: () => settings.obsShow },
+  { kind: 'select', key: 'obsStyle', label: 'Look', options: OB1_LOOKS, show: () => settings.obsShow },
   { kind: 'select', key: 'obsColour', label: 'Colour', options: OB_COLOURS, show: () => settings.obsShow },
   { kind: 'range', key: 'obsAlpha', label: 'Strength', min: 0.05, max: 1, step: 0.05, format: pct, show: () => settings.obsShow && !(settings.obsStyle === 'faint' && settings.obsColour === 'white') },
   { kind: 'toggle', key: 'obsInside', label: 'Keep particles inside the shapes' },
