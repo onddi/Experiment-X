@@ -509,7 +509,6 @@ export interface Settings {
   obsHead: number; // head obstacle size, × the face outline
   obsHeadFollow: number; // 0 … 1, how tightly it follows your head
   obsYouTint: number; // 0 … 1, You's style pulled toward the obstacle Colour
-  obsHeadTrail: number; // 0 … 8 echoes of the head shape lagging behind it
   obsIcon: string;
   obsX: number;
   obsY: number;
@@ -1400,7 +1399,6 @@ export const DEFAULTS: Settings = {
   obsFaceSkin: 'shaded',
   obsHead: 1.2,
   obsHeadFollow: 0.6,
-  obsHeadTrail: 0,
   obsYouTint: 0,
   obsYouShow: 'body',
   obsYouAvatar: 'olivia',

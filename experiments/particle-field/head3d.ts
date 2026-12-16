@@ -1,3 +1,4 @@
+import { STYLE_GLSL, styleUniforms, type StyleInputs } from './facestyles.ts';
 // 3D head shapes for You (camera), Show Head: each shape is a distance field
 // (skull, horns, a crown…) ray-marched on the GPU in the head's own frame, so
 // it turns and tilts with your head and is lit from the upper left.
@@ -27,6 +28,7 @@ export type HeadPaint = {
   vid?: [number, number, number, number]; // screen → video pixels: (P - [0,1]) / [2,3]
   glow: 0 | 1 | 2; // none, glowing light, glowing darkness
   word?: string; // for the orbiting word
+  style?: { id: number; inp: StyleInputs }; // painted in a shared style
 };
 export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'horns', 'ears', 'crown', 'spikes', 'shatter', 'melt', 'antlers', 'orbits', 'sliced', 'crystals', 'metal', 'thorns', 'lattice', 'halo', 'laurel', 'circlet', 'veil', 'visor', 'plumes', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom', 'helm', 'flowers', 'phones', 'thornhalo', 'jelly', 'cloud', 'saturn', 'cranes', 'gears', 'candles', 'fireflies', 'word', 'perk', 'sun', 'antennae', 'hair', 'mohawk', 'braids', 'beard', 'collar', 'scarf', 'ruff', 'pauldrons', 'mantle', 'wings'];
 // Shapes that move on their own, so they redraw as time passes.
@@ -40,16 +42,17 @@ const DEFS = HEAD_3D_SHAPES.map((s, i) => `#define S_${s.toUpperCase()} ${i + 1}
 
 const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
 const FS = DEFS + `precision highp float;
+${STYLE_GLSL}
+uniform int uStyle; // a shared style (facestyles.ts) painting the shape, 0 none
 uniform vec2 uOrig; uniform float uSide; uniform vec2 uRes;
 uniform vec3 uR, uU, uF; uniform vec2 uC; uniform float uL;
-uniform int uShape; uniform vec3 uCol; uniform int uFill; uniform int uGlow;
-uniform sampler2D uTex; uniform vec4 uVid; uniform vec2 uVidSize;
-uniform float uTime, uMove, uStill, uVoice, uFan, uSmile, uBrow;
+uniform int uShape; uniform int uFill; uniform int uGlow;
+uniform sampler2D uTex; uniform vec4 uCamMap; uniform vec2 uCamSize;
+uniform float uMove, uStill, uVoice, uFan;
 uniform vec3 uShL, uShR; uniform sampler2D uWord;
 uniform int uLayer; // -1 all, 0 what's behind your face, 1 what's in front of it
 const vec3 HC = vec3(0.0, 0.1, -0.4);
 float hash(float n){ return fract(sin(n * 127.1) * 43758.5453); }
-vec2 rot(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
 
 float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 float sdEll(vec3 p, vec3 r){ float k0 = length(p / r); float k1 = length(p / (r * r)); return k0 * (k0 - 1.0) / k1; }
@@ -964,7 +967,7 @@ void main(){
   float shine = 0.35;
   if (uShape == S_CRYSTALS || uShape == S_METAL || uShape == S_CIRCLET || uShape == S_SHARDS || uShape == S_GEARS || uShape == S_HELM || uShape == S_PAULDRONS || uShape == S_PHONES) shine = 0.9;
   if (uFill == 1) base = tri(p, n);
-  if (uFill == 2) base = texture2D(uTex, (P - uVid.xy) / uVid.zw / uVidSize).rgb;
+  if (uFill == 2) base = texture2D(uTex, (P - uCamMap.xy) / uCamMap.zw / uCamSize).rgb;
   vec3 col = base * (0.22 + 0.9 * diff) * ao + vec3(spec * shine) + base * fres * 0.25;
   if (uShape == S_METAL && uFill == 0) {
     // Chrome: a studio sky reflected, tinted by the colour.
@@ -972,6 +975,11 @@ void main(){
     float sky = smoothstep(0.2, -0.6, r.y);
     vec3 env = mix(vec3(0.06, 0.06, 0.08), vec3(0.95), sky) + vec3(1.0) * smoothstep(0.08, 0.0, abs(r.y + 0.1)) * 0.6;
     col = env * mix(vec3(1.0), uCol, 0.45) * ao + vec3(spec);
+  }
+  if (uStyle > 0) {
+    // The style, over the shape: face-sized coordinates from its own frame.
+    vec4 lk = look(uStyle, vec2(p.x * 0.45 + 0.5, 0.45 - p.y * 0.45), clamp(p.z + 0.6, 0.0, 1.0), vec3(ns.x, ns.y, -ns.z), P, uL);
+    col = lk.rgb + col * (1.0 - lk.a);
   }
   if (uGlow == 1) col = mix(col, vec3(1.0, 0.86, 0.6), 0.3) + vec3(1.0, 0.75, 0.35) * fres * 0.9;
   if (uGlow == 2) col = col * 0.22 + vec3(0.55, 0.22, 1.0) * fres * 0.9;
@@ -1087,7 +1095,7 @@ function init(): boolean {
     return false;
   }
   gl.useProgram(prog);
-  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uVid', 'uVidSize', 'uTime', 'uMove', 'uStill', 'uVoice', 'uFan', 'uLayer', 'uSmile', 'uBrow', 'uShL', 'uShR', 'uWord']) U[k] = gl.getUniformLocation(prog, k);
+  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uCamMap', 'uCamSize', 'uTime', 'uMove', 'uStill', 'uVoice', 'uFan', 'uLayer', 'uSmile', 'uBrow', 'uShL', 'uShR', 'uWord', 'uStyle']) U[k] = gl.getUniformLocation(prog, k);
   const b = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, b);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -1146,6 +1154,9 @@ export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPo
   gl.uniform3fv(U.uShL, shL);
   gl.uniform3fv(U.uShR, shR);
   wordTex(paint.word ?? '');
+  gl.uniform1i(U.uStyle, paint.style?.id ?? 0);
+  if (paint.style) styleUniforms(gl, prog, 2, { ...paint.style.inp, col: paint.col, time: pose.time ?? paint.style.inp.time }, false);
+  gl.activeTexture(gl.TEXTURE0);
   // Sliced fans out as you turn away from the camera.
   gl.uniform1f(U.uFan, 0.1 + Math.min(0.6, Math.abs(pose.F[0]) * 1.5));
   gl.uniform3fv(U.uCol, paint.col);
@@ -1167,8 +1178,8 @@ export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPo
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     texFor = '';
-    gl.uniform4fv(U.uVid, paint.vid);
-    gl.uniform2f(U.uVidSize, paint.video.videoWidth, paint.video.videoHeight);
+    gl.uniform4fv(U.uCamMap, paint.vid);
+    gl.uniform2f(U.uCamSize, paint.video.videoWidth, paint.video.videoHeight);
     fill = 2;
   }
   gl.uniform1i(U.uFill, fill);

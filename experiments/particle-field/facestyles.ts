@@ -10,8 +10,8 @@ export const STYLE_IDS: Record<string, number> = {
 };
 // Styles that move on their own (or show the live camera), so they redraw as time passes.
 export const STYLE_MOVING = ['holo', 'glitch', 'circuit', 'mirror', 'biolum', 'ink', 'wireskull'];
-// Styles that read the camera picture.
-export const STYLE_VIDEO = ['glitch', 'mirror'];
+// Styles that read the camera picture (none now: only Your camera, drawn elsewhere).
+export const STYLE_VIDEO: string[] = [];
 // Masks that stand on their own: worn on their own, with no face or head under them.
 export const STYLE_FLOAT = ['venetian', 'noh', 'tribal', 'wireskull'];
 
@@ -363,15 +363,19 @@ vec4 look(int id, vec2 uv, float dep, vec3 n, vec2 P, float S){
     return vec4((col + hc * band * 0.6) * a, a);
   }
   if (id == 8) {
-    // Glitch: your camera in bands that jump sideways and split, more when you talk.
+    // Glitch: your shaded form in bands that jump sideways and split, more when you talk.
     float t = floor(uTime * 9.0);
     float band = floor(uv.y * 22.0);
     float on = step(0.6 - 0.4 * uJaw, hash(vec2(band, t)));
     float dx = (hash(vec2(band, t + 1.0)) - 0.5) * (0.12 + 0.45 * uJaw) * on * S;
-    vec2 q = P + vec2(dx, 0.0);
-    float sp = 3.0 + 12.0 * uJaw + 6.0 * on;
-    vec3 col = vec3(vid(q + vec2(sp, 0.0)).r, vid(q).g, vid(q - vec2(sp, 0.0)).b);
-    col = mix(col, c * dot(col, vec3(0.33)), 0.25);
+    vec2 q = (P + vec2(dx, 0.0)) / S;
+    float sp = (3.0 + 12.0 * uJaw + 6.0 * on) / S;
+    // A scanned surface: the light on you, with fine scan lines and noise.
+    float sh = 0.3 + 0.8 * diff;
+    float r = sh * (0.75 + 0.4 * noise((q + vec2(sp, 0.0)) * 40.0)) * (0.8 + 0.2 * step(0.5, fract((q.y + sp) * 90.0)));
+    float g = sh * (0.75 + 0.4 * noise(q * 40.0)) * (0.8 + 0.2 * step(0.5, fract(q.y * 90.0)));
+    float b = sh * (0.75 + 0.4 * noise((q - vec2(sp, 0.0)) * 40.0)) * (0.8 + 0.2 * step(0.5, fract((q.y - sp) * 90.0)));
+    vec3 col = mix(vec3(r, g, b), c * g, 0.35) + spec * 0.3;
     if (on > 0.5 && hash(vec2(band, t + 5.0)) > 0.85) col = c;
     return vec4(col, 1.0);
   }
@@ -407,10 +411,13 @@ vec4 look(int id, vec2 uv, float dep, vec3 n, vec2 P, float S){
     return vec4(col, 1.0);
   }
   if (id == 12) {
-    // Broken mirror: shards, each showing your camera from a little off.
+    // Broken mirror: shards, each tilted a little, catching the light its own way.
     vec3 ce = cellsId(uv * 3.5);
-    vec2 off = (vec2(hash(ce.yz), hash(ce.yz + 5.0)) - 0.5) * 0.18 * S;
-    vec3 col = mix(vid(P + off) * (0.8 + 0.35 * hash(ce.yz + 2.0)), c, 0.12);
+    vec3 tn = normalize(n + vec3(hash(ce.yz) - 0.5, hash(ce.yz + 5.0) - 0.5, 0.0) * 0.7);
+    float td = max(dot(tn, L), 0.0), ts = pow(max(dot(reflect(-L, tn), vec3(0.0, 0.0, 1.0)), 0.0), 40.0);
+    // A cool mirror sky reflected in each, tinted by the colour.
+    vec3 sky = mix(vec3(0.08, 0.09, 0.12), vec3(0.85, 0.9, 1.0), smoothstep(-0.4, 0.6, -reflect(vec3(0.0, 0.0, -1.0), tn).y));
+    vec3 col = mix(sky, c, 0.35) * (0.35 + 0.75 * td) * (0.8 + 0.35 * hash(ce.yz + 2.0)) + ts;
     float edge = 1.0 - smoothstep(0.0, 0.035, ce.x);
     return vec4(mix(col, vec3(1.0), edge * 0.85) + spec * 0.5, 1.0);
   }

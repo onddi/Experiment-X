@@ -7715,7 +7715,6 @@ function youHeadBehind(g: CanvasRenderingContext2D, colour: string) {
     const r = head3d(k, p, 1, colour);
     if (!r) return;
     head3dOn = true;
-    drawTrail(g, k);
     g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
     if (obGridPass && r.split) g.drawImage(r.cf, r.at.x, r.at.y, r.at.s, r.at.s);
   });
@@ -8082,39 +8081,7 @@ function rgbOf(c: string): [number, number, number] {
   return n ? [+n[1] / 255, +n[2] / 255, +n[3] / 255] : [0.8, 0.7, 0.4];
 }
 // Moving shapes redraw 20 times a second; others only when the head moves.
-const headTick3d = () => (HEAD_3D_MOVING.includes(headShape()) || settings.obsHeadTrail > 0 ? Math.floor(performance.now() / 50) : 0);
-// Head trail: recent pictures of the head shape, drawn fading behind it.
-const headTrails = new Map<number, { c: HTMLCanvasElement; at: { x: number; y: number; s: number } }[]>();
-// One picture every 150 ms, so the echoes spread out along your movement.
-const trailAt = new Map<number, number>();
-function trailPush(slot: number, src: HTMLCanvasElement, at: { x: number; y: number; s: number }) {
-  const n = settings.obsHeadTrail;
-  let T = headTrails.get(slot);
-  if (!T) headTrails.set(slot, (T = []));
-  if (!n) return void (T.length = 0);
-  const now = performance.now();
-  if (now - (trailAt.get(slot) ?? 0) < 150) return;
-  trailAt.set(slot, now);
-  const e = T.length >= n ? T.shift()! : { c: document.createElement('canvas'), at };
-  if (e.c.width !== src.width || e.c.height !== src.height) (e.c.width = src.width), (e.c.height = src.height);
-  const g = e.c.getContext('2d')!;
-  g.clearRect(0, 0, e.c.width, e.c.height);
-  g.drawImage(src, 0, 0);
-  e.at = { ...at };
-  T.push(e);
-  while (T.length > n) T.shift();
-}
-function drawTrail(g: CanvasRenderingContext2D, slot: number) {
-  const T = headTrails.get(slot);
-  if (!T?.length || !settings.obsHeadTrail) return;
-  const a0 = g.globalAlpha;
-  // Oldest faintest.
-  for (let k = 0; k < T.length; k++) {
-    g.globalAlpha = a0 * 0.6 * ((k + 1) / (T.length + 1));
-    g.drawImage(T[k].c, T[k].at.x, T[k].at.y, T[k].at.s, T[k].at.s);
-  }
-  g.globalAlpha = a0;
-}
+const headTick3d = () => (HEAD_3D_MOVING.includes(headShape()) ? Math.floor(performance.now() / 50) : 0);
 const headMotion = new Map<number, { x: number; y: number; t: number; move: number; stillAt: number }>();
 // Your head's pose for the 3D heads and avatars: its axes on screen, centre,
 // length, and how it moves.
@@ -8149,7 +8116,9 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
   const f = cam.faces[slot];
   if (!f || f.z.length <= 454 || !HEAD_3D_SHAPES.includes(headShape())) return null;
   const look = headLook();
-  const geo = [headFrame, headShape(), grow, w, h, headTick3d(), HEAD_3D_SHOULDERS.includes(headShape()) ? bodyFrame : 0, headShape() === 'word' ? settings.obsText : ''].join('|');
+  // Same as style, with a shared style (Kintsugi, the masks…): the shape is painted in it.
+  const sty = youLayer('head') && settings.obsYouHead === 'match' ? STYLE_IDS[youFaceStyle()] ?? 0 : 0;
+  const geo = [headFrame, headShape(), grow, w, h, headTick3d(), sty ? `s${sty}:${styleTick()}` : '', HEAD_3D_SHOULDERS.includes(headShape()) ? bodyFrame : 0, headShape() === 'word' ? settings.obsText : ''].join('|');
   const key = [geo, colour, look, look === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = head3dCache.get(slot);
   if (e && (e.key === key || (obGridPass && e.geo === geo))) return e;
@@ -8161,12 +8130,12 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
   const paint: HeadPaint = { col: rgbOf(colour), fill: 'colour', glow: look === 'light' ? 1 : look === 'dark' ? 2 : 0, word: settings.obsText };
   if (look === 'camera') Object.assign(paint, { fill: 'camera', video: cam.video, vid: [toSx(0), toSy(0), sc * mir, sc] });
   else if (look !== 'plain') Object.assign(paint, { fill: 'texture', tex: bodyMaterial(look as MaskKind), texKey: look });
+  if (sty) paint.style = { id: sty, inp: styleInputs(colour, slot) };
   if (!e) head3dCache.set(slot, (e = { geo: '', key: '', c: document.createElement('canvas'), cf: document.createElement('canvas'), split: false, at: { x: 0, y: 0, s: 0 } }));
   e.split = HEAD_WRAP.includes(headShape());
   const at = renderHead3D(e.c, headShape(), pose, paint, e.split ? e.cf : undefined);
   if (!at) return null;
   e.at = at;
-  trailPush(slot, e.c, at);
   e.geo = geo;
   e.key = key;
   return e;
@@ -8278,7 +8247,6 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
           curve(FACE_OVAL, true, false);
           g.fill();
         }
-        drawTrail(g, slot);
         g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
         // The obstacle is all of it; on screen the front goes over the face (drawHeadFront).
         if (obGridPass && r.split) g.drawImage(r.cf, r.at.x, r.at.y, r.at.s, r.at.s);
@@ -17689,7 +17657,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsHeadTrail', 'obsYouTint'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
     summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['you', 'You (camera)']] },
@@ -17704,7 +17672,6 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
-  { kind: 'range', key: 'obsHeadTrail', label: 'Head trail', min: 0, max: 8, step: 1, format: (v) => (v ? `${v}` : 'Off'), show: () => youLayer('head') && headShape() !== 'face' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && settings.obsYouShow !== 'body' },
@@ -18223,7 +18190,6 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
-  { kind: 'range', key: 'obsHeadTrail', label: 'Head trail', min: 0, max: 8, step: 1, format: (v) => (v ? `${v}` : 'Off'), show: () => youLayer('head') && headShape() !== 'face' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
@@ -26676,7 +26642,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsHeadTrail', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
