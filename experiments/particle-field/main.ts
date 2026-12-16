@@ -29,7 +29,7 @@ import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLE
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
 import { FACE_TRIS, FACE_UV } from './facemesh.ts';
 import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
-import { renderHead3D, HEAD_3D_SHAPES, type HeadPaint } from './head3d.ts';
+import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, type HeadPaint } from './head3d.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
 import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SOUNDS, TICK_PATTERNS, STEP_SOUNDS, SCAN_DIRS, STEP_RATES, CHIME_SOUNDS, PAD_SOUNDS, ENGINES, BASS_SOUNDS, pct, GFX_LENSES, GFX_BLURS, GFX_SURFACES, FLOW_TYPES, label, POINTER_MODES, CLICK_MODES, RENDERS, PAL_BGS, SPEC_LAYOUTS, COLOR_BY, BEAT_ACTIONS, TOP_BLENDS } from './options.ts';
@@ -1456,7 +1456,7 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
 const headLayers = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function headLayer(colour: string) {
   const S = settings;
-  const key = [headFrame, S.obsHeadParts, S.obsFaceStyle, S.obsFaceSkin, S.obsHead, headLook(), headShape(), w, h, S.obsFaceSkin === 'camera' || headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  const key = [headFrame, S.obsHeadParts, S.obsFaceStyle, S.obsFaceSkin, S.obsHead, headLook(), headShape(), headTick3d(), w, h, S.obsFaceSkin === 'camera' || headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = headLayers.get(colour);
   if (!e) {
     if (headLayers.size > 8) headLayers.clear();
@@ -1541,7 +1541,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -4768,7 +4768,7 @@ const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
 const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
 const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
-const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Round'], ['egg', 'Egg'], ['block', 'Block'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes']];
+const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Round'], ['egg', 'Egg'], ['block', 'Block'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['marble', 'Broken marble'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice']];
 const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as face'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
 const youOn = () => settings.obstacles === 'you';
@@ -7035,7 +7035,7 @@ function figureFxTick(now: number) {
 // the cut-out or the face moves.
 const faceCuts = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function withFace(colour: string, base: 'body' | 'head') {
-  const key = [base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, base === 'head' ? headLook() + headShape() : '', w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  const key = [base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, base === 'head' ? headLook() + headShape() + headTick3d() : '', w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = faceCuts.get(colour);
   if (!e) {
     if (faceCuts.size > 8) faceCuts.clear();
@@ -7408,11 +7408,14 @@ function rgbOf(c: string): [number, number, number] {
   const n = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(c);
   return n ? [+n[1] / 255, +n[2] / 255, +n[3] / 255] : [0.8, 0.7, 0.4];
 }
+// Moving shapes redraw 20 times a second; others only when the head moves.
+const headTick3d = () => (HEAD_3D_MOVING.includes(headShape()) ? Math.floor(performance.now() / 50) : 0);
+const headMotion = new Map<number, { x: number; y: number; t: number; move: number; stillAt: number }>();
 function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
   const f = cam.faces[slot];
   if (!f || f.z.length <= 454 || !HEAD_3D_SHAPES.includes(headShape())) return null;
   const look = headLook();
-  const geo = [headFrame, headShape(), grow, w, h].join('|');
+  const geo = [headFrame, headShape(), grow, w, h, headTick3d()].join('|');
   const key = [geo, colour, look, look === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = head3dCache.get(slot);
   if (e && (e.key === key || (obGridPass && e.geo === geo))) return e;
@@ -7428,7 +7431,17 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
   const R = r0.map((x) => x / len(r0)) as [number, number, number];
   let F: [number, number, number] = [R[1] * U[2] - R[2] * U[1], R[2] * U[0] - R[0] * U[2], R[0] * U[1] - R[1] * U[0]];
   if (F[2] > 0) F = [-F[0], -F[1], -F[2]];
-  const pose = { R, U, F, cx: (p[20] + p[304]) / 2, cy: (p[21] + p[305]) / 2, L: Lpx * grow };
+  const cx = (p[20] + p[304]) / 2, cy = (p[21] + p[305]) / 2;
+  // How fast the head moves (face lengths a second, eased) and how long it's been still.
+  const now = performance.now();
+  let mo = headMotion.get(slot);
+  if (!mo) headMotion.set(slot, (mo = { x: cx, y: cy, t: now, move: 0, stillAt: now }));
+  const dt = Math.max(0.001, (now - mo.t) / 1000);
+  const spd = Math.hypot(cx - mo.x, cy - mo.y) / Lpx / dt;
+  if (dt < 1) mo.move += (Math.min(1, spd / 1.5) - mo.move) * Math.min(1, dt * 4);
+  if (spd > 0.35) mo.stillAt = now;
+  Object.assign(mo, { x: cx, y: cy, t: now });
+  const pose = { R, U, F, cx, cy, L: Lpx * grow, time: now / 1000, move: mo.move, still: (now - mo.stillAt) / 1000, voice: headBlend[slot]?.jawOpen ?? 0 };
   const paint: HeadPaint = { col: rgbOf(colour), fill: 'colour', glow: look === 'light' ? 1 : look === 'dark' ? 2 : 0 };
   if (look === 'camera') Object.assign(paint, { fill: 'camera', video: cam.video, vid: [toSx(0), toSy(0), sc * mir, sc] });
   else if (look !== 'plain') Object.assign(paint, { fill: 'texture', tex: bodyMaterial(look as MaskKind), texKey: look });
