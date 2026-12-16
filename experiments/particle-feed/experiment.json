@@ -1,0 +1,10 @@
+{
+  "title": "Particle feed",
+  "description": "The particle field as a feed: random scenes and songs, with only Shuffle and Mute. Tap for both, double tap for sound, hold for visuals.",
+  "created": "2026-12-02",
+  "tags": [
+    "canvas",
+    "generative",
+    "audio"
+  ]
+}

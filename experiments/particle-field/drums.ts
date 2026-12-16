@@ -323,6 +323,30 @@ export interface Version {
   pat?: 'beat' | 'hold' | 'pump' | 'walk' | 'arp' | 'offbeat';
 }
 
+// Self-similar rows for the Fractal genre: each built by a rule that repeats
+// its own shape at smaller scales. Rows of different lengths drift (polymeter).
+const tm = (n: number) => { let b = 0; for (let k = n; k; k >>= 1) b ^= k & 1; return b; }; // Thue–Morse
+const row = (len: number, f: (i: number) => string) => Array.from({ length: len }, (_, i) => f(i)).join('');
+const tz = (i: number) => { let z = 0; while (i && !(i & 1)) (i >>= 1), z++; return i ? z : 9; }; // trailing zeros
+// Accents by how many times the step halves: the bar, its halves, quarters…
+const ruler = (len: number, top: number) => row(len, (i) => { const z = tz(i); return z >= top ? 'X' : z >= top - 1 ? 'x' : z >= top - 2 ? 'o' : '.'; });
+// Cantor dust: of every three thirds, the middle one stays empty, all the way down.
+const cantor = (len: number, ch: string) => row(len, (i) => { for (let k = i; k; k = Math.floor(k / 3)) if (k % 3 === 1) return '.'; return ch; });
+// A row of Pascal's triangle mod 2 (a Sierpiński row): step i plays where i's bits sit inside r's.
+const sierp = (r: number, ch: string) => row(16, (i) => ((i & ~r) === 0 ? ch : '.'));
+// The Fibonacci word (a → ab, b → a): never repeats, always looks the same.
+const fibWord = (len: number) => { let w = 'a'; while (w.length < len) w = w.replace(/[ab]/g, (c) => (c === 'a' ? 'ab' : 'a')); return w.slice(0, len); };
+const fib = (len: number, a: string, b: string) => [...fibWord(len)].map((c) => (c === 'a' ? a : b)).join('');
+const FRACTAL_GENRE: Genre = {
+  id: 'fractal', name: 'Fractal', bpm: 126, swing: 0, kit: 'glitch', bass: 'fm', fill: 'glitch', beats: [
+    { name: 'Thue–Morse', k: 'X...X...X...X...', h: ruler(16, 3), p: row(16, (i) => (tm(i) ? 'x' : '.')), b: row(16, (i) => (i % 2 ? '.' : tm(i >> 1) ? 'f' : 'b')) },
+    { name: 'Cantor dust', k: 'X...X...X...X...', h: cantor(27, 'x'), r: cantor(9, 'x'), c: '....x.......x...', b: cantor(27, 'b') },
+    { name: 'Sierpiński', k: sierp(9, 'X'), c: '....x.......x...', h: sierp(11, 'x'), p: sierp(13, 'o'), b: sierp(3, 'b') },
+    { name: 'Fibonacci', k: fib(13, 'X', '.'), c: '....x.......x...', h: fib(21, 'x', 'o'), b: fib(8, 'b', 'f') },
+    { name: 'Ruler', k: 'X...X...X...X...', h: ruler(32, 4), p: ruler(12, 3), b: ruler(16, 3).replace(/X/g, 'B').replace(/x/g, 'f').replace(/o/g, 'b') },
+  ],
+};
+
 export const GENRES: Genre[] = [
   {
     id: 'techno', name: 'Techno', bpm: 130, swing: 0, kit: 'techno', bass: 'moog', fill: 'roll', beats: [
@@ -924,7 +948,7 @@ export const GENRES: Genre[] = [
     id: 'hitech', name: 'Hi-tech', bpm: 180, swing: 0, kit: 'glitch', bass: 'psy', fill: 'glitch', beats: [
       { name: 'Hi-tech', k: 'X...X...X...X...', h: 'xxxxxxxxxxxxxxxx', b: '.bbb.bbb.bbb.bbb' },
       { name: 'Glitch run', k: 'X...X...X...X...', h: 'x2x.x2x.x2x.x2x.', p: '...x..x....x..x.', b: '.bbb.bbb.bbb.bbb' },
-      { name: 'Fractal', k: 'X...X...X...X...', h: '..x...x...x...x.', p: 'x.xx.x.xx.xx.x.x', b: '.bub.bfb.bub.bfb' },
+      { name: 'Fractal', k: 'X...X...X...X...', h: '..x...x...x...x.', p: row(16, (i) => (tm(i) ? 'x' : '.')), b: '.bub.bfb.bub.bfb' },
       { name: 'Overdrive', k: 'X...X...X...X...', c: '....x.......x...', h: '3.x.3.x.3.x.3.x.', b: '.bbb.bbb.bbb.bbb' },
       { name: 'Lightspeed', k: 'X...X...X...X...', h: 'x3x3x3x3x3x3x3x3', b: '.bbb.bbb.bbb.bbb' },
       { name: 'Data storm', k: 'X...X...X...X...', h: 'xxxxxxxxxxxxxxxx', p: 'x.x.?.x.x.?.x.?x', r: '.....o.....o....', b: '.bub.bub.bub.bub' },
@@ -1166,6 +1190,77 @@ export const GENRES: Genre[] = [
       { name: 'Haze', from: 'Chillwave', sound: 'Chillwave', kit: 'tape' },
     ],
   },
+  // Ambient with a pulse: soft beats under the drift. Their styles let the field
+  // lead the drummer (Follow the field high), so the beat breathes with the picture.
+  {
+    id: 'ambtechno', name: 'Ambient techno', bpm: 118, swing: 0, kit: 'dub', bass: 'sub', fill: 'drop', beats: [
+      { name: 'Submerged', k: 'X...X...X...X...', h: '..o...o...o...o.', r: '......o.......o.', b: 'b.....b...b.....' },
+      { name: 'Dub chord', k: 'X...X...X...X...', h: '..x...x...x...x.', p: '....o.......o..?', b: '..b...b...b...b.' },
+      { name: 'Pulse', k: 'X.......X.......', h: 'o.o.o.o.o.o.o.o.', b: 'b...............' },
+      { name: 'Haze', k: 'X...X...X...X...', c: '....o.......o...', h: '?.o.?.o.?.o.?.o.', b: 'b..b....b..b....' },
+    ],
+    versions: [
+      { name: 'Deep', from: 'Submerged', sound: 'Dub techno', bpm: 120, kit: 'minimal' },
+      { name: 'Arctic', from: 'Pulse', sound: 'Northern lights', bpm: 112 },
+    ],
+  },
+  {
+    id: 'ambdub', name: 'Ambient dub', bpm: 76, swing: 0.15, kit: 'dub', bass: 'sub', fill: 'drop', beats: [
+      { name: 'Drift', k: 'X.........X.....', r: '....o.......o...', h: '..o...o...o...o.', b: 'B.....b...b.....' },
+      { name: 'Rim echo', k: 'X.......X.......', r: '....x.......x..o', p: '......?.......?.', b: 'B.......b..f....' },
+      { name: 'Soft steppers', k: 'X...X...X...X...', r: '....o.......o...', h: '..o...o...o...o.', b: 'B..b..b.B..b..b.' },
+    ],
+    versions: [
+      { name: 'Fog', from: 'Drift', sound: 'Fog machine', bpm: 70 },
+      { name: 'Echo chamber', from: 'Rim echo', sound: 'Dub echoes' },
+    ],
+  },
+  {
+    id: 'ambpulse', name: 'Ambient pulse', bpm: 64, swing: 0, kit: 'soft', bass: 'sub', fill: 'drop', beats: [
+      { name: 'Heartbeat', k: 'X..x............', b: 'B...............' },
+      { name: 'Clock', k: 'X.......X.......', h: 'o...o...o...o...', b: 'b...............' },
+      { name: 'Breath', k: 'X...............', p: '........o.......', h: '....o.......o...', b: 'B.......f.......' },
+      { name: 'Tide', k: 'X.....x.........', r: '........o.......', b: 'B.....b.........' },
+    ],
+    versions: [
+      { name: 'Space', from: 'Heartbeat', sound: 'Deep space', bpm: 60 },
+      { name: 'Vigil', from: 'Breath', sound: 'Cathedral', bpm: 56 },
+    ],
+  },
+  {
+    id: 'ambbreaks', name: 'Ambient breaks', bpm: 86, swing: 0.1, kit: 'lofi', bass: 'round', fill: 'roll', beats: [
+      { name: 'Distant break', k: 'X.....x...X.....', s: '....o.......o..o', h: 'o.o.o.o.o.o.o.o.', b: 'b.........b.....' },
+      { name: 'Rain break', k: 'X.........x.....', s: '....o..o....o...', h: '?o?o?o?o?o?o?o?o', b: 'b.........f.....' },
+      { name: 'Half-time', k: 'X.........X.....', s: '........o.......', h: 'o...o...o...o...', b: 'B.........b.....', bpm: 80 },
+    ],
+    versions: [
+      { name: 'Rainfall', from: 'Rain break', sound: 'Rain on glass', bpm: 84 },
+      { name: 'Aurora', from: 'Distant break', sound: 'Northern lights' },
+    ],
+  },
+  {
+    id: 'ritual', name: 'Ritual', bpm: 72, swing: 0.1, kit: 'hand', bass: 'sub', fill: 'toms', beats: [
+      { name: 'Frame drum', k: 'X.....x...X.....', p: '..o...o...o..o..', t: '........o.......', b: 'B...............' },
+      { name: 'Procession', k: 'X.......X.......', t: '....x.......x...', p: 'o.o.o.o.o.o.o.o.', b: 'B.......B.......' },
+      { name: 'Trance drum', k: 'X..xX..xX..xX..x', p: '.o.o.o.o.o.o.o.o', b: 'B...............', bpm: 80 },
+    ],
+    versions: [
+      { name: 'Temple', from: 'Procession', sound: 'Koto temple', kit: 'tabla' },
+      { name: 'Forest', from: 'Frame drum', sound: 'Flute forest' },
+    ],
+  },
+  {
+    id: 'ambglitch', name: 'Glitch ambient', bpm: 100, swing: 0, kit: 'glitch', bass: 'fm', fill: 'glitch', beats: [
+      { name: 'Clicks', k: 'X.......!.......', h: '!o!.!o!.!o!.!o!.', p: '..o.....o..!....', b: 'b...........?...' },
+      { name: 'Microhouse', k: 'X...X...X...X...', h: '..o!..o!..o!..o!', r: '.....o.......o..', b: '..b.......b.....', bpm: 118 },
+      { name: 'Dust', k: 'X.........!.....', s: '.......o.......!', h: '!!!!!!!!!!!!!!!!', b: 'b...............', bpm: 90 },
+    ],
+    versions: [
+      { name: 'Chimes', from: 'Clicks', sound: 'Wind chimes' },
+      { name: 'Scan lines', from: 'Dust', sound: 'Scanner' },
+    ],
+  },
+  FRACTAL_GENRE,
 ];
 export const genreById = (id: string) => GENRES.find((g) => g.id === id);
 

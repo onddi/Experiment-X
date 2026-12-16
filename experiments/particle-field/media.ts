@@ -208,6 +208,32 @@ export type ModelAnim = {
   clips: { name: string; duration: number }[];
   /** The surface points (same order as the model's) at t seconds into a clip, written into out. */
   pose: (clip: number, t: number, out: Float32Array) => void;
+  /** The same posing done on the GPU (gpusim.ts modelPose). */
+  gpu?: ModelGpu;
+};
+/**
+ * A model posed on the GPU: per vertex (V of them) its place and primitive
+ * (vp), up to four matrices (vj, -1 none) and their weights (vw), and its
+ * morph targets (vt, T per vertex); per surface point (count) its triangle's
+ * corners and how far along two sides (tri: a, b, c, s; tb: u). Each frame
+ * the matrices (every skin's joints, then every node) and each primitive's T
+ * morph weights (frame, frameLen floats).
+ */
+export type ModelGpu = {
+  V: number;
+  T: number;
+  count: number;
+  vp: Float32Array;
+  vj: Float32Array;
+  vw: Float32Array;
+  vt: Float32Array;
+  tri: Float32Array;
+  tb: Float32Array;
+  mid: number[];
+  k: number;
+  nm: number;
+  frameLen: number;
+  frame: (clip: number, t: number, out: Float32Array) => void;
 };
 
 type Prim = { node: number; skin: number; base: number; pos: Float32Array; joints: Float32Array | null; weights: Float32Array | null; targets: Float32Array[]; meshWeights: number[] };
@@ -323,11 +349,8 @@ function gltfMesh(buf: ArrayBuffer) {
 
   const world: number[][] = new Array(N);
   const posed = new Float32Array(verts * 3);
-  /**
-   * Pose the scene for a clip at t (clip -1: the rest pose) and write the
-   * vertices, or only the ones `only` lists, into `posed`.
-   */
-  const pose = (clip: number, t: number, only: Uint32Array | null) => {
+  // Every node's world matrix, each skin's joint matrices and the animated morph weights for a clip at t.
+  const solveAt = (clip: number, t: number) => {
     const T = rest.map((r) => r.t.slice());
     const R = rest.map((r) => r.r.slice());
     const S = rest.map((r) => r.s.slice());
@@ -355,6 +378,14 @@ function gltfMesh(buf: ArrayBuffer) {
     };
     for (let k = 0; k < N; k++) solve(k);
     const jm = (json.skins ?? []).map((sk, s) => sk.joints.map((j, q) => (nodes[j] ? mul(world[j], ibm[s][q]) : I4)));
+    return { jm, mw };
+  };
+  /**
+   * Pose the scene for a clip at t (clip -1: the rest pose) and write the
+   * vertices, or only the ones `only` lists, into `posed`.
+   */
+  const pose = (clip: number, t: number, only: Uint32Array | null) => {
+    const { jm, mw } = solveAt(clip, t);
     let p = 0;
     const list = only ?? null;
     const total = list ? list.length : verts;
@@ -408,7 +439,57 @@ function gltfMesh(buf: ArrayBuffer) {
     }
   };
   pose(-1, 0, null);
-  return { rest: posed.slice(), idx: new Uint32Array(idx), clips, pose, posed };
+  // For the GPU: the matrix table (every skin's joints, then every node) and T morph weights per primitive.
+  const T = Math.max(0, ...prims.map((pr) => pr.targets.length));
+  const jointBase: number[] = [];
+  let nm = 0;
+  for (const sk of json.skins ?? []) {
+    jointBase.push(nm);
+    nm += sk.joints.length;
+  }
+  const nodeBase = nm;
+  nm += N;
+  const frameLen = nm * 16 + prims.length * T;
+  const frame = (clip: number, t: number, out: Float32Array) => {
+    const { jm, mw } = solveAt(clip, t);
+    jm.forEach((mats, s) => mats.forEach((M, q) => out.set(M, (jointBase[s] + q) * 16)));
+    for (let k = 0; k < N; k++) out.set(world[k], (nodeBase + k) * 16);
+    const o = nm * 16;
+    prims.forEach((pr, p) => {
+      const ws = mw[pr.node] ?? pr.meshWeights;
+      for (let m = 0; m < T; m++) out[o + p * T + m] = ws[m] ?? 0;
+    });
+  };
+  // The vertices `used` lists (sorted), as the GPU poses them.
+  const gpuVerts = (used: Uint32Array) => {
+    const V = used.length;
+    const vp = new Float32Array(V * 4);
+    const vj = new Float32Array(V * 4).fill(-1);
+    const vw = new Float32Array(V * 4);
+    const vt = new Float32Array(V * Math.max(1, T) * 4);
+    let p = 0;
+    for (let q = 0; q < V; q++) {
+      const g = used[q];
+      while (p + 1 < prims.length && prims[p + 1].base <= g) p++;
+      const pr = prims[p];
+      const v = g - pr.base;
+      vp.set([pr.pos[v * 3], pr.pos[v * 3 + 1], pr.pos[v * 3 + 2], p], q * 4);
+      if (pr.skin >= 0 && pr.joints && pr.weights) {
+        for (let i = 0; i < 4; i++) {
+          const wt = pr.weights[v * 4 + i];
+          if (!wt) continue;
+          vj[q * 4 + i] = jointBase[pr.skin] + pr.joints[v * 4 + i];
+          vw[q * 4 + i] = wt;
+        }
+      } else {
+        vj[q * 4] = nodeBase + pr.node;
+        vw[q * 4] = 1;
+      }
+      pr.targets.forEach((d, m) => vt.set([d[v * 3], d[v * 3 + 1], d[v * 3 + 2], 0], (q * T + m) * 4));
+    }
+    return { V, T, vp, vj, vw, vt, nm, frameLen, frame };
+  };
+  return { rest: posed.slice(), idx: new Uint32Array(idx), clips, pose, posed, gpuVerts };
 }
 
 /** A glTF / GLB model: its surface points, and its animation when it has clips. */
@@ -420,10 +501,28 @@ export function gltfModel(buf: ArrayBuffer, count = 16000): { pts: Float32Array;
   // Only the vertices the points sit between need posing.
   const usedV = new Uint32Array([...new Set(rec.tri)].sort((a, b) => a - b));
   const P = m.posed;
+  // The same on the GPU: the points' triangles by the used vertices' places in usedV.
+  const at = new Map<number, number>();
+  usedV.forEach((g, q) => at.set(g, q));
+  const tri = new Float32Array(count * 4);
+  const tb = new Float32Array(count * 4);
+  for (let q = 0; q < count; q++) {
+    tri[q * 4] = at.get(rec.tri[q * 3])!;
+    tri[q * 4 + 1] = at.get(rec.tri[q * 3 + 1])!;
+    tri[q * 4 + 2] = at.get(rec.tri[q * 3 + 2])!;
+    tri[q * 4 + 3] = rec.bary[q * 2];
+    tb[q * 4] = rec.bary[q * 2 + 1];
+  }
+  const G = m.gpuVerts(usedV);
+  const wrapT = (clip: number, t: number) => {
+    const c = m.clips[clip];
+    return c ? ((t % c.duration) + c.duration) % c.duration : 0;
+  };
   return {
     pts,
     anim: {
       clips: m.clips.map((c) => ({ name: c.name, duration: c.duration })),
+      gpu: { ...G, count, tri, tb, mid: rec.mid, k: rec.k, frame: (clip, t, out) => G.frame(clip, wrapT(clip, t), out) },
       pose(clip, t, out) {
         const c = m.clips[clip];
         if (!c) return;
