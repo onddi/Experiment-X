@@ -26,6 +26,7 @@ type Model = {
   faceLen: number; // chin to forehead, in model units
   perfect: boolean; // has the 52 by name
   morphs: { mesh: import('three').Mesh; map: Record<string, number> }[];
+  shoulderW: number; // between the upper arms, in model units: 0 when it has no arms to pose
 };
 
 let state: 'none' | 'loading' | 'ready' | 'error' = 'none';
@@ -147,7 +148,10 @@ function setUp(L: Lib, gltf: { scene: import('three').Group; userData: Record<st
     });
     perfect = morphs.length > 0;
   }
-  return { scene: pivot, vrm, head, pivot, anchor, faceLen, perfect, morphs };
+  let shoulderW = 0;
+  const la = vrm?.humanoid.getNormalizedBoneNode('leftUpperArm'), ra = vrm?.humanoid.getNormalizedBoneNode('rightUpperArm');
+  if (la && ra) shoulderW = la.getWorldPosition(new T.Vector3()).distanceTo(ra.getWorldPosition(new T.Vector3()));
+  return { scene: pivot, vrm, head, pivot, anchor, faceLen, perfect, morphs, shoulderW };
 }
 
 function initRenderer(T: Three) {
@@ -217,6 +221,126 @@ export function avatarRender(out: HTMLCanvasElement, pose: HeadPose, blend: Reco
 }
 
 let T3: Three | null = null;
+// Your head's turn: screen axes (y down, z away) to the model's (y up, z toward
+// you). lean is the spine's tilt the head already has, taken back out.
+function turnHead(T: Three, m: Model, pose: HeadPose | null, lean: number | null) {
+  let q = new T.Quaternion();
+  if (pose) {
+    const w = (v: number[]) => new T.Vector3(v[0], -v[1], -v[2]);
+    const Uw = w(pose.U).normalize();
+    let Rw = w(pose.R);
+    Rw.sub(Uw.clone().multiplyScalar(Rw.dot(Uw))).normalize();
+    let Fw = new T.Vector3().crossVectors(Rw, Uw);
+    // Right and left as you see them: facing you, not away.
+    if (Fw.z < 0) (Rw = Rw.negate()), (Fw = new T.Vector3().crossVectors(Rw, Uw));
+    q.setFromRotationMatrix(new T.Matrix4().makeBasis(Rw, Uw, Fw));
+  }
+  if (lean) q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), -lean).multiply(q);
+  if (m.head && m.vrm) {
+    // Most of the turn in the head, a little in the neck.
+    const neck = m.vrm.humanoid.getNormalizedBoneNode('neck');
+    const part = new T.Quaternion().slerp(q, 0.3);
+    if (neck) neck.quaternion.copy(part);
+    m.head.quaternion.copy(neck ? part : q);
+  } else if (m.head) m.head.quaternion.copy(q);
+  else m.pivot.quaternion.copy(q);
+}
+
+// Body framing: the arms, legs and lean follow your pose, and the avatar is
+// drawn at your size where you are. Joints are screen points by MediaPipe Pose
+// index ([x, y, visibility]); the side of the screen picks the limb, so a
+// mirrored camera and a plain one both read as a mirror.
+export type BodyPose = (number[] | undefined)[];
+export const avatarHasBody = () => state === 'ready' && !!model && model.shoulderW > 0;
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const bend: Record<string, number> = {};
+// Eases a joint's angle toward a, so tracking jitter doesn't shake the limbs.
+const ease = (k: string, a: number) => (bend[k] = k in bend ? bend[k] + wrap(a - bend[k]) * 0.5 : a);
+const REST: Record<string, number> = { leftUpperArm: -1.2, rightUpperArm: 1.2 };
+export function avatarRenderBody(out: HTMLCanvasElement, body: BodyPose, head: HeadPose | null, blend: Record<string, number>, swap: boolean, W: number, H: number): boolean {
+  if (!avatarHasBody() || !T3) return false;
+  const m = model!, T = T3, h = m.vrm!.humanoid;
+  const ok = (i: number) => (body[i]?.[2] ?? 0) > 0.4;
+  if (!ok(11) || !ok(12)) return false;
+  initRenderer(T);
+  if (m.scene.parent !== scene) {
+    scene.children.filter((o) => o.userData.avatar).forEach((o) => scene.remove(o));
+    m.scene.userData.avatar = true;
+    scene.add(m.scene);
+  }
+  // Your right and left as the screen shows them.
+  const [sa, sb] = body[11]![0] > body[12]![0] ? [11, 12] : [12, 11];
+  const P = (i: number) => body[i]!;
+  const ang = (i: number, j: number) => Math.atan2(-(P(j)[1] - P(i)[1]), P(j)[0] - P(i)[0]);
+  const lean = ease('lean', ang(sb, sa));
+  const set = (bone: string, z: number | null) => {
+    const n = h.getNormalizedBoneNode(bone as 'head');
+    if (n) n.rotation.set(0, 0, z === null ? (REST[bone] ?? 0) : z);
+    if (z === null) delete bend[bone];
+  };
+  set('spine', lean);
+  // An arm: the upper arm from its rest direction (out to its side), the
+  // forearm relative to it. A limb not in view hangs at rest.
+  const limb = (up: string, low: string, a: number, b: number, c: number, rest: number, parent: number) => {
+    if (!ok(a) || !ok(b)) return set(up, null), set(low, null);
+    const u = ang(a, b);
+    set(up, ease(up, wrap(u - rest - parent)));
+    set(low, ok(c) ? ease(low, wrap(ang(b, c) - u)) : null);
+  };
+  // Screen right is the avatar's left (+x), seen from the front.
+  const right = sa === 11;
+  limb('leftUpperArm', 'leftLowerArm', sa, right ? 13 : 14, right ? 15 : 16, 0, lean);
+  limb('rightUpperArm', 'rightLowerArm', sb, right ? 14 : 13, right ? 16 : 15, Math.PI, lean);
+  const [ha, hb] = right ? [23, 24] : [24, 23];
+  limb('leftUpperLeg', 'leftLowerLeg', ha, right ? 25 : 26, right ? 27 : 28, -Math.PI / 2, 0);
+  limb('rightUpperLeg', 'rightLowerLeg', hb, right ? 26 : 25, right ? 28 : 27, -Math.PI / 2, 0);
+  turnHead(T, m, head, lean);
+  express(m, blend, swap);
+  const now = performance.now();
+  const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 1 / 30;
+  lastT = now;
+  m.vrm!.update(dt);
+  m.scene.updateMatrixWorld(true);
+  // Scale and place: its shoulders on yours.
+  const la = h.getNormalizedBoneNode('leftUpperArm')!.getWorldPosition(new T.Vector3());
+  const ra = h.getNormalizedBoneNode('rightUpperArm')!.getWorldPosition(new T.Vector3());
+  const A = la.add(ra).multiplyScalar(0.5);
+  const sw = Math.hypot(P(sa)[0] - P(sb)[0], P(sa)[1] - P(sb)[1]);
+  if (sw < 8) return false;
+  // Pixels per model unit: between matching your shoulders and matching your
+  // face, so a big-headed character doesn't swamp you and a small one isn't lost.
+  const s = head ? Math.sqrt((sw / m.shoulderW) * (head.L / m.faceLen)) : sw / m.shoulderW;
+  const smx = (P(sa)[0] + P(sb)[0]) / 2, smy = (P(sa)[1] + P(sb)[1]) / 2;
+  const cx = A.x + (W / 2 - smx) / s, cy = A.y - (H / 2 - smy) / s;
+  cam.left = -W / 2 / s;
+  cam.right = W / 2 / s;
+  cam.top = H / 2 / s;
+  cam.bottom = -H / 2 / s;
+  cam.position.set(cx, cy, A.z + 20 * m.faceLen);
+  cam.near = 0.01 * m.faceLen;
+  cam.far = 60 * m.faceLen;
+  cam.lookAt(cx, cy, A.z);
+  cam.updateProjectionMatrix();
+  const k = Math.min(1, 720 / Math.max(W, H));
+  const NW = Math.max(16, Math.round(W * k)), NH = Math.max(16, Math.round(H * k));
+  if (R!.domElement.width !== NW || R!.domElement.height !== NH) R!.setSize(NW, NH, false);
+  R!.render(scene, cam);
+  if (out.width !== NW || out.height !== NH) (out.width = NW), (out.height = NH);
+  const g = out.getContext('2d')!;
+  g.clearRect(0, 0, NW, NH);
+  g.drawImage(R!.domElement, 0, 0);
+  return true;
+}
+// Back to the head framing: limbs at rest.
+function restBody(m: Model) {
+  if (!m.vrm) return;
+  for (const b of ['spine', 'leftUpperArm', 'rightUpperArm', 'leftLowerArm', 'rightLowerArm', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg']) {
+    const n = m.vrm.humanoid.getNormalizedBoneNode(b as 'head');
+    if (n) n.rotation.set(0, 0, REST[b] ?? 0);
+    delete bend[b];
+  }
+  delete bend.lean;
+}
 function draw(out: HTMLCanvasElement, pose: HeadPose, blend: Record<string, number>, swap: boolean) {
   const m = model!;
   if (!T3) return null;
@@ -227,24 +351,8 @@ function draw(out: HTMLCanvasElement, pose: HeadPose, blend: Record<string, numb
     m.scene.userData.avatar = true;
     scene.add(m.scene);
   }
-  // Your head's turn: screen axes (y down, z away) to the model's (y up, z toward you).
-  const w = (v: number[]) => new T.Vector3(v[0], -v[1], -v[2]);
-  const Uw = w(pose.U).normalize();
-  let Rw = w(pose.R);
-  Rw.sub(Uw.clone().multiplyScalar(Rw.dot(Uw))).normalize();
-  let Fw = new T.Vector3().crossVectors(Rw, Uw);
-  // Right and left as you see them: facing you, not away.
-  if (Fw.z < 0) (Rw = Rw.negate()), (Fw = new T.Vector3().crossVectors(Rw, Uw));
-  const basis = new T.Matrix4().makeBasis(Rw, Uw, Fw);
-  const q = new T.Quaternion().setFromRotationMatrix(basis);
-  if (m.head && m.vrm) {
-    // Most of the turn in the head, a little in the neck.
-    const neck = m.vrm.humanoid.getNormalizedBoneNode('neck');
-    const part = new T.Quaternion().slerp(q, 0.3);
-    if (neck) neck.quaternion.copy(part);
-    m.head.quaternion.copy(neck ? part : q);
-  } else if (m.head) m.head.quaternion.copy(q);
-  else m.pivot.quaternion.copy(q);
+  if (Object.keys(bend).length) restBody(m);
+  turnHead(T, m, pose, null);
   express(m, blend, swap);
   const now = performance.now();
   const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 1 / 30;
