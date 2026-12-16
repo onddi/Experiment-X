@@ -1413,11 +1413,11 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
       g.drawImage(e.c, 0, 0, w, h);
       g.restore();
     });
-  if (S.obstacles === 'body' || S.obstacles === 'figure') {
+  if (youAs === 'body' || youAs === 'figure') {
     // Your silhouette from the camera, where the camera shows you on screen.
     const m = cam.body;
     if (!m || !cam.ready) return;
-    if (S.obstacles === 'figure') {
+    if (youAs === 'figure') {
       g.drawImage(figureImage(String(g.fillStyle)), 0, 0, w, h);
       return;
     }
@@ -1431,7 +1431,7 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
     }
     g.restore();
     g.drawImage(withFace(String(g.fillStyle), 'body'), 0, 0, w, h);
-  } else if (S.obstacles === 'head') {
+  } else if (youAs === 'head') {
     // Your head (or its features) from face tracking, where the camera shows you on screen.
     if (settings.obsHeadParts === 'both') {
       if (headPts.length) g.drawImage(withFace(String(g.fillStyle), 'head'), 0, 0, w, h);
@@ -1468,7 +1468,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : S.obstacles === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : S.obstacles === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -4613,7 +4613,10 @@ let linkFlash = 0;
 const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze'].includes(figFx()) || linkNeed.face || lightFace();
 const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
-const bodyObs = () => settings.obstacles === 'body' || settings.obstacles === 'figure';
+// You (camera): which of the three ways it's drawn (the silhouette, the
+// head, or the styled figure), worked out from Show and Style by youSync.
+let youAs: 'body' | 'head' | 'figure' | null = null;
+const bodyObs = () => youAs === 'body' || youAs === 'figure';
 // The FX light and mask can follow you too: the light from your hand or face, the mask your body's outline.
 const litOn = () => settings.partMaterial !== 'off' || settings.shadowAmt > 0;
 const lightHand = () => settings.lightFrom === 'hand' && litOn();
@@ -4621,12 +4624,10 @@ const lightFace = () => settings.lightFrom === 'face' && litOn();
 const maskBody = () => settings.maskMode !== 'off' && settings.maskShape === 'body';
 const bodyCut = () => bodyObs() || maskBody();
 // You, styled: body and face in one look.
-const figureObs = () => settings.obstacles === 'figure';
-const headObs = () => settings.obstacles === 'head';
+const figureObs = () => youAs === 'figure';
+const headObs = () => youAs === 'head';
 // The silhouette with your face in it: the face open, its features as obstacles.
 const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs());
-const faceStyleShown = () => (headObs() && settings.obsHeadParts !== 'head') || (bodyFaceOn() && !figureObs());
-const FIGURE_STYLES: [Settings['obsFigure'], string][] = [['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold statue'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
 const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails'], ['shadow', 'Shadow puppets'], ['voice', 'Voice shaping'], ['gaze', 'Gaze beam'], ['bridge', 'Two people'], ['freeze', 'Freeze frame'], ['breath', 'Breathing']];
 // You, styled's effect, when it's on.
 const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.obsFigureFx : 'none');
@@ -4634,10 +4635,71 @@ const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.
 const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 // Revealed by flow and Dissolve: you are drawn only by the particles.
 const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
-const FACE_STYLES: [Settings['obsFaceStyle'], string][] = [['drawn', 'Drawn'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['demon', 'Demon mask'], ['shonen', 'Action anime'], ['oni', 'Oni mask'], ['skin', 'Skin']];
+const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
+const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
+const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
+const youOn = () => settings.obstacles === 'you';
+// "you, head, demon": what Show and Style are, for the section's line.
+const youSummary = (cap = false) => {
+  const st = settings.obsYouStyle === 'plain' ? '' : `, ${label(YOU_STYLES, settings.obsYouStyle).toLowerCase()}`;
+  return `${cap ? 'You' : 'you'}: ${label(YOU_SHOW, settings.obsYouShow).toLowerCase()}${st}`;
+};
+// Older scenes had three kinds (Your silhouette, Your head, You, styled):
+// each becomes You with the Show and Style that look the same.
+function youStyleOfFace(): Settings['obsYouStyle'] {
+  const S = settings;
+  if (S.obsFaceStyle === 'skin') return S.obsFaceSkin === 'flat' ? 'plain' : S.obsFaceSkin;
+  if (S.obsFaceStyle === 'drawn') return 'plain';
+  return S.obsFaceStyle;
+}
+function youMigrate(): boolean {
+  const S = settings;
+  const o = S.obstacles;
+  if (o !== 'body' && o !== 'head' && o !== 'figure') return false;
+  if (o === 'figure') Object.assign(S, { obsYouShow: 'body', obsYouStyle: S.obsFigure, obsYouOpen: false });
+  else if (o === 'body') Object.assign(S, { obsYouShow: 'body', obsYouStyle: S.obsBodyFace ? youStyleOfFace() : 'plain', obsYouOpen: S.obsBodyFace });
+  else Object.assign(S, { obsYouShow: S.obsHeadParts === 'features' ? 'face' : 'head', obsYouStyle: S.obsHeadParts === 'head' ? 'plain' : youStyleOfFace(), obsYouOpen: S.obsHeadParts !== 'head' });
+  S.obstacles = 'you';
+  return true;
+}
+// Show and Style, read into the settings the drawing uses.
+let youSig = '';
+function youSync() {
+  const S = settings;
+  const migrated = youMigrate();
+  const sig = [S.obstacles, S.obsYouShow, S.obsYouStyle, S.obsYouOpen].join('|');
+  if (sig === youSig && !migrated) return;
+  youSig = sig;
+  if (!youOn()) {
+    youAs = null;
+  } else {
+    const st = S.obsYouStyle;
+    const plain = st === 'plain';
+    const drawn = (YOU_DRAWN as readonly string[]).includes(st);
+    // Plain draws the open face's features in one colour; the line styles draw it; the rest cover it.
+    S.obsFaceStyle = plain ? 'drawn' : drawn ? (st as Settings['obsFaceStyle']) : 'skin';
+    if (!plain && !drawn) S.obsFaceSkin = st as Settings['obsFaceSkin'];
+    const face = !plain || S.obsYouOpen;
+    if (S.obsYouShow === 'body') {
+      // A mask or Your camera covers all of you (the styled figure); otherwise the silhouette.
+      const covered = !plain && !drawn && st !== 'shaded';
+      youAs = covered ? 'figure' : 'body';
+      if (covered) S.obsFigure = st as Settings['obsFigure'];
+      S.obsBodyFace = face;
+    } else {
+      youAs = 'head';
+      S.obsHeadParts = S.obsYouShow === 'face' ? 'features' : face ? 'both' : 'head';
+    }
+  }
+  headFrame++;
+  if (migrated) {
+    save();
+    refresh();
+  }
+}
 const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyCut() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose || lightHand() || lightFace());
 // Which keys can turn the camera or a tracker on or off.
-const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'obsBodyFace', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
+const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
 
 function grabCamera() {
   if (!cam.ready) return;
@@ -14289,6 +14351,7 @@ if (TOP_LAYER) {
 
 function frame(now: number) {
   topTick();
+  youSync();
   // dt is in 60fps frames, clamped so a background tab doesn't explode the sim.
   const rawMs = Math.min(250, now - last);
   const dt = Math.min(3, (now - last) / (1000 / 60));
@@ -16140,21 +16203,19 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsFigure', 'obsFigureFx', 'obsBodyFace', 'obsHeadParts', 'obsFaceStyle', 'obsFaceSkin', 'obsHead', 'obsHeadFollow'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
-    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : settings.obstacles === 'figure' ? `you as ${label(FIGURE_STYLES, settings.obsFigure).toLowerCase()}` : settings.obstacles === 'head' ? (settings.obsHeadParts === 'head' ? 'your head' : 'your face') : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
-  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)'], ['figure', 'You, styled (camera)']] },
-  { kind: 'select', key: 'obsFigure', label: 'Style', options: FIGURE_STYLES, show: figureObs },
-  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: () => bodyObs() || headObs() },
-  { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features'], ['both', 'Head and face']], show: headObs },
-  { kind: 'select', key: 'obsFaceStyle', label: 'Face style', options: FACE_STYLES, show: faceStyleShown },
-  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['god', 'Greek god'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
-  { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: headObs },
-  { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => headObs() || bodyFaceOn() },
+    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
+  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['you', 'You (camera)']] },
+  { kind: 'select', key: 'obsYouShow', label: 'Show', options: YOU_SHOW, show: youOn },
+  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: youOn },
+  { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' },
+  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
+  { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && settings.obsYouShow !== 'body' },
+  { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && (settings.obsYouShow !== 'body' || bodyFaceOn()) },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
   { kind: 'select', key: 'obsFractal', label: 'Fractal', options: FRACTAL_ICONS, show: () => settings.obstacles === 'fractal' },
-  { kind: 'range', key: 'camRate', label: 'Silhouette updates per second', min: 1, max: 15, step: 1, show: bodyObs },
-  { kind: 'toggle', key: 'obsBodyFace', label: 'Your face in it', show: () => settings.obstacles === 'body' },
+  { kind: 'range', key: 'camRate', label: 'Cut-out updates per second', min: 1, max: 15, step: 1, show: () => youOn() && settings.obsYouShow === 'body' },
   { kind: 'toggle', key: 'obsPlace', label: 'Tap adds or removes circles, drag moves them', show: () => settings.obstacles === 'circles' },
   { kind: 'range', key: 'obsRadius', label: 'Circle size', min: 15, max: 220, step: 5, format: (v) => `${v}px`, show: () => settings.obstacles === 'circles' },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => settings.obstacles === 'text' },
@@ -16653,15 +16714,14 @@ const CONTROLS: Control[] = [
 
   { kind: 'heading', label: 'Your body', tab: 'camera' },
   { kind: 'section', id: 'mirror', label: 'Silhouette & mirror world', tab: 'camera', about: 'Particles flow round you, or the left half is reflected.',
-    summary: () => [settings.obstacles === 'body' ? 'silhouette' : settings.obstacles === 'figure' ? 'styled' : settings.obstacles === 'head' ? 'head' : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
-  { kind: 'buttons', buttons: [['Particles flow round your silhouette', () => set('obstacles', settings.obstacles === 'body' ? 'none' : 'body')]], active: () => settings.obstacles === 'body' },
-  { kind: 'toggle', key: 'obsBodyFace', label: 'Your face in it', show: () => settings.obstacles === 'body' },
-  { kind: 'buttons', buttons: [['Particles flow round your head', () => set('obstacles', settings.obstacles === 'head' ? 'none' : 'head')]], active: () => settings.obstacles === 'head' },
-  { kind: 'buttons', buttons: [['Particles flow round you, styled', () => set('obstacles', settings.obstacles === 'figure' ? 'none' : 'figure')]], active: () => settings.obstacles === 'figure' },
-  { kind: 'select', key: 'obsFigure', label: 'Style', options: FIGURE_STYLES, show: figureObs },
-  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: () => bodyObs() || headObs() },
+    summary: () => [youOn() ? youSummary() : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
+  { kind: 'buttons', buttons: [['Particles flow round you', () => set('obstacles', youOn() ? 'none' : 'you')]], active: youOn },
+  { kind: 'select', key: 'obsYouShow', label: 'Show', options: YOU_SHOW, show: youOn },
+  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: youOn },
+  { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' },
+  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
-  { kind: 'note', text: 'The silhouette and head are obstacles: Push, Follow and how often the silhouette updates are in Obstacles on the Motion tab.' },
+  { kind: 'note', text: 'You are an obstacle: Push, Head size, Follow and how often the cut-out updates are in Obstacles on the Motion tab.' },
 
   { kind: 'section', id: 'actions', label: 'Actions', fixed: true },
   {
@@ -19291,6 +19351,7 @@ if (settings.sndTick < 0) settings.sndTick = tickLevelNow();
 let prevEmitter: Emitter = settings.emitter;
 let dragHinted = false;
 function changed(keys: Set<keyof Settings>, morphing = false) {
+  youSync();
   if (settings.sndTick < 0) settings.sndTick = tickLevelNow();
   // Turning a Sound reaction on by hand while Music is off turns Music back on.
   if (!morphing && keys.size === 1 && bypass.has('music') && SND_REACT_KEYS.some((k) => keys.has(k) && settings[k])) setBypass('music', false);
@@ -20533,7 +20594,7 @@ const CAMERA_GRID: MgGrid = {
       group: 'Your body',
       when: 'Stand in view',
       cells: [
-        [{ label: 'flow round', get: () => (settings.obstacles === 'body' ? 1 : 0), put: (v) => set('obstacles', v > 0.05 ? 'body' : 'none') }],
+        [{ label: 'flow round', get: () => (youOn() ? 1 : 0), put: (v) => set('obstacles', v > 0.05 ? 'you' : 'none') }],
         null,
         null,
         null,
@@ -25104,7 +25165,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsFigure', 'obsFigureFx', 'obsBodyFace', 'obsHeadParts', 'obsFaceStyle', 'obsFaceSkin', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
@@ -25115,7 +25176,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     folds.push([1, wrap, det]);
     refreshers.push(() => {
       const o = settings.obstacles;
-      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'body' ? 'Your silhouette' : o === 'figure' ? `You as ${label(FIGURE_STYLES, settings.obsFigure).toLowerCase()}` : o === 'head' ? (settings.obsHeadParts === 'head' ? 'Your head' : 'Your face') : 'off';
+      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'you' ? youSummary(true): 'off';
     });
     wrap.append(row, det);
     list.append(wrap);
@@ -27394,7 +27455,7 @@ const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, f
 const REMIX_KEY = 'particle-field:remix';
 let remixCardList: RemixCard[] | null = null;
 // Scenes usable as donors: not ones that need your camera, a drawing or an image.
-const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && p.obstacles !== 'body' && p.obstacles !== 'head' && p.obstacles !== 'figure' && !p.camHands && !p.poseOn;
+const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && p.obstacles !== 'you' && p.obstacles !== 'body' && p.obstacles !== 'head' && p.obstacles !== 'figure' && !p.camHands && !p.poseOn;
 function remixCards(): RemixCard[] {
   if (remixCardList) return remixCardList;
   const cards: RemixCard[] = [];
@@ -27502,7 +27563,7 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
         if (Math.random() < (lead ? (wild ? 0.6 : 0.4) : wild ? 0.25 : 0.12)) {
           let opts = c.options.map(([o]) => o);
           if (c.key === 'shape') opts = opts.filter((o) => !['image', 'drawing', 'camera', 'none'].includes(o));
-          if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'body' && o !== 'head' && o !== 'figure');
+          if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'you');
           // A mask from your camera or your own picture needs you: not in a shuffle.
           if (c.key === 'maskShape') opts = opts.filter((o) => o !== 'body' && o !== 'image');
           if (opts.length) patch[k] = pickFresh(opts, (o) => `${k}=${o}`, seen);
@@ -27596,7 +27657,7 @@ function shuffle() {
       S[k] = D[k];
       keys.add(k as keyof Settings);
     }
-    if ((settings.obstacles === 'body' || settings.obstacles === 'head' || settings.obstacles === 'figure') && !('obstacles' in patch) && !locked.has('obstacles')) {
+    if ((youOn() || settings.obstacles === 'body' || settings.obstacles === 'head' || settings.obstacles === 'figure') && !('obstacles' in patch) && !locked.has('obstacles')) {
       settings.obstacles = 'none';
       keys.add('obstacles');
     }
@@ -32051,6 +32112,7 @@ playEntrance();
 // until a reload), so on load only start it straight away when it's already
 // allowed; otherwise wait for the first tap or key.
 syncLinks();
+youSync();
 if (camWanted() && !cam.on) {
   const later = () => {
     removeEventListener('pointerdown', later, true);

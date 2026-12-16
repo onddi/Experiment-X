@@ -488,7 +488,10 @@ export interface Settings {
   wellRange: number;
   placeWell: PlaceWell;
   showWells: boolean;
-  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'body' | 'head' | 'figure';
+  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'you' | 'body' | 'head' | 'figure'; // body, head and figure: older scenes, read as You
+  obsYouShow: 'body' | 'head' | 'face'; // You (camera): your whole body, your head, or just your face's features
+  obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
+  obsYouStyle: 'plain' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'shonen' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal'; // You (camera): how you're drawn
   obsFractal: string;
   obsFigure: 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal'; // You, styled: body and face in one look
   obsFigureFx: 'none' | 'reveal' | 'dissolve' | 'echoes' | 'contour' | 'emit' | 'gravity' | 'wake' | 'shadow' | 'voice' | 'gaze' | 'bridge' | 'freeze' | 'breath'; // You, styled: how the particles play with you
@@ -1375,6 +1378,9 @@ export const DEFAULTS: Settings = {
   obsFaceSkin: 'shaded',
   obsHead: 1.2,
   obsHeadFollow: 0.6,
+  obsYouShow: 'body',
+  obsYouOpen: false,
+  obsYouStyle: 'plain',
   topScene: '',
   topOpacity: 1,
   topBlend: 'normal',
