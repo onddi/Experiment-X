@@ -13820,10 +13820,65 @@ function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'mate
   const ownLight = (S.render === 'marbles' && !!glr) || fieldLit();
   return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lit: S.partMaterial !== 'off', lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: fieldLit() ? 0 : S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
 }
+// The mask's word, in its own look: font, case, lines, letter spacing,
+// thickness, slant and outline, fitted to the screen then sized, moved and turned.
+function maskWord(g: CanvasRenderingContext2D, W: number, H: number, raw: string) {
+  const S = settings;
+  let text = raw.slice(0, 48);
+  if (S.maskCase === 'upper') text = text.toUpperCase();
+  else if (S.maskCase === 'lower') text = text.toLowerCase();
+  const lines = (S.maskLines === 'stack' ? text.split(/\s+/).filter(Boolean) : [text.trim()]).slice(0, 6);
+  if (!lines.length) return;
+  // Each line's width at 1px, with the letter spacing (in ems) between letters.
+  g.font = fontCss(S.maskFont, 100);
+  const chars = lines.map((l) => [...l]);
+  const lineW = chars.map((cs) => cs.reduce((a, ch) => a + g.measureText(ch).width / 100, 0) + Math.max(0, cs.length - 1) * S.maskSpacing);
+  const lh = 1.05;
+  const fit = Math.min((H * 0.5) / Math.max(1, lines.length * lh * 0.9), (W * 0.9) / Math.max(0.01, ...lineW));
+  const fs = Math.max(4, fit * S.maskSize);
+  g.save();
+  g.translate(W / 2 + S.maskX * W, H / 2 - S.maskY * H);
+  g.rotate((-S.maskAngle * Math.PI) / 180);
+  g.transform(1, 0, -Math.tan((S.maskSlant * Math.PI) / 180), 1, 0, 0);
+  g.font = fontCss(S.maskFont, fs);
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  g.lineJoin = 'round';
+  g.strokeStyle = '#fff';
+  const each = (draw: (ch: string, x: number, y: number) => void) => {
+    chars.forEach((cs, i) => {
+      let x = (-lineW[i] * fs) / 2;
+      const y = (i - (lines.length - 1) / 2) * lh * fs;
+      for (const ch of cs) {
+        draw(ch, x, y);
+        x += g.measureText(ch).width + S.maskSpacing * fs;
+      }
+    });
+  };
+  // Thickness grows the letters with a stroke of the same white, or eats into them.
+  const grow = S.maskWeight * fs * 0.12;
+  if (S.maskOutline > 0) {
+    g.lineWidth = Math.max(1, S.maskOutline * fs * 0.08 + Math.max(0, grow));
+    each((ch, x, y) => g.strokeText(ch, x, y));
+  } else {
+    each((ch, x, y) => g.fillText(ch, x, y));
+    if (grow > 0) {
+      g.lineWidth = grow;
+      each((ch, x, y) => g.strokeText(ch, x, y));
+    } else if (grow < 0) {
+      g.globalCompositeOperation = 'destination-out';
+      g.lineWidth = -grow;
+      each((ch, x, y) => g.strokeText(ch, x, y));
+    }
+  }
+  g.restore();
+}
 // The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
 function maskSync() {
   const S = settings;
-  const sig = `${S.maskShape}|${S.maskShape === 'scene' ? S.shapeText : S.maskText}|${Math.round(w)}|${Math.round(h)}|${S.maskShape === 'body' ? bodyFrame : 0}|${S.maskShape === 'image' ? maskImgGen : 0}`;
+  const word = S.maskShape === 'word' || S.maskShape === 'scene';
+  if (word) fontReady(S.maskFont, () => (maskSig = ''));
+  const sig = `${S.maskShape}|${S.maskShape === 'scene' ? S.shapeText : S.maskText}|${Math.round(w)}|${Math.round(h)}|${S.maskShape === 'body' ? bodyFrame : 0}|${S.maskShape === 'image' ? maskImgGen : 0}|${S.maskSoft}|${word ? [S.maskFont, S.maskSize, S.maskWeight, S.maskSlant, S.maskSpacing, S.maskOutline, S.maskCase, S.maskLines, S.maskX, S.maskY, S.maskAngle].join(',') : ''}`;
   if (sig === maskSig) return;
   maskSig = sig;
   const k = Math.min(1, 1024 / Math.max(w, h, 1));
@@ -13834,7 +13889,7 @@ function maskSync() {
   const W = c.width;
   const H = c.height;
   g.fillStyle = '#fff';
-  g.filter = `blur(${Math.max(1, W / 300)}px)`;
+  g.filter = S.maskSoft > 0 ? `blur(${Math.max(0.5, (W * S.maskSoft) / 60)}px)` : 'none';
   if (S.maskShape === 'circle') {
     g.beginPath();
     g.arc(W / 2, H / 2, Math.min(W, H) * 0.36, 0, Math.PI * 2);
@@ -13870,14 +13925,7 @@ function maskSync() {
     }
     g.fill();
   } else {
-    const text = ((S.maskShape === 'scene' ? S.shapeText : S.maskText) || 'LIGHT').slice(0, 24);
-    let fs = H * 0.5;
-    g.font = `900 ${fs}px system-ui, sans-serif`;
-    fs *= Math.min(1, (W * 0.9) / Math.max(1, g.measureText(text).width));
-    g.font = `900 ${fs}px system-ui, sans-serif`;
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText(text, W / 2, H / 2);
+    maskWord(g, W, H, (S.maskShape === 'scene' ? S.shapeText : S.maskText) || 'LIGHT');
   }
   gpuFx.setMask(c);
   gpuFxGL?.setMask(c);
@@ -16899,6 +16947,7 @@ const isGlyphs = () => settings.render === 'glyphs' || (settings.render === 'mix
 const hasFlow = () => settings.flow > 0;
 const hasEmitter = () => settings.emitter !== 'none';
 const hasShape = () => settings.shape !== 'none';
+const maskWordOn = () => gpuFx.ok && settings.maskMode !== 'off' && (settings.maskShape === 'word' || settings.maskShape === 'scene');
 const ENTRANCES: [string, string][] = [
   ['drift', 'Drift in from all around'],
   ['formed', 'Already formed'],
@@ -17476,13 +17525,25 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Photos work best with Bright parts, Dark parts or Outlines: particles gather more densely where the image is brighter, darker or has edges. The image is used for this session only.', show: () => settings.shape === 'image' },
 
   { kind: 'section', about: 'Show particles only inside a word or shape, or cut that shape out of them.', id: 'vismask', label: 'Mask', tab: 'shape',
-    lock: ['maskMode', 'maskShape', 'maskText'],
+    lock: ['maskMode', 'maskShape', 'maskText', 'maskFont', 'maskSize', 'maskWeight', 'maskSlant', 'maskSpacing', 'maskOutline', 'maskCase', 'maskLines', 'maskX', 'maskY', 'maskAngle', 'maskSoft'],
     power: { on: () => settings.maskMode !== 'off', off: { maskMode: 'off' }, start: { maskMode: 'inside' } },
     summary: () => (settings.maskMode === 'off' ? 'off' : `${settings.maskMode} ${settings.maskShape === 'word' ? `“${settings.maskText}”` : settings.maskShape === 'scene' ? 'the word' : settings.maskShape === 'body' ? 'you' : settings.maskShape === 'image' ? 'your picture' : settings.maskShape}`) },
   { kind: 'note', text: 'Masks need FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
   { kind: 'select', key: 'maskMode', label: 'Show', options: [['off', 'Everywhere'], ['inside', 'Only inside'], ['outside', 'Only outside']], show: () => gpuFx.ok },
   { kind: 'select', key: 'maskShape', label: 'Shape', options: [['word', 'A word'], ['scene', 'The scene’s word'], ['circle', 'Circle'], ['heart', 'Heart'], ['band', 'Band'], ['body', 'You (camera)'], ['image', 'Your picture']], show: () => gpuFx.ok && settings.maskMode !== 'off' },
   { kind: 'text', key: 'maskText', label: 'Word', placeholder: 'Type a word', show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'word' },
+  { kind: 'select', key: 'maskFont', label: 'Font', options: FONT_OPTS, font: true, show: maskWordOn },
+  { kind: 'range', key: 'maskSize', label: 'Size', min: 0.2, max: 2, step: 0.05, format: pct, show: maskWordOn },
+  { kind: 'range', key: 'maskWeight', label: 'Thickness', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'as drawn' : v < 0 ? `thinner ${Math.round(-v * 100)}%` : `bolder ${Math.round(v * 100)}%`), show: maskWordOn },
+  { kind: 'range', key: 'maskSlant', label: 'Slant', min: -30, max: 30, step: 1, format: (v) => (v === 0 ? 'upright' : `${v}°`), show: maskWordOn },
+  { kind: 'range', key: 'maskSpacing', label: 'Letter spacing', min: -0.2, max: 1, step: 0.02, format: (v) => (v === 0 ? 'normal' : `${v > 0 ? '+' : ''}${Math.round(v * 100)}%`), show: maskWordOn },
+  { kind: 'range', key: 'maskOutline', label: 'Outline', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'solid' : `${Math.round(v * 100)}%`), show: maskWordOn },
+  { kind: 'select', key: 'maskCase', label: 'Case', options: [['typed', 'As typed'], ['upper', 'CAPITALS'], ['lower', 'small']], show: maskWordOn },
+  { kind: 'select', key: 'maskLines', label: 'Lines', options: [['one', 'One line'], ['stack', 'A word per line']], show: maskWordOn },
+  { kind: 'range', key: 'maskX', label: 'Position ←→', min: -0.5, max: 0.5, step: 0.01, format: signedPct, show: maskWordOn },
+  { kind: 'range', key: 'maskY', label: 'Position ↑↓', min: -0.5, max: 0.5, step: 0.01, format: signedPct, show: maskWordOn },
+  { kind: 'range', key: 'maskAngle', label: 'Angle', min: -180, max: 180, step: 1, format: (v) => `${v}°`, show: maskWordOn },
+  { kind: 'range', key: 'maskSoft', label: 'Soft edge', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'sharp' : pct(v)), show: () => gpuFx.ok && settings.maskMode !== 'off' },
   { kind: 'buttons', buttons: [['Choose picture…', () => pickMaskImage()]], show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'image' },
 
   { kind: 'section', about: 'Where the shape sits, how tightly the particles hold it, and how it forms.', id: 'place', label: 'Place', tab: 'shape', lock: ['shapeSize', 'homeStrength', 'shapeX', 'shapeY', 'shapeAngle', 'entrance', 'entranceTime', 'shapeCycle'],
