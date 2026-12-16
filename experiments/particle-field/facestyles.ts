@@ -7,13 +7,14 @@ export const STYLE_IDS: Record<string, number> = {
   kintsugi: 1, glass: 2, engrave: 3, wood: 4, stitch: 5, mosaic: 6, holo: 7, glitch: 8,
   type: 9, moire: 10, circuit: 11, mirror: 12, biolum: 13, xray: 14, ink: 15, brush: 16,
   tribal: 17, venetian: 18, noh: 19, plague: 20, kabuki: 21, aztec: 22, gasmask: 23, calavera: 24, doll: 25, wireskull: 26,
+  domino: 27, masquerade: 28, butterfly: 29, opera: 30, shades: 31, monocle: 32, goggles: 33, bandana: 34, jaw: 35, chains: 36,
 };
 // Styles that move on their own (or show the live camera), so they redraw as time passes.
-export const STYLE_MOVING = ['holo', 'glitch', 'circuit', 'mirror', 'biolum', 'ink', 'wireskull'];
+export const STYLE_MOVING = ['holo', 'glitch', 'circuit', 'mirror', 'biolum', 'ink', 'wireskull', 'masquerade', 'chains'];
 // Styles that read the camera picture (none now: only Your camera, drawn elsewhere).
 export const STYLE_VIDEO: string[] = [];
 // Masks that stand on their own: worn on their own, with no face or head under them.
-export const STYLE_FLOAT = ['venetian', 'noh', 'tribal', 'wireskull'];
+export const STYLE_FLOAT = ['venetian', 'noh', 'tribal', 'wireskull', 'domino', 'masquerade', 'butterfly', 'opera', 'shades', 'monocle', 'goggles', 'bandana', 'jaw', 'chains'];
 
 // The shared GLSL (ES 1.00): uniforms, helpers and look(), which returns a
 // premultiplied colour for a point of you. uv: face coordinates (0..1 across
@@ -97,6 +98,180 @@ vec4 mask(int id, vec2 uv, float dep, vec3 n0, vec2 P, vec3 c, vec3 L){
   // Eye holes are dark hollows, not your camera: the mask reads as a mask.
   vec3 cam = c * 0.04 + vec3(0.01) * (0.5 + 0.5 * diff);
   float inEye = fc * (1.0 - smoothstep(0.9, 1.0, eye));
+  // ---- Accessories: worn on their own, nothing of a face under them. ----
+  // a: how much of the accessory is here (0 where there is none).
+  vec2 Fe = F - EYE;
+  float sideR = step(0.5, uv.x); // one side only (opera mask, monocle)
+  float eyeHole = fc * (1.0 - smoothstep(0.9, 1.0, ell(F, EYE, vec2(0.075, 0.04))));
+  if (id == 27) {
+    // Lace domino: a black lace band across the eyes, solid at its edges.
+    float d = ell(F, vec2(0.16, 0.4 - 0.04 * F.x), vec2(0.3, 0.085));
+    float band = 1.0 - smoothstep(0.96, 1.0, d);
+    float edge = bnd(d - 0.93, 0.05, 0.02);
+    vec2 q = uv * vec2(70.0, 70.0);
+    float lace = max(bnd(sin(q.x + sin(q.y * 0.5) * 2.0), 0.25, 0.15), bnd(sin(length(fract(uv * 18.0) - 0.5) * 30.0), 0.3, 0.2));
+    float a = fc > 0.5 ? band * (1.0 - eyeHole) * max(edge, 0.25 + 0.7 * lace) : 0.25 + 0.7 * lace;
+    vec3 col = mix(vec3(0.03), c, 0.25) * (0.4 + 0.8 * diff) + spec * 0.4 * max(edge, lace);
+    return vec4(col * a, a);
+  }
+  if (id == 28) {
+    // Feathered masquerade: cat-eye corners swept up, feathers off one side, glitter.
+    float top = 0.33 - 0.55 * F.x * F.x - 0.35 * max(0.0, F.x - 0.25);
+    float bot = 0.48 - 0.1 * F.x - 0.6 * max(0.0, F.x - 0.3);
+    float m = smoothstep(top - 0.006, top + 0.006, F.y) * smoothstep(bot + 0.006, bot - 0.006, F.y) * step(F.x, 0.47);
+    float fea = 0.0;
+    vec3 fcol = vec3(0.0);
+    if (fc > 0.5 && uv.x > 0.5) {
+      for (int k = 0; k < 5; k++) {
+        float fk = float(k);
+        float an = 0.5 + fk * 0.2;
+        vec2 o = vec2(0.42, 0.25);
+        vec2 dv = vec2(cos(an), -sin(an));
+        vec2 q = vec2(F.x, F.y) - o;
+        float along = dot(q, dv), across = dot(q, vec2(-dv.y, dv.x));
+        float len = 0.32 - 0.03 * abs(fk - 2.0);
+        float wdt = 0.045 * sin(clamp(along / len, 0.0, 1.0) * 3.14159);
+        float f1 = step(0.0, along) * step(along, len) * (1.0 - smoothstep(wdt * 0.8, wdt, abs(across)));
+        float barb = 0.75 + 0.25 * sin(along * 300.0 + sign(across) * 20.0);
+        fea = max(fea, f1);
+        fcol = mix(fcol, mix(c, vec3(0.1, 0.05, 0.2), 0.3 + 0.1 * fk) * barb, f1);
+      }
+    }
+    float sparkle = step(0.97, hash(floor(uv * 120.0))) * (0.5 + 0.5 * sin(uTime * 6.0 + hash(floor(uv * 120.0)) * 30.0));
+    vec3 col = mix(c * 0.55, vec3(0.08, 0.04, 0.12), 0.35) * (0.35 + 0.8 * diff) + spec * 0.6 + sparkle * 0.8;
+    float rim = (bnd(F.y - top, 0.006, 0.003) + bnd(F.y - bot, 0.006, 0.003)) * step(F.x, 0.47) * fc;
+    col = mix(col, vec3(1.0, 0.82, 0.4) * (0.5 + 0.7 * diff), min(1.0, rim));
+    float a = fc > 0.5 ? max(m * (1.0 - eyeHole), fea) : 1.0;
+    col = mix(col, fcol * (0.5 + 0.6 * diff), fea * (1.0 - m));
+    return vec4(col * a, a);
+  }
+  if (id == 29) {
+    // Butterfly: wings out from the bridge of the nose, flapping when you blink.
+    float fl = 1.0 - 0.4 * uBlink;
+    vec2 q = vec2(F.x / fl, F.y);
+    float up = ell(q, vec2(0.24, 0.31), vec2(0.21, 0.15));
+    float lo = ell(q, vec2(0.17, 0.5), vec2(0.13, 0.1));
+    float w = 1.0 - smoothstep(0.96, 1.0, min(up, lo));
+    float body = (1.0 - smoothstep(0.012, 0.018, F.x)) * step(0.24, F.y) * step(F.y, 0.58);
+    float vein = bnd(sin(atan(q.y - 0.42, q.x) * 9.0), 0.08, 0.05) * 0.6 + bnd(min(up, lo) - 0.92, 0.05, 0.02);
+    float spot = 1.0 - smoothstep(0.035, 0.045, length(q - vec2(0.33, 0.28)));
+    vec3 wc = mix(c, vec3(1.0, 0.55, 0.15), 0.35) * (0.4 + 0.8 * diff);
+    vec3 col = mix(wc, vec3(0.05), max(vein, spot * 0.9));
+    col = mix(col, vec3(1.0), (1.0 - smoothstep(0.012, 0.02, length(q - vec2(0.33, 0.28)))) * 0.8);
+    col = mix(col, vec3(0.06) * (0.5 + diff), body);
+    float a = fc > 0.5 ? max(w * (1.0 - eyeHole), body) : 1.0;
+    return vec4(col * a, a);
+  }
+  if (id == 30) {
+    // Opera half mask: smooth porcelain over one side of your face.
+    float sx = uv.x - 0.5;
+    float m = smoothstep(-0.005, 0.005, sx) * smoothstep(0.06, 0.1, uv.y) * smoothstep(0.8, 0.74 - 0.15 * sx, uv.y) * (1.0 - smoothstep(0.43, 0.47, sx));
+    vec3 col = mix(vec3(0.95, 0.94, 0.9), c, 0.12) * (0.4 + 0.7 * diff) + spec * 0.6;
+    float a = fc > 0.5 ? m * (1.0 - eyeHole) : 1.0;
+    col = mix(col, vec3(0.6), bnd(sx, 0.004, 0.003) * fc * 0.6);
+    return vec4(col * a, a);
+  }
+  if (id == 31) {
+    // Shades: two dark lenses catching the light, a bridge and arms.
+    float le = ell(F, vec2(0.19, 0.41), vec2(0.12, 0.075));
+    float lens = 1.0 - smoothstep(0.95, 1.0, le);
+    float rim = bnd(le - 1.0, 0.07, 0.03);
+    float bridge = bnd(F.y - 0.385 + 0.15 * F.x, 0.008, 0.004) * step(F.x, 0.08);
+    float arm = bnd(F.y - 0.38, 0.008, 0.004) * step(0.3, F.x) * step(F.x, 0.5);
+    float frame = max(rim, max(bridge, arm));
+    vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
+    vec3 sky = mix(vec3(0.02, 0.02, 0.04), mix(c, vec3(0.7, 0.85, 1.0), 0.6), smoothstep(-0.1, 0.5, -r.y + (uv.x - 0.5) * 0.3));
+    vec3 col = mix(sky + spec, mix(vec3(0.05), c, 0.3) * (0.4 + 0.8 * diff) + spec * 0.5, frame);
+    float a = fc > 0.5 ? max(lens * 0.95, frame) : 1.0;
+    return vec4(col * a, a);
+  }
+  if (id == 32) {
+    // Monocle and moustache: a gold ring on a chain over one eye, a waxed moustache.
+    float le = ell(F, EYE, vec2(0.09, 0.09 * 1.1));
+    float ring = bnd(le - 1.0, 0.09, 0.04) * sideR;
+    float glass = (1.0 - smoothstep(0.95, 1.0, le)) * sideR;
+    float cy = clamp(F.y, 0.49, 0.98);
+    float chain = bnd(F.x - (0.2 + 0.25 * (cy - 0.49) - 0.15 * (cy - 0.49) * (cy - 0.49) * 4.0), 0.004, 0.003) * step(0.49, F.y) * step(F.y, 0.98) * sideR * step(0.5, fract(F.y * 120.0) + 0.3);
+    float yc = 0.645 + 0.03 * F.x - 3.0 * max(0.0, F.x - 0.14) * max(0.0, F.x - 0.14);
+    float th = 0.045 * (1.0 - smoothstep(0.1, 0.28, F.x)) + 0.009;
+    float mo = (1.0 - smoothstep(th * 0.85, th, abs(F.y - yc))) * step(F.x, 0.27);
+    vec3 gold = vec3(1.0, 0.8, 0.38) * (0.45 + 0.7 * diff) + spec;
+    vec3 hair = mix(vec3(0.5, 0.32, 0.16), c, 0.4) * (0.65 + 0.6 * diff) * (0.8 + 0.2 * sin(F.x * 400.0 + F.y * 60.0));
+    vec3 col = mix(mix(c, vec3(1.0), 0.6) * 0.3 + spec, gold, max(ring, chain));
+    col = mix(col, hair, mo);
+    float a = fc > 0.5 ? max(max(ring, chain), max(mo, glass * 0.22)) : 1.0;
+    return vec4(col * a, a);
+  }
+  if (id == 33) {
+    // Ski goggles: one wide mirrored lens, a padded rim, a strap.
+    float le = ell(F, vec2(0.0, 0.4), vec2(0.43, 0.11));
+    float lens = 1.0 - smoothstep(0.95, 1.0, le);
+    float rim = bnd(le - 1.0, 0.1, 0.04);
+    float strap = bnd(F.y - 0.4, 0.045, 0.01) * step(0.42, F.x);
+    vec3 r = reflect(vec3(0.0, 0.0, -1.0), n);
+    float t = -r.y + uv.x * 0.6;
+    vec3 mir = mix(mix(vec3(1.0, 0.35, 0.1), c, 0.3), mix(vec3(0.2, 0.4, 1.0), c, 0.3), smoothstep(-0.3, 0.6, t)) * (0.6 + 0.5 * diff) + spec;
+    vec3 pad = mix(vec3(0.05), c, 0.2) * (0.4 + 0.6 * diff);
+    vec3 col = mix(mir, pad, max(rim, strap));
+    float a = fc > 0.5 ? max(lens, max(rim, strap)) : 1.0;
+    return vec4(col * a, a);
+  }
+  if (id == 34) {
+    // Bandana: a cloth over your nose and mouth, a point at the chin, moving as you talk.
+    float top = 0.53 + 0.08 * F.x;
+    float bot = 1.02 + 0.1 * uJaw - 0.55 * F.x;
+    float m = smoothstep(top - 0.008, top + 0.008, F.y) * smoothstep(bot + 0.008, bot - 0.008, F.y) * step(F.x, 0.5);
+    vec2 q = uv * vec2(1.0, 1.0) + vec2(0.0, -0.08 * uJaw * smoothstep(0.65, 0.85, uv.y));
+    float fold = 0.85 + 0.15 * sin(q.y * 45.0 + F.x * 20.0) * smoothstep(0.6, 0.9, F.y);
+    vec3 ce = cellsId(q * 9.0);
+    float dots = (1.0 - smoothstep(0.1, 0.16, length(fract(q * 9.0) - 0.5))) * step(0.4, hash(ce.yz));
+    vec3 cloth = mix(vec3(0.7, 0.08, 0.08), c, 0.5);
+    vec3 col = mix(cloth, vec3(0.95), dots * 0.8) * (0.35 + 0.75 * diff) * fold;
+    float a = fc > 0.5 ? m : 1.0;
+    return vec4(col * a, a);
+  }
+  if (id == 35) {
+    // Skull jaw: just the bony lower face, the jaw dropping as yours does.
+    float drop = 0.1 * uJaw;
+    float outl = ell(F, vec2(0.0, 0.58), vec2(0.42, 0.4 + drop));
+    float inF = 1.0 - smoothstep(0.96, 1.0, outl);
+    float upper = step(0.6, F.y) * step(F.y, 0.715);
+    float lower = step(0.735 + drop, F.y);
+    float gap = step(0.715, F.y) * step(F.y, 0.735 + drop);
+    float teethU = step(0.67, F.y) * step(F.y, 0.715) * step(F.x, 0.2);
+    float teethL = step(0.735 + drop, F.y) * step(F.y, 0.78 + drop) * step(F.x, 0.19);
+    float tl = max(teethU, teethL);
+    float seams = bnd(fract(F.x * 26.0) - 0.5, 0.08, 0.04) * tl + bnd(F.y - 0.715, 0.002, 0.002) * step(F.x, 0.2);
+    vec3 bone = mix(vec3(0.92, 0.88, 0.78), c, 0.12) * (0.4 + 0.7 * diff) + spec * 0.3;
+    // Shading under the cheekbone and round the chin.
+    bone *= 1.0 - 0.4 * smoothstep(0.85, 1.0, outl) - 0.25 * bnd(F.x - 0.3, 0.05, 0.05) * step(F.y, 0.8);
+    vec3 col = mix(bone, vec3(0.15, 0.12, 0.1), seams);
+    float a = fc > 0.5 ? inF * max(upper, lower) * (1.0 - gap) : 1.0;
+    return vec4(col * a, a);
+  }
+  if (id == 36) {
+    // Face chains: beaded gold chains from temple to temple, a jewel on the brow and a drop below it.
+    float a = 0.0;
+    float hot = 0.0;
+    for (int k = 0; k < 3; k++) {
+      float fk = float(k);
+      float y0 = 0.18 + 0.15 * fk, sag = 0.1 + 0.04 * fk, span = 0.44;
+      float yc = y0 + sag * (1.0 - (F.x / span) * (F.x / span));
+      float bx = (floor(F.x / 0.022) + 0.5) * 0.022;
+      float byc = y0 + sag * (1.0 - (bx / span) * (bx / span));
+      float bead = (1.0 - smoothstep(0.006, 0.009, length(vec2(F.x - bx, F.y - byc)))) * step(F.x, span);
+      a = max(a, bead);
+      hot = max(hot, bead * step(0.9, hash(vec2(bx * 50.0, fk))));
+    }
+    float jewel = 1.0 - smoothstep(0.02, 0.026, abs(F.x) + abs(F.y - 0.24) * 0.8);
+    float drop = 1.0 - smoothstep(0.014, 0.02, length(vec2(F.x, (F.y - 0.3) * (F.y > 0.3 ? 0.6 : 1.4))));
+    vec3 gold = vec3(1.0, 0.8, 0.38) * (0.5 + 0.7 * diff) + spec;
+    vec3 gem = mix(c, vec3(0.9, 0.1, 0.3), 0.3) * (0.6 + 0.6 * diff) + spec * 1.5;
+    vec3 col = mix(gold, gem, max(max(jewel, drop), hot * 0.7));
+    col += vec3(1.0) * pow(max(0.0, sin(uTime * 3.0 + F.x * 40.0)), 30.0) * a;
+    a = fc > 0.5 ? max(a, max(jewel, drop)) : 1.0;
+    return vec4(col * a, a);
+  }
   if (id == 17) {
     // Tribal mask: dark carved wood, painted bands, almond eye slits.
     vec3 wood = mix(vec3(0.26, 0.14, 0.07), c * 0.45, 0.25) * (0.75 + 0.25 * noise(uv * vec2(4.0, 40.0)));
