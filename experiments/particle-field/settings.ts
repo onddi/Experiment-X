@@ -255,6 +255,46 @@ export interface Settings {
   sndPadGlide: number;
   sndPadHold: boolean;
   sndPadOct: 'low' | 'mid' | 'high';
+  /** The first pad's own level (0 … 1); the Pad track level moves every layer. */
+  sndPadLevel: number;
+  sndPadChop: import('./sound.ts').PadChop;
+  sndPadChopDepth: number;
+  /** Pads layered on top of the first (0 … 3): Pad 2, 3 and 4. */
+  sndPadLayers: number;
+  /** Each layer's own settings, as the first pad has them (the Pad level moves them all). */
+  sndPad2: number;
+  sndPad2Sound: import('./sound.ts').PadSound;
+  sndPad2Tone: number;
+  sndPad2Oct: 'low' | 'mid' | 'high';
+  sndPad2Hold: boolean;
+  sndPad2Width: number;
+  sndPad2Breath: number;
+  sndPad2Glide: number;
+  sndPad2Pump: number;
+  sndPad2Chop: import('./sound.ts').PadChop;
+  sndPad2ChopDepth: number;
+  sndPad3: number;
+  sndPad3Sound: import('./sound.ts').PadSound;
+  sndPad3Tone: number;
+  sndPad3Oct: 'low' | 'mid' | 'high';
+  sndPad3Hold: boolean;
+  sndPad3Width: number;
+  sndPad3Breath: number;
+  sndPad3Glide: number;
+  sndPad3Pump: number;
+  sndPad3Chop: import('./sound.ts').PadChop;
+  sndPad3ChopDepth: number;
+  sndPad4: number;
+  sndPad4Sound: import('./sound.ts').PadSound;
+  sndPad4Tone: number;
+  sndPad4Oct: 'low' | 'mid' | 'high';
+  sndPad4Hold: boolean;
+  sndPad4Width: number;
+  sndPad4Breath: number;
+  sndPad4Glide: number;
+  sndPad4Pump: number;
+  sndPad4Chop: import('./sound.ts').PadChop;
+  sndPad4ChopDepth: number;
   sndBassTone: number;
   /** Bass shape, each -1 … 1 (0: the sound as it comes). */
   sndBassSnap: number;
@@ -1075,6 +1115,43 @@ export const DEFAULTS: Settings = {
   sndPadGlide: 0.5,
   sndPadHold: false,
   sndPadOct: 'mid',
+  sndPadLevel: 1,
+  sndPadChop: 'off',
+  sndPadChopDepth: 0.9,
+  sndPadLayers: 0,
+  sndPad2: 0.8,
+  sndPad2Sound: 'shimmer',
+  sndPad2Tone: 0,
+  sndPad2Oct: 'mid',
+  sndPad2Hold: false,
+  sndPad2Width: 0.5,
+  sndPad2Breath: 0.35,
+  sndPad2Glide: 0.5,
+  sndPad2Pump: 0,
+  sndPad2Chop: 'off',
+  sndPad2ChopDepth: 0.9,
+  sndPad3: 0.8,
+  sndPad3Sound: 'strings',
+  sndPad3Tone: 0,
+  sndPad3Oct: 'mid',
+  sndPad3Hold: false,
+  sndPad3Width: 0.5,
+  sndPad3Breath: 0.35,
+  sndPad3Glide: 0.5,
+  sndPad3Pump: 0,
+  sndPad3Chop: 'off',
+  sndPad3ChopDepth: 0.9,
+  sndPad4: 0.8,
+  sndPad4Sound: 'mist',
+  sndPad4Tone: 0,
+  sndPad4Oct: 'mid',
+  sndPad4Hold: false,
+  sndPad4Width: 0.5,
+  sndPad4Breath: 0.35,
+  sndPad4Glide: 0.5,
+  sndPad4Pump: 0,
+  sndPad4Chop: 'off',
+  sndPad4ChopDepth: 0.9,
   sndBassTone: 0,
   sndBassSnap: 0,
   sndBassRes: 0,
