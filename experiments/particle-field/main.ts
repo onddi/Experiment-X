@@ -1699,6 +1699,11 @@ function step(dt: number) {
   const obPass = fxNow === 'reveal' || fxNow === 'dissolve';
   const dsOn = fxNow === 'dissolve';
   const ctOn = fxNow === 'contour';
+  const gvOn = fxNow === 'gravity';
+  const gvReach = Math.min(w, h) * 0.45;
+  const gvPull = 0.35 * (1 + (headBlend[0]?.jawOpen ?? 0) * 3);
+  const wkOn = fxNow === 'wake' && !!ob;
+  if (wkOn) wakeUpdate(ob!, dt);
   // Dissolve fills you to your deepest point, gathering particles from round you.
   const dsDepth = dsOn && ob ? obDeepest(ob) * 0.95 : 0;
   const dsReach = Math.min(w, h) * 0.3;
@@ -2263,6 +2268,28 @@ function step(dt: number) {
             const out = Math.min(-d + 1, 6 * dt);
             px[i] += nx * out;
             py[i] += ny * out;
+          }
+        }
+      }
+    }
+    if ((gvOn || wkOn) && ob) {
+      const gx = (px[i] / OB_CELL) | 0;
+      const gy = (py[i] / OB_CELL) | 0;
+      if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
+        const c = gy * ob.W + gx;
+        if (wkOn) {
+          // Wake trails: the current you left behind.
+          vx[i] += wkX[c] * 0.12 * dt;
+          vy[i] += wkY[c] * 0.12 * dt;
+        } else {
+          const d = ob.sd[c];
+          if (d > 0 && d < gvReach) {
+            // Gravity well: drawn in, and round, so they orbit and settle on you.
+            const f = 1 - d / gvReach;
+            const p = gvPull * f * f * dt;
+            const nx = ob.nx[c], ny = ob.ny[c];
+            vx[i] += (-nx - ny * 0.7) * p;
+            vy[i] += (-ny + nx * 0.7) * p;
           }
         }
       }
@@ -3167,7 +3194,7 @@ const headObs = () => settings.obstacles === 'head';
 const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs());
 const faceStyleShown = () => (headObs() && settings.obsHeadParts !== 'head') || (bodyFaceOn() && !figureObs());
 const FIGURE_STYLES: [Settings['obsFigure'], string][] = [['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold statue'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
-const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters']];
+const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails']];
 // You, styled's effect, when it's on.
 const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.obsFigureFx : 'none');
 // Whether there's a you to play with: a cut-out, or a tracked face for the head.
@@ -4540,6 +4567,32 @@ function obDeepest(f: ObField) {
   for (let k = 0; k < f.sd.length; k++) if (f.sd[k] < lo) lo = f.sd[k];
   deepOf = { f, v: -lo };
   return -lo;
+}
+
+// Wake trails: where your outline moves, the field nearby is pushed the way
+// you went, and that current lingers and fades over a few seconds.
+let wkX = new Float32Array(0);
+let wkY = new Float32Array(0);
+let wkPrev: ObField | null = null;
+function wakeUpdate(f: ObField, dt: number) {
+  const N = f.W * f.H;
+  if (wkX.length !== N) (wkX = new Float32Array(N)), (wkY = new Float32Array(N)), (wkPrev = null);
+  const k = Math.pow(0.994, dt);
+  for (let q = 0; q < N; q++) (wkX[q] *= k), (wkY[q] *= k);
+  const prev = wkPrev;
+  if (prev === f) return;
+  wkPrev = f;
+  if (!prev || prev.sd.length !== N) return;
+  for (let q = 0; q < N; q++) {
+    const d = f.sd[q];
+    if (d <= 0 || d > 120) continue;
+    // Closer than before: you came this way (push on); further: you left (drawn after you).
+    const moved = Math.max(-40, Math.min(40, prev.sd[q] - d));
+    if (Math.abs(moved) < 1) continue;
+    const a = moved * 0.12 * (1 - d / 120);
+    wkX[q] = Math.max(-8, Math.min(8, wkX[q] + f.nx[q] * a));
+    wkY[q] = Math.max(-8, Math.min(8, wkY[q] + f.ny[q] * a));
+  }
 }
 
 // Contour field: rings rippling out from your outline, faster with the music.
