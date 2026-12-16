@@ -1486,7 +1486,8 @@ function headLook(): string {
 }
 // Head shape: the head's outline, when You shows your head; else your face's.
 function headShape(): Settings['obsYouHeadShape'] {
-  return youOn() && settings.obsYouShow === 'head' ? settings.obsYouHeadShape : 'face';
+  const s = settings.obsYouHeadShape;
+  return youOn() && settings.obsYouShow === 'head' && HEAD_SHAPES.some(([k]) => k === s) ? s : 'face';
 }
 // A styled head is drawn a little larger than a plain one (the face keeps its
 // size), so there is a band of it round the face to see.
@@ -1709,7 +1710,7 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
     c.height = Math.max(1, Math.round(h));
     return c;
   };
-  const m = mk();
+  let m = mk();
   const mg = m.getContext('2d')!;
   if (colour === 'palette' && shades.length) {
     // The scene's whole palette, swept across the screen.
@@ -1719,6 +1720,18 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
   } else mg.fillStyle = col;
   traceObstacles(mg, id);
   if (style === 'solid' || style === 'faint') return keep(m);
+  // You (camera): the Look is for your outline, so it's built from your
+  // shape with the face filled in; the face itself goes back on top, crisp.
+  const pic = m;
+  const you = id === 1 && youOn() && headPts.length > 0;
+  const faceGrow = (youAs === 'head' ? settings.obsHead : 1) * 1.03;
+  if (you) {
+    m = mk();
+    const sg = m.getContext('2d')!;
+    sg.drawImage(pic, 0, 0);
+    sg.fillStyle = colour === 'palette' ? '#fff' : col;
+    headPts.forEach((p) => traceHead(sg, p, 'face', faceGrow));
+  }
   const out = mk();
   const g = out.getContext('2d')!;
   // The shape's edge: grown a little in every direction, the shape cut out.
@@ -1780,6 +1793,23 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
     g.filter = 'none';
     g.globalAlpha = 0.45;
     g.drawImage(m, 0, 0);
+  }
+  // You (camera): the Look is for your shape; your face (its Style) stays
+  // drawn crisp on top, so the two work together.
+  if (you) {
+    const fc = mk();
+    const fg = fc.getContext('2d')!;
+    fg.fillStyle = '#fff';
+    headPts.forEach((p) => traceHead(fg, p, 'face', faceGrow));
+    fg.globalCompositeOperation = 'source-in';
+    fg.drawImage(pic, 0, 0);
+    g.globalAlpha = 1;
+    g.filter = 'none';
+    g.shadowColor = 'transparent';
+    g.globalCompositeOperation = 'destination-out';
+    headPts.forEach((p) => traceHead(g, p, 'face', faceGrow));
+    g.globalCompositeOperation = 'source-over';
+    g.drawImage(fc, 0, 0);
   }
   return keep(out);
 }
@@ -4738,7 +4768,7 @@ const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
 const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
 const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
-const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Round'], ['egg', 'Egg'], ['block', 'Block'], ['alien', 'Alien dome'], ['hood', 'Hood'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes']];
+const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Round'], ['egg', 'Egg'], ['block', 'Block'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes']];
 const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as face'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
 const youOn = () => settings.obstacles === 'you';
@@ -7413,7 +7443,7 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
 // Head shapes, in the face's own frame: x across, y up the face, in face
 // lengths (chin to forehead) from its centre. The face sits at y -0.5..0.5,
 // about 0.8 wide. Own shapes replace the face outline; the rest add to it.
-const HEAD_OWN = ['round', 'egg', 'block', 'alien', 'hood'];
+const HEAD_OWN = ['round', 'egg', 'block'];
 function headShapeTrace(g: CanvasRenderingContext2D, shape: string, cx: number, cy: number, ux: number, uy: number, L: number) {
   const rx = -uy, ry = ux;
   const at = (x: number, y: number): [number, number] => [cx + (rx * x + ux * y) * L, cy + (ry * x + uy * y) * L];
@@ -7435,11 +7465,6 @@ function headShapeTrace(g: CanvasRenderingContext2D, shape: string, cx: number, 
   };
   if (shape === 'round') loop((t) => [Math.cos(t) * 0.68, 0.1 + Math.sin(t) * 0.68]);
   else if (shape === 'egg') loop((t) => [Math.cos(t) * 0.52 * (1 + 0.16 * Math.sin(t)), 0.12 + Math.sin(t) * 0.72]);
-  else if (shape === 'alien')
-    loop((t) => {
-      const s = Math.sin(t);
-      return [Math.cos(t) * 0.7 * (s > 0 ? 1 : 1 - s * s * 0.6), 0.06 + (s > 0 ? 0.95 : 0.6) * s];
-    });
   else if (shape === 'block') {
     const pts: [number, number][] = [];
     const r = 0.14, x0 = 0.5 - r, yT = 0.78 - r, yB = -0.6 + r;
@@ -7450,14 +7475,6 @@ function headShapeTrace(g: CanvasRenderingContext2D, shape: string, cx: number, 
     arc(-x0, yT, Math.PI / 2);
     arc(-x0, yB, Math.PI);
     arc(x0, yB, Math.PI * 1.5);
-    poly(pts);
-  } else if (shape === 'hood') {
-    const pts: [number, number][] = [];
-    for (let k = 0; k <= 24; k++) {
-      const t = (k / 24) * Math.PI;
-      pts.push([Math.cos(t) * 0.78, 0.12 + Math.sin(t) * 0.82]);
-    }
-    pts.push([-0.8, -0.3], [-0.88, -0.78], [0.88, -0.78], [0.8, -0.3]);
     poly(pts);
   } else if (shape === 'horns') {
     for (const s of [1, -1]) {

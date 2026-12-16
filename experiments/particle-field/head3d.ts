@@ -20,7 +20,7 @@ export type HeadPaint = {
   vid?: [number, number, number, number]; // screen → video pixels: (P - [0,1]) / [2,3]
   glow: 0 | 1 | 2; // none, glowing light, glowing darkness
 };
-export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'alien', 'hood', 'horns', 'ears', 'crown', 'spikes'];
+export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'horns', 'ears', 'crown', 'spikes'];
 
 const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
 const FS = `precision highp float;
@@ -50,31 +50,22 @@ float map(vec3 p){
   if (uShape == 1) return sdEll(p - vec3(0.0, 0.08, -0.38), vec3(0.58, 0.64, 0.6));
   if (uShape == 2) { vec3 e = p - vec3(0.0, 0.14, -0.4); e.x /= 1.0 + 0.16 * e.y; return sdEll(e, vec3(0.46, 0.74, 0.56)) * 0.85; }
   if (uShape == 3) return sdRBox(p - vec3(0.0, 0.1, -0.38), vec3(0.5, 0.68, 0.56), 0.14);
-  if (uShape == 4) return smin(sdEll(p - vec3(0.0, 0.42, -0.6), vec3(0.64, 0.82, 0.8)), sdEll(p - vec3(0.0, -0.2, -0.25), vec3(0.36, 0.42, 0.4)), 0.25);
   float d = skull(p);
-  if (uShape == 5) {
-    float open = sdEll(p - vec3(0.0, -0.02, 0.4), vec3(0.44, 0.6, 0.72));
-    float shell = abs(sdEll(p - vec3(0.0, 0.12, -0.42), vec3(0.68, 0.84, 0.76))) - 0.05;
-    float drape = sdRCone(p, vec3(0.0, -0.35, -0.45), vec3(0.0, -0.95, -0.45), 0.58, 0.72);
-    // Soft folds down the cloth.
-    drape += 0.015 * sin(atan(p.z + 0.42, p.x) * 9.0) * smoothstep(0.2, -0.6, p.y);
-    return min(d, max(smin(shell, drape, 0.2), -open));
-  }
-  if (uShape == 6) {
+  if (uShape == 4) {
     vec3 a0 = vec3(0.3, 0.44, -0.25), a1 = vec3(0.62, 0.62, -0.3), a2 = vec3(0.76, 0.94, -0.2), a3 = vec3(0.6, 1.2, -0.02);
     float h = min(min(sdRCone(q, a0, a1, 0.13, 0.1), sdRCone(q, a1, a2, 0.1, 0.06)), sdRCone(q, a2, a3, 0.06, 0.012));
     // Growth rings along the horn.
     h += 0.006 * sin(length(q - a0) * 70.0) * smoothstep(0.9, 0.2, length(q - a0));
     return smin(d, h, 0.08);
   }
-  if (uShape == 7) {
+  if (uShape == 5) {
     vec3 e = q - vec3(0.0, 0.0, -0.4); e.z *= 2.4;
     float ear = sdRCone(e, vec3(0.34, 0.44, 0.0), vec3(0.52, 1.0, 0.0), 0.17, 0.02) / 2.4;
     // The inner ear, hollowed from the front.
     float inner = sdRCone(e - vec3(-0.01, 0.0, 0.16), vec3(0.35, 0.5, 0.0), vec3(0.5, 0.9, 0.0), 0.1, 0.01) / 2.4;
     return smin(d, max(ear, -inner), 0.06);
   }
-  if (uShape == 8) {
+  if (uShape == 6) {
     vec3 c = p - vec3(0.0, 0.58, -0.4);
     float r = length(c.xz); float an = atan(c.z, c.x);
     float top = 0.12 + 0.2 * pow(abs(cos(an * 3.5)), 6.0);
@@ -90,7 +81,7 @@ float map(vec3 p){
     float stone = length(vec3(rs.x, c.y - 0.05, rs.y)) - 0.028;
     return min(d, min(crown, min(ball, stone)));
   }
-  if (uShape == 9) {
+  if (uShape == 7) {
     vec3 o = vec3(0.0, 0.15, -0.42);
     for (int i = 0; i < 7; i++) {
       float th = 0.35 + float(i) * 0.4;
