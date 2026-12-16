@@ -493,14 +493,14 @@ export interface Settings {
   obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'marble' | 'crystals' | 'metal' | 'thorns' | 'lattice'; // You (camera), Head: the head's outline round your face
   obsYouHead: 'plain' | 'match' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark'; // You (camera), Head: what the head round your face is made of
   obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
-  obsYouStyle: 'plain' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'shonen' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal'; // You (camera): how you're drawn
+  obsYouStyle: 'plain' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'shonen' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush'; // You (camera): how you're drawn
   obsFractal: string;
-  obsFigure: 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal'; // You, styled: body and face in one look
+  obsFigure: 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush'; // You, styled: body and face in one look
   obsFigureFx: 'none' | 'reveal' | 'dissolve' | 'echoes' | 'contour' | 'emit' | 'gravity' | 'wake' | 'shadow' | 'voice' | 'gaze' | 'bridge' | 'freeze' | 'breath' | 'magnet' | 'ink' | 'twin' | 'mood' | 'moons' | 'sand' | 'burn' | 'heart' | 'portal' | 'swarm'; // You, styled: how the particles play with you
   obsBodyFace: boolean; // the silhouette with your face (eyes, brows, nose, lips) in it
   obsHeadParts: 'head' | 'features' | 'both'; // the whole head, eyes, brows, nose and lips, or the head with the face in it
   obsFaceStyle: 'drawn' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'demon' | 'shonen' | 'oni' | 'skin'; // how the face's features are drawn
-  obsFaceSkin: 'flat' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal'; // the Skin style's surface
+  obsFaceSkin: 'flat' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush'; // the Skin style's surface
   obsHead: number; // head obstacle size, × the face outline
   obsHeadFollow: number; // 0 … 1, how tightly it follows your head
   obsIcon: string;

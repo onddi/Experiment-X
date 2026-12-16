@@ -4,12 +4,14 @@
 // mesh, contour lines or halftone dots over the whole body, inked cartoon and
 // anime shading, or a material with its own detail (ribs for Bone, feathers,
 // fur, glowing cracks, folds of cloth…). Returns false without WebGL 2.
+import { STYLE_GLSL, STYLE_IDS, styleUniforms, type StyleInputs } from './facestyles.ts';
 
 export type BodyFrame = { cx: number; cy: number; S: number; ux: number; uy: number }; // the face's centre, length and up, in output pixels
 
 export const BODY_MODES: Record<string, number> = {
   shaded: 0, mesh: 1, lines: 2, dots: 3, cartoon: 4, anime: 5, shonen: 6,
   gold: 10, god: 11, skull: 12, lion: 13, eagle: 14, bull: 15, demon: 16, angel: 17, oni: 18, ghibli: 19, monk: 20, light: 21, dark: 22,
+  ...Object.fromEntries(Object.entries(STYLE_IDS).map(([k, v]) => [k, 29 + v])),
 };
 // Styles that move on their own.
 export const BODY_MOVING = ['demon', 'light', 'dark'];
@@ -18,16 +20,9 @@ const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
 const FS = `precision highp float;
 uniform sampler2D uSm, uBg, uTex;
 uniform vec2 uRes, uC, uUp;
-uniform float uS, uTime;
+uniform float uS, uK;
 uniform int uMode, uHasTex;
-uniform vec3 uCol;
-
-float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-float noise(vec2 p){
-  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
-}
-float fbm(vec2 p){ return noise(p) * 0.5 + noise(p * 2.03) * 0.3 + noise(p * 4.1) * 0.2; }
+${STYLE_GLSL}
 // Cell edges (Voronoi): 0 on an edge, larger inside a cell.
 float cells(vec2 p){
   vec2 i = floor(p), f = fract(p);
@@ -72,6 +67,12 @@ void main(){
   float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 24.0);
   float fres = pow(1.0 - n.z, 2.0);
 
+  if (uMode >= 30) {
+    // The shared styles, at the face's scale over the whole body.
+    vec4 lk = look(uMode - 29, vec2(lx * 0.45 + 0.5, 0.45 - ly * 0.45), h, n, p / uK, uS / uK);
+    gl_FragColor = lk * inside;
+    return;
+  }
   if (uMode == 0) {
     col = uCol * (0.25 + 0.85 * diff) + spec * 0.2;
   } else if (uMode == 1) {
@@ -276,7 +277,7 @@ function init(): boolean {
     return false;
   }
   gl.useProgram(prog);
-  for (const k of ['uSm', 'uBg', 'uTex', 'uRes', 'uC', 'uUp', 'uS', 'uTime', 'uMode', 'uHasTex', 'uCol']) U[k] = gl.getUniformLocation(prog, k);
+  for (const k of ['uSm', 'uBg', 'uTex', 'uRes', 'uC', 'uUp', 'uS', 'uK', 'uMode', 'uHasTex']) U[k] = gl.getUniformLocation(prog, k);
   const b = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, b);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -298,7 +299,7 @@ function init(): boolean {
 
 // mask: the silhouette (white, any size, covering the output); out is drawn
 // at the scale given (0.5 = half the output's pixels); fr in output pixels.
-export function renderBody(out: HTMLCanvasElement, mask: HTMLCanvasElement, W: number, H: number, mode: string, colour: [number, number, number], fr: BodyFrame, time: number, tex?: TexImageSource): boolean {
+export function renderBody(out: HTMLCanvasElement, mask: HTMLCanvasElement, W: number, H: number, mode: string, inp: StyleInputs, fr: BodyFrame, tex?: TexImageSource): boolean {
   if (!init() || !gl) return false;
   const id = BODY_MODES[mode];
   if (id === undefined) return false;
@@ -341,9 +342,9 @@ export function renderBody(out: HTMLCanvasElement, mask: HTMLCanvasElement, W: n
   gl.uniform2f(U.uC, fr.cx * k, fr.cy * k);
   gl.uniform2f(U.uUp, fr.ux, fr.uy);
   gl.uniform1f(U.uS, S);
-  gl.uniform1f(U.uTime, time);
+  gl.uniform1f(U.uK, k);
   gl.uniform1i(U.uMode, id);
-  gl.uniform3fv(U.uCol, colour);
+  styleUniforms(gl, prog, 3, inp, false);
   gl.clearColor(0, 0, 0, 0);
   gl.clear(gl.COLOR_BUFFER_BIT);
   gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
