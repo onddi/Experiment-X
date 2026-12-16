@@ -1684,6 +1684,7 @@ function drawObstacles(fade: number, light: boolean) {
   if (figFx() === 'gaze') drawBeam(light);
   if (figFx() === 'burn') drawBurn(light);
   if (figFx() === 'magnet') drawPoles(light);
+  drawFx2(light);
   ctx.restore();
 }
 // Styled obstacles (Look: solid, outline, glow; white, scene colours or dark),
@@ -4750,7 +4751,7 @@ let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
 const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || FACE_FX.includes(figFx()) || linkNeed.face || lightFace();
-const handsTracked = () => figFx() === 'magnet' || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
+const handsTracked = () => ['magnet', 'grab', 'paint', 'clap', 'lightning'].includes(figFx()) || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
 // A styled whole body uses your skeleton for its form.
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose || (youOn() && settings.obsYouShow === 'body' && youBodyStyle() !== 'plain') || avatarOn() || HEAD_3D_SHOULDERS.includes(headShape());
 // You (camera): which of the three ways it's drawn (the silhouette, the
@@ -4768,7 +4769,7 @@ const figureObs = () => youAs === 'figure';
 const headObs = () => youAs === 'head';
 // The silhouette with your face in it: the face open, its features as obstacles.
 const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs() || headShape() !== 'face');
-const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails'], ['shadow', 'Shadow puppets'], ['voice', 'Voice shaping'], ['gaze', 'Gaze beam'], ['bridge', 'Two people'], ['freeze', 'Freeze frame'], ['breath', 'Breathing'], ['magnet', 'Magnet hands'], ['ink', 'Ink trail'], ['twin', 'Mirror twin'], ['mood', 'Mood weather'], ['moons', 'Orbiting moons'], ['sand', 'Sand sculpture'], ['burn', 'Afterimage burn'], ['heart', 'Heartbeat'], ['portal', 'Portal'], ['swarm', 'Swarm follows gaze']];
+const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails'], ['shadow', 'Shadow puppets'], ['voice', 'Voice shaping'], ['gaze', 'Gaze beam'], ['bridge', 'Two people'], ['freeze', 'Freeze frame'], ['breath', 'Breathing'], ['magnet', 'Magnet hands'], ['ink', 'Ink trail'], ['twin', 'Mirror twin'], ['mood', 'Mood weather'], ['moons', 'Orbiting moons'], ['sand', 'Sand sculpture'], ['burn', 'Afterimage burn'], ['heart', 'Heartbeat'], ['portal', 'Portal'], ['swarm', 'Swarm follows gaze'], ['grab', 'Pinch to grab'], ['paint', 'Finger paint'], ['clap', 'Clap shockwave'], ['blink', 'Blink flash'], ['wink', 'Wink sparks'], ['kiss', 'Kiss bubbles'], ['tongue', 'Tongue lash'], ['lightning', 'Lightning hands'], ['quake', 'Jump quake'], ['rain', 'Rain on you'], ['slowmo', 'Slow motion'], ['beat', 'Beat dance'], ['whisper', 'Whisper vs shout']];
 // One line on the picked Effect, shown under it.
 const FX_ABOUT: Record<Settings['obsFigureFx'], string> = {
   none: 'Particles just flow round you.',
@@ -4795,6 +4796,19 @@ const FX_ABOUT: Record<Settings['obsFigureFx'], string> = {
   heart: 'The field pulses out from your chest, once a second or on the music\u2019s beat.',
   portal: 'Open your mouth: it swallows the particles near it, and your eyes shoot them out.',
   swarm: 'A flock chases where your head points; blink to scatter it.',
+  grab: 'Pinch to pick up the particles near your fingers; open your hand to throw them.',
+  paint: 'Your fingertips leave streams of particles that the flow carries off.',
+  clap: 'Bring your hands together and a shockwave blasts out from between them.',
+  blink: 'Blink both eyes and every particle flips its colour round the palette.',
+  wink: 'Wink and sparks burst out of that eye.',
+  kiss: 'Pucker your lips to blow bubbles; they float up and pop into particles.',
+  tongue: 'Stick out your tongue, or snap your mouth open, and a whip of particles cracks out.',
+  lightning: 'An arc crackles between your hands, brighter the closer they are, throwing particles off it.',
+  quake: 'Jump or duck fast and a quake rolls along the floor.',
+  rain: 'Everything rains down; on you it runs along your outline and drips off.',
+  slowmo: 'The faster you move, the slower the field round you gets.',
+  beat: 'On the music\u2019s beat (twice a second with none) you flash and the field kicks.',
+  whisper: 'Quiet sound makes the particles shimmer near you; loud sound blows them away. With no sound on, how wide your mouth opens.',
 };
 // Effects the GPU step can run as they are: they only change the obstacle or draw on top.
 const FX_GPU_OK: Settings['obsFigureFx'][] = ['none', 'echoes', 'twin', 'burn'];
@@ -4909,7 +4923,7 @@ function avatarLayer(): HTMLCanvasElement | null {
 }
 const youOn = () => settings.obstacles === 'you';
 // Effects that need your face tracked, whatever Show is.
-const FACE_FX: Settings['obsFigureFx'][] = ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze', 'mood', 'moons', 'portal', 'swarm', 'heart', 'sand'];
+const FACE_FX: Settings['obsFigureFx'][] = ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze', 'mood', 'moons', 'portal', 'swarm', 'heart', 'sand', 'blink', 'wink', 'kiss', 'tongue', 'quake', 'whisper'];
 // "you, head, demon": what Show and Style are, for the section's line.
 const youSummary = (cap = false) => {
   const st = settings.obsYouStyle === 'plain' ? '' : `, ${label(YOU_STYLES, settings.obsYouStyle).toLowerCase()}`;
@@ -7080,6 +7094,8 @@ function sandTick() {
 // The per-particle forces of this batch.
 function moreForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: ObField | null) => void) | null {
   inkOn = fx === 'ink' && !!rvShades;
+  const f2 = fx2Forces(fx);
+  if (f2) return f2;
   if (fx === 'magnet') {
     poleTick();
     if (!poles.length) return null;
@@ -7271,6 +7287,360 @@ function moreForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: O
 }
 let moonA = 0;
 
+// ---- Effects, second set: hands, small face moves, body, time and sound ----
+// A particle taken from the field and put somewhere, hot, as if just made.
+function fxSpawn(x: number, y: number, vX: number, vY: number) {
+  for (let tries = 0; tries < 6; tries++) {
+    const i = (Math.random() * n) | 0;
+    if (free[i] || dead[i] || kid[i]) continue;
+    px[i] = ox[i] = x;
+    py[i] = oy[i] = y;
+    vx[i] = vX;
+    vy[i] = vY;
+    ghost[i] = 90;
+    hot[i] = HOT;
+    if (age[i] > span[i] - FADE_OUT) age[i] = FADE_IN;
+    return i;
+  }
+  return -1;
+}
+// A hand's points on screen, its size (wrist to the middle knuckle) and pinch.
+function handInfo(k: number) {
+  const hd = cam.hands[k];
+  if (!hd) return null;
+  const P = (q: number): [number, number] => [toSx(hd.x[q]), toSy(hd.y[q])];
+  const [wx, wy] = P(0), [mx, my] = P(9);
+  const size = Math.hypot(mx - wx, my - wy) || 40;
+  const [tx, ty] = P(4), [ix, iy] = P(8);
+  return { P, size, palm: [mx, my] as [number, number], tip: [ix, iy] as [number, number], pinch: Math.hypot(tx - ix, ty - iy) / size, pinchAt: [(tx + ix) / 2, (ty + iy) / 2] as [number, number] };
+}
+// The face's centre, size and up direction on screen.
+function faceInfo() {
+  const p = headPts[0];
+  if (!p) return null;
+  const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+  const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+  return { X, Y, S, cx: p[p.length - 2], cy: p[p.length - 1], ux: (X(10) - X(152)) / S, uy: (Y(10) - Y(152)) / S };
+}
+let grabbed = new Uint8Array(0);
+let grabWas = false;
+let grabAt: [number, number] = [0, 0];
+let grabV: [number, number] = [0, 0];
+let grabThrow = 0;
+let clapWas = 1e9;
+let blinkBoth = false;
+let winkWas = [false, false];
+let kissAt = 0;
+let bubbles: { x: number; y: number; r: number; vx: number; vy: number; life: number }[] = [];
+let tongueAt = 0;
+let jawWas = 0;
+let bolts: { pts: [number, number][]; a: number } | null = null;
+let quakeY: number | null = null;
+let quakeAt = 0;
+let beatFlash = 0;
+let beatAt = 0;
+let loud = 0;
+function fx2Tick(now: number, dt: number) {
+  const fx = figFx();
+  if (grabbed.length < cap) grabbed = new Uint8Array(cap);
+  if (fx !== 'grab' && grabWas) (grabbed.fill(0), (grabWas = false));
+  if (fx !== 'kiss') bubbles = [];
+  bolts = null;
+  beatFlash *= Math.pow(0.02, dt);
+  if (n < 50) return;
+  ensureFxArrays();
+  const f = faceInfo();
+  const bl = headBlend[0] ?? {};
+  if (fx === 'grab') {
+    // Pinch: grab what's near; let go: it flies off the way your hand moved.
+    const h = handInfo(0);
+    const pinching = !!h && h.pinch < 0.45;
+    if (h && pinching) {
+      const [x, y] = h.pinchAt;
+      if (grabWas && dt > 0) grabV = [(x - grabAt[0]) / dt, (y - grabAt[1]) / dt];
+      grabAt = [x, y];
+    }
+    if (!pinching && grabWas) grabThrow = 1;
+    grabWas = pinching;
+  }
+  if (fx === 'paint') {
+    // Each fingertip in view leaves a stream behind it.
+    cam.hands.forEach((_, k) => {
+      const h = handInfo(k);
+      if (!h) return;
+      for (let j = 0; j < 6; j++) fxSpawn(h.tip[0] + (Math.random() - 0.5) * 6, h.tip[1] + (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6);
+    });
+  }
+  if (fx === 'clap') {
+    // Two palms meeting: a shockwave from between them.
+    const a = handInfo(0), b = handInfo(1);
+    const d = a && b ? Math.hypot(a.palm[0] - b.palm[0], a.palm[1] - b.palm[1]) / ((a.size + b.size) / 2) : 1e9;
+    if (d < 1.1 && clapWas >= 1.1 && a && b) {
+      const R = Math.min(w, h);
+      addWave('ripple', (a.palm[0] + b.palm[0]) / 2, (a.palm[1] + b.palm[1]) / 2, { force: 2.2, width: R * 0.08, speed: 2.2 });
+    }
+    clapWas = d;
+  }
+  if (fx === 'blink' && f) {
+    // Both eyes shut: every particle's colour flips round the palette.
+    const both = (bl.eyeBlinkLeft ?? 0) > 0.5 && (bl.eyeBlinkRight ?? 0) > 0.5;
+    if (both && !blinkBoth) for (let i = 0; i < n; i++) (tone[i] = (tone[i] + 0.5) % 1), (hot[i] = Math.max(hot[i], HOT * 0.4));
+    blinkBoth = both;
+  }
+  if (fx === 'wink' && f) {
+    // One eye shut, the other open: a burst of sparks from the shut one.
+    (['eyeBlinkRight', 'eyeBlinkLeft'] as const).forEach((key, s) => {
+      const other = s ? 'eyeBlinkRight' : 'eyeBlinkLeft';
+      const on = (bl[key] ?? 0) > 0.55 && (bl[other] ?? 0) < 0.3;
+      if (on && !winkWas[s]) {
+        const ring = FACE_EYES[s];
+        let ex = 0, ey = 0;
+        ring.forEach((q) => ((ex += f.X(q)), (ey += f.Y(q))));
+        ex /= ring.length;
+        ey /= ring.length;
+        for (let j = 0; j < 140; j++) {
+          const a = Math.random() * Math.PI * 2, v = f.S * (0.02 + Math.random() * 0.05);
+          fxSpawn(ex, ey, Math.cos(a) * v, Math.sin(a) * v);
+        }
+      }
+      winkWas[s] = on;
+    });
+  }
+  if (fx === 'kiss' && f) {
+    // Puckered lips blow bubbles; they float up and pop into particles.
+    const pk = bl.mouthPucker ?? 0;
+    if (pk > 0.45 && now - kissAt > 450) {
+      kissAt = now;
+      const mx = (f.X(13) + f.X(14)) / 2, my = (f.Y(13) + f.Y(14)) / 2;
+      bubbles.push({ x: mx, y: my, r: f.S * (0.06 + Math.random() * 0.06), vx: (Math.random() - 0.5) * f.S * 0.3, vy: -f.S * (0.25 + Math.random() * 0.2), life: 1.6 + Math.random() * 1.2 });
+    }
+    bubbles = bubbles.filter((b) => {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.x += Math.sin(now / 300 + b.r) * 0.4;
+      b.r *= 1 + 0.15 * dt;
+      b.life -= dt;
+      if (b.life > 0) return true;
+      for (let j = 0; j < 70; j++) {
+        const a = (j / 70) * Math.PI * 2, v = b.r * 0.03 * (0.6 + Math.random());
+        fxSpawn(b.x + Math.cos(a) * b.r, b.y + Math.sin(a) * b.r, Math.cos(a) * v, Math.sin(a) * v);
+      }
+      addWave('ripple', b.x, b.y, { force: 0.5, width: b.r, speed: 1.2, quiet: true });
+      return false;
+    });
+  }
+  if (fx === 'tongue' && f) {
+    // Tongue out, or the jaw snapping open: a whip of particles cracks out of the mouth.
+    const jaw = bl.jawOpen ?? 0;
+    const snap = dt > 0 ? (jaw - jawWas) / dt : 0;
+    jawWas = jaw;
+    if (((bl.tongueOut ?? 0) > 0.3 || snap > 4) && now - tongueAt > 600) {
+      tongueAt = now;
+      const mx = (f.X(13) + f.X(14)) / 2, my = (f.Y(13) + f.Y(14)) / 2;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      for (let j = 0; j < 160; j++) {
+        const t = j / 160;
+        // Down from the chin and curling to one side, faster toward the tip.
+        const dx = -f.ux * t + -f.uy * side * t * t * 0.8, dy = -f.uy * t + f.ux * side * t * t * 0.8;
+        const v = f.S * 0.09 * t;
+        fxSpawn(mx + dx * f.S * 0.2, my + dy * f.S * 0.2, dx * v, dy * v);
+      }
+    }
+  }
+  if (fx === 'lightning') {
+    // Between your hands: a jagged arc, brighter as they come together.
+    const a = handInfo(0), b = handInfo(1);
+    if (a && b) {
+      const [x0, y0] = a.palm, [x1, y1] = b.palm;
+      const d = Math.hypot(x1 - x0, y1 - y0);
+      const near = Math.max(0, 1 - d / (Math.min(w, h) * 0.9));
+      const pts: [number, number][] = [];
+      const N = 14;
+      for (let j = 0; j <= N; j++) {
+        const t = j / N, jit = j && j < N ? (Math.random() - 0.5) * d * 0.18 * Math.sin(t * Math.PI) : 0;
+        pts.push([x0 + (x1 - x0) * t + (-(y1 - y0) / (d || 1)) * jit, y0 + (y1 - y0) * t + ((x1 - x0) / (d || 1)) * jit]);
+      }
+      bolts = { pts, a: 0.35 + 0.65 * near };
+    }
+  }
+  if (fx === 'quake' && f) {
+    // A sudden jump or drop of your head: a quake along the floor.
+    const y = f.cy;
+    if (quakeY !== null && dt > 0) {
+      const v = (y - quakeY) / dt / f.S;
+      if (Math.abs(v) > 3.2 && now - quakeAt > 700) {
+        quakeAt = now;
+        addWave('ripple', f.cx, h + Math.min(w, h) * 0.05, { force: 2.4, width: Math.min(w, h) * 0.1, speed: 2 });
+      }
+    }
+    quakeY = y;
+  }
+  if (fx === 'beat' && fxHasYou()) {
+    // On the beat (or twice a second with no music): you flash and the field kicks.
+    const on = reacting() ? audio.levels.beat && now - beatAt > 250 : now - beatAt > 500;
+    if (on) {
+      beatAt = now;
+      beatFlash = 1;
+      const cx = f ? f.cx : w / 2, cy = f ? f.cy + f.S : h * 0.6;
+      addWave('ripple', cx, cy, { force: 1.2, width: Math.min(w, h) * 0.06, speed: 1.8, quiet: true });
+    }
+  }
+  if (fx === 'whisper') {
+    // How loud: the music or microphone level, or how wide your mouth is with none.
+    const lv = reacting() ? audio.levels.level : (bl.jawOpen ?? 0) * 1.2;
+    loud += (lv - loud) * Math.min(1, dt * 8);
+  }
+}
+// The second set's per-particle forces.
+function fx2Forces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: ObField | null) => void) | null {
+  if (fx === 'grab' && (grabWas || grabThrow)) {
+    const [gx, gy] = grabAt;
+    const R = Math.min(w, h) * 0.14;
+    const thr = grabThrow;
+    const [tvx, tvy] = grabV;
+    grabThrow = 0;
+    return (i, dt) => {
+      if (thr) {
+        if (grabbed[i]) (grabbed[i] = 0), (vx[i] += tvx / 60 * 1.3 + (Math.random() - 0.5) * 2), (vy[i] += tvy / 60 * 1.3 + (Math.random() - 0.5) * 2);
+        return;
+      }
+      const dx = gx - px[i], dy = gy - py[i];
+      const d = Math.hypot(dx, dy);
+      if (!grabbed[i] && d < R) grabbed[i] = 1;
+      if (!grabbed[i]) return;
+      // Held: sprung to the pinch, swirling a little.
+      vx[i] = vx[i] * 0.8 + (dx * 0.08 - dy * 0.01) * dt;
+      vy[i] = vy[i] * 0.8 + (dy * 0.08 + dx * 0.01) * dt;
+      hot[i] = Math.max(hot[i], HOT * 0.3);
+    };
+  }
+  if (fx === 'lightning' && bolts) {
+    const pts = bolts.pts, a = bolts.a;
+    const R = Math.min(w, h) * 0.06;
+    const [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1];
+    const L = Math.hypot(x1 - x0, y1 - y0) || 1;
+    const ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+    return (i, dt) => {
+      const rx = px[i] - x0, ry = py[i] - y0;
+      const t = rx * ux + ry * uy;
+      if (t < 0 || t > L) return;
+      const s = -rx * uy + ry * ux;
+      if (Math.abs(s) > R) return;
+      // Thrown off the arc, crackling.
+      const k = (1 - Math.abs(s) / R) * a * dt;
+      vx[i] += (-uy * Math.sign(s || 1) * 1.6 + (Math.random() - 0.5) * 2) * k;
+      vy[i] += (ux * Math.sign(s || 1) * 1.6 + (Math.random() - 0.5) * 2) * k;
+      hot[i] = Math.max(hot[i], HOT * a);
+    };
+  }
+  if (fx === 'rain') {
+    // Rain: everything falls; on you it runs down your outline and drips off.
+    return (i, dt, ob) => {
+      vy[i] += 0.16 * dt;
+      vx[i] *= Math.pow(0.985, dt);
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      const c = gy * ob.W + gx;
+      const d = ob.sd[c];
+      if (d > 6) return;
+      // Along the surface, downhill, and a little off it.
+      let tx = -ob.ny[c], ty = ob.nx[c];
+      if (ty < 0) (tx = -tx), (ty = -ty);
+      vx[i] += (tx * 0.5 + ob.nx[c] * 0.25) * dt;
+      vy[i] += (ty * 0.2 + ob.ny[c] * 0.25) * dt;
+      ghost[i] = Math.max(ghost[i], 2);
+    };
+  }
+  if (fx === 'slowmo' && youE > 0.05) {
+    // Moving fast: the field round you slows right down.
+    const k = Math.min(1, youE * 0.6);
+    const R = Math.min(w, h) * 0.35;
+    return (i, dt, ob) => {
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      const d = ob.sd[gy * ob.W + gx];
+      if (d > R) return;
+      const damp = Math.pow(1 - 0.22 * k * (1 - Math.max(0, d) / R), dt);
+      vx[i] *= damp;
+      vy[i] *= damp;
+    };
+  }
+  if (fx === 'beat' && beatFlash > 0.05) {
+    const fl = beatFlash;
+    return (i, _dt, ob) => {
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      if (ob.sd[gy * ob.W + gx] < 40) hot[i] = Math.max(hot[i], HOT * fl);
+    };
+  }
+  if (fx === 'whisper' && headPts[0]) {
+    const f = faceInfo()!;
+    const lv = loud;
+    const R = f.S * 3;
+    const mx = (f.X(13) + f.X(14)) / 2, my = (f.Y(13) + f.Y(14)) / 2;
+    return (i, dt) => {
+      const dx = px[i] - mx, dy = py[i] - my;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d > R * (1 + lv * 2)) return;
+      if (lv < 0.45) {
+        // A whisper: a shimmer close to you.
+        const s = (0.1 + lv) * (1 - d / R) * dt;
+        vx[i] += (Math.random() - 0.5) * 3 * s;
+        vy[i] += (Math.random() - 0.5) * 3 * s;
+        if (lv > 0.08) hot[i] = Math.max(hot[i], HOT * 0.2);
+      } else {
+        // A shout: blown away from your mouth.
+        const s = (lv - 0.4) * 3 * (1 - d / (R * (1 + lv * 2))) * dt;
+        vx[i] += (dx / d) * s;
+        vy[i] += (dy / d) * s;
+      }
+    };
+  }
+  return null;
+}
+// What the second set draws: lightning, bubbles, your beat flash.
+function drawFx2(light: boolean) {
+  const fx = figFx();
+  if (fx === 'lightning' && bolts) {
+    ctx.save();
+    ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+    ctx.lineJoin = 'round';
+    for (const [lw, al, col] of [[10, 0.18, '170,200,255'], [4, 0.5, '200,220,255'], [1.6, 1, '255,255,255']] as const) {
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = `rgba(${col},${al * bolts.a})`;
+      ctx.beginPath();
+      bolts.pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (fx === 'kiss' && bubbles.length) {
+    ctx.save();
+    ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+    for (const b of bubbles) {
+      const gr = ctx.createRadialGradient(b.x - b.r * 0.3, b.y - b.r * 0.3, b.r * 0.1, b.x, b.y, b.r);
+      gr.addColorStop(0, 'rgba(255,255,255,0.25)');
+      gr.addColorStop(0.8, 'rgba(180,220,255,0.06)');
+      gr.addColorStop(1, 'rgba(220,240,255,0.5)');
+      ctx.fillStyle = gr;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (fx === 'beat' && beatFlash > 0.03 && fxHasYou()) {
+    ctx.save();
+    ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+    ctx.globalAlpha = beatFlash * 0.45;
+    ctx.drawImage(lookImage(), 0, 0, w, h);
+    ctx.restore();
+  }
+}
+
 let figFxAt = 0;
 function figureFxTick(now: number) {
   const dt = figFxAt ? Math.min(0.1, (now - figFxAt) / 1000) : 0;
@@ -7288,6 +7658,7 @@ function figureFxTick(now: number) {
   burnTick(now, dt);
   heartTick(now);
   sandTick();
+  fx2Tick(now, dt);
 }
 
 // The silhouette (or the whole head) with the face cut out of it and the
