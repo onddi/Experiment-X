@@ -31,7 +31,8 @@ import { FACE_TRIS, FACE_UV } from './facemesh.ts';
 import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
 import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
 import { renderFace, STYLE_IDS, STYLE_MOVING, STYLE_VIDEO, type StyleInputs } from './facestyles.ts';
-import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, type HeadPaint } from './head3d.ts';
+import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, type HeadPaint, type HeadPose } from './head3d.ts';
+import { avatarLoad, avatarRender, avatarState, avatarError, avatarOnReady } from './avatar.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
 import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SOUNDS, TICK_PATTERNS, STEP_SOUNDS, SCAN_DIRS, STEP_RATES, CHIME_SOUNDS, PAD_SOUNDS, ENGINES, BASS_SOUNDS, pct, GFX_LENSES, GFX_BLURS, GFX_SURFACES, FLOW_TYPES, label, POINTER_MODES, CLICK_MODES, RENDERS, PAL_BGS, SPEC_LAYOUTS, COLOR_BY, BEAT_ACTIONS, TOP_BLENDS } from './options.ts';
@@ -1452,7 +1453,9 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
     g.drawImage(withFace(String(g.fillStyle), 'body'), 0, 0, w, h);
   } else if (youAs === 'head') {
     // Your head (or its features) from face tracking, where the camera shows you on screen.
-    if (settings.obsHeadParts === 'both') {
+    const av = avatarOn() ? avatarLayer() : null;
+    if (av) g.drawImage(av, 0, 0, w, h);
+    else if (settings.obsHeadParts === 'both') {
       if (headPts.length) g.drawImage(withFace(String(g.fillStyle), 'head'), 0, 0, w, h);
     } else if (obGridPass) {
       const parts = settings.obsHeadParts;
@@ -1553,7 +1556,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -1735,7 +1738,7 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
   // colours; a picked Colour tints it.
   const tintAs = tint ?? (colour === 'scene' ? col : null);
   // (The crafted and digital styles take the colour in themselves.)
-  if (id === 1 && youOn() && tintAs && !STYLE_IDS[settings.obsYouStyle]) {
+  if (id === 1 && youOn() && tintAs && !STYLE_IDS[settings.obsYouStyle] && !avatarOn()) {
     const t = mk();
     const tg = t.getContext('2d')!;
     tg.drawImage(m, 0, 0);
@@ -1752,7 +1755,7 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
   // You (camera): the Look is for your outline, so it's built from your
   // shape with the face filled in; the face itself goes back on top, crisp.
   const pic = m;
-  const you = id === 1 && youOn() && headPts.length > 0;
+  const you = id === 1 && youOn() && headPts.length > 0 && !avatarOn();
   const faceGrow = (youAs === 'head' ? settings.obsHead : 1) * 1.03;
   if (you) {
     m = mk();
@@ -4803,7 +4806,69 @@ const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as con
 const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal'], ['kintsugi', 'Kintsugi'], ['glass', 'Stained glass'], ['engrave', 'Engraving'], ['wood', 'Woodcarving'], ['stitch', 'Embroidery'], ['mosaic', 'Mosaic'], ['holo', 'Hologram'], ['glitch', 'Glitch'], ['type', 'Type'], ['moire', 'Op-art'], ['circuit', 'Circuit'], ['mirror', 'Broken mirror'], ['biolum', 'Bioluminescent'], ['xray', 'X-ray'], ['ink', 'Ink in water'], ['brush', 'Brushstrokes'], ['tribal', 'Tribal mask'], ['venetian', 'Venetian mask'], ['noh', 'Noh mask'], ['plague', 'Plague doctor'], ['kabuki', 'Kabuki paint'], ['aztec', 'Aztec mosaic'], ['gasmask', 'Gas mask'], ['calavera', 'Day of the Dead'], ['doll', 'Porcelain doll'], ['wireskull', 'Wireframe skull']];
 const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Bubble'], ['egg', 'Hatching egg'], ['block', 'Cube'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice'], ['halo', 'Halo'], ['laurel', 'Laurel wreath'], ['circlet', 'Circlet'], ['veil', 'Veil'], ['visor', 'Visor'], ['plumes', 'Feather plumes'], ['shards', 'Floating shards'], ['ribbon', 'Ribbon'], ['stars', 'Constellation'], ['petals', 'Petals'], ['smoke', 'Smoke ring'], ['atom', 'Atom']];
 const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as face'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
-const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
+const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only'], ['avatar', 'Avatar']];
+// Avatars: CC0 characters from the 100Avatars set (opensourceavatars.com),
+// fetched when first picked; or your own VRM or GLB.
+const AVATARS: [string, string, string][] = [['olivia', 'Olivia', 'https://arweave.net/MgsNlTetzAoVEC6E-lswj65vp7StkOZXXd5OjjqzYZI'], ['robert', 'Robert', 'https://arweave.net/gwG7w4bY-A5c3R6A6GOz3xBCgbPvkFQmqPIDtvnNsYI'], ['devil', 'Devil', 'https://arweave.net/gfVzs1oH_aPaHVxpQK86HT_rqzyrFPOUKUrDJ30yprs'], ['skull', 'Skull', 'https://arweave.net/oiwKG3vW0dVdUNWaidyQS8ZOxN3V_Qrz8__FW-SBwLc']];
+const AVATAR_OPTS: [string, string][] = [...AVATARS.map(([k, l]) => [k, l] as [string, string]), ['file', 'Your own model']];
+let avatarFile: { name: string; buf: ArrayBuffer } | null = null;
+const avatarOn = () => youOn() && settings.obsYouShow === 'avatar';
+function avatarWant() {
+  if (!avatarOn()) return;
+  const k = settings.obsYouAvatar;
+  if (k === 'file') {
+    if (avatarFile) avatarLoad(`file:${avatarFile.name}:${avatarFile.buf.byteLength}`, async () => avatarFile!.buf);
+    return;
+  }
+  const a = AVATARS.find(([id]) => id === k) ?? AVATARS[0];
+  avatarLoad(a[0], async () => {
+    const r = await fetch(a[2]);
+    if (!r.ok) throw new Error(`download failed (${r.status})`);
+    return r.arrayBuffer();
+  });
+}
+avatarOnReady(() => {
+  headFrame++;
+  if (avatarState() === 'error') showToast(`Couldn’t load that avatar: ${avatarError()}. VRM and GLB files work.`);
+});
+const avatarInput = document.createElement('input');
+avatarInput.type = 'file';
+avatarInput.accept = '.vrm,.glb';
+avatarInput.addEventListener('change', async () => {
+  const f = avatarInput.files?.[0];
+  avatarInput.value = '';
+  if (!f) return;
+  avatarFile = { name: f.name, buf: await f.arrayBuffer() };
+  if (settings.obsYouAvatar !== 'file') {
+    settings.obsYouAvatar = 'file';
+    changed(new Set(['obsYouAvatar']));
+  }
+  avatarWant();
+  refresh();
+});
+// The avatar, one per tracked face, as a picture over the whole screen.
+const avatarCache = { key: '', c: document.createElement('canvas'), one: document.createElement('canvas'), any: false };
+function avatarLayer(): HTMLCanvasElement | null {
+  avatarWant();
+  if (avatarState() !== 'ready') return null;
+  const key = [headFrame, Math.floor(performance.now() / 33), w, h].join('|');
+  const A = avatarCache;
+  if (A.key === key) return A.any ? A.c : null;
+  A.key = key;
+  A.c.width = Math.max(1, Math.round(w));
+  A.c.height = Math.max(1, Math.round(h));
+  const g = A.c.getContext('2d')!;
+  A.any = false;
+  headPts.forEach((p, k) => {
+    const pose = facePose(k, p, settings.obsHead);
+    if (!pose) return;
+    const at = avatarRender(A.one, pose, headBlend[k] ?? {}, camMap.mir < 0);
+    if (!at) return;
+    g.drawImage(A.one, at.x, at.y, at.s, at.s);
+    A.any = true;
+  });
+  return A.any ? A.c : null;
+}
 const youOn = () => settings.obstacles === 'you';
 // Effects that need your face tracked, whatever Show is.
 const FACE_FX: Settings['obsFigureFx'][] = ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze', 'mood', 'moons', 'portal', 'swarm', 'heart', 'sand'];
@@ -7522,14 +7587,11 @@ function rgbOf(c: string): [number, number, number] {
 // Moving shapes redraw 20 times a second; others only when the head moves.
 const headTick3d = () => (HEAD_3D_MOVING.includes(headShape()) ? Math.floor(performance.now() / 50) : 0);
 const headMotion = new Map<number, { x: number; y: number; t: number; move: number; stillAt: number }>();
-function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
+// Your head's pose for the 3D heads and avatars: its axes on screen, centre,
+// length, and how it moves.
+function facePose(slot: number, p: Float32Array, grow: number): HeadPose | null {
   const f = cam.faces[slot];
-  if (!f || f.z.length <= 454 || !HEAD_3D_SHAPES.includes(headShape())) return null;
-  const look = headLook();
-  const geo = [headFrame, headShape(), grow, w, h, headTick3d()].join('|');
-  const key = [geo, colour, look, look === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
-  let e = head3dCache.get(slot);
-  if (e && (e.key === key || (obGridPass && e.geo === geo))) return e;
+  if (!f || f.z.length <= 454) return null;
   const sc = camMap.sc, mir = camMap.mir;
   const v = (a: number, b: number): [number, number, number] => [(f.x[b] - f.x[a]) * sc * mir, (f.y[b] - f.y[a]) * sc, (f.z[b] - f.z[a]) * sc];
   const len = (a: number[]) => Math.hypot(a[0], a[1], a[2]) || 1;
@@ -7552,7 +7614,19 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
   if (dt < 1) mo.move += (Math.min(1, spd / 1.5) - mo.move) * Math.min(1, dt * 4);
   if (spd > 0.35) mo.stillAt = now;
   Object.assign(mo, { x: cx, y: cy, t: now });
-  const pose = { R, U, F, cx, cy, L: Lpx * grow, time: now / 1000, move: mo.move, still: (now - mo.stillAt) / 1000, voice: headBlend[slot]?.jawOpen ?? 0 };
+  return { R, U, F, cx, cy, L: Lpx * grow, time: now / 1000, move: mo.move, still: (now - mo.stillAt) / 1000, voice: headBlend[slot]?.jawOpen ?? 0 };
+}
+function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
+  const f = cam.faces[slot];
+  if (!f || f.z.length <= 454 || !HEAD_3D_SHAPES.includes(headShape())) return null;
+  const look = headLook();
+  const geo = [headFrame, headShape(), grow, w, h, headTick3d()].join('|');
+  const key = [geo, colour, look, look === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  let e = head3dCache.get(slot);
+  if (e && (e.key === key || (obGridPass && e.geo === geo))) return e;
+  const pose = facePose(slot, p, grow);
+  if (!pose) return null;
+  const sc = camMap.sc, mir = camMap.mir;
   const paint: HeadPaint = { col: rgbOf(colour), fill: 'colour', glow: look === 'light' ? 1 : look === 'dark' ? 2 : 0 };
   if (look === 'camera') Object.assign(paint, { fill: 'camera', video: cam.video, vid: [toSx(0), toSy(0), sc * mir, sc] });
   else if (look !== 'plain') Object.assign(paint, { fill: 'texture', tex: bodyMaterial(look as MaskKind), texKey: look });
@@ -17021,15 +17095,17 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouAvatar', 'obsYouStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
     summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['you', 'You (camera)']] },
   { kind: 'select', key: 'obsYouShow', label: 'Show', options: YOU_SHOW, show: youOn },
-  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: youOn },
+  { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
+  { kind: 'buttons', buttons: [['Load a VRM or GLB…', () => avatarInput.click()]], show: () => avatarOn() && settings.obsYouAvatar === 'file' },
+  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: () => youOn() && !avatarOn() },
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youOn() && settings.obsYouShow === 'head' },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youOn() && settings.obsYouShow === 'head' },
-  { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' },
+  { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' && !avatarOn() },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && settings.obsYouShow !== 'body' },
@@ -17538,10 +17614,12 @@ const CONTROLS: Control[] = [
     summary: () => [youOn() ? youSummary() : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'buttons', buttons: [['Particles flow round you', () => set('obstacles', youOn() ? 'none' : 'you')]], active: youOn },
   { kind: 'select', key: 'obsYouShow', label: 'Show', options: YOU_SHOW, show: youOn },
-  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: youOn },
+  { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
+  { kind: 'buttons', buttons: [['Load a VRM or GLB…', () => avatarInput.click()]], show: () => avatarOn() && settings.obsYouAvatar === 'file' },
+  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: () => youOn() && !avatarOn() },
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youOn() && settings.obsYouShow === 'head' },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youOn() && settings.obsYouShow === 'head' },
-  { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' },
+  { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' && !avatarOn() },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
@@ -25994,7 +26072,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouShow', 'obsYouStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouShow', 'obsYouAvatar', 'obsYouStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
