@@ -12,6 +12,8 @@ export const STYLE_IDS: Record<string, number> = {
 export const STYLE_MOVING = ['holo', 'glitch', 'circuit', 'mirror', 'biolum', 'ink', 'wireskull'];
 // Styles that read the camera picture.
 export const STYLE_VIDEO = ['glitch', 'mirror'];
+// Masks that stand on their own: worn on their own, with no face or head under them.
+export const STYLE_FLOAT = ['venetian', 'noh', 'tribal', 'wireskull'];
 
 // The shared GLSL (ES 1.00): uniforms, helpers and look(), which returns a
 // premultiplied colour for a point of you. uv: face coordinates (0..1 across
@@ -107,10 +109,10 @@ vec4 mask(int id, vec2 uv, float dep, vec3 n0, vec2 P, vec3 c, vec3 L){
     red = max(red, bnd(F.y - 0.9 + 0.4 * F.x * F.x, 0.014, 0.004) * fc);
     col = mix(col, vec3(0.93, 0.9, 0.82) * (0.45 + 0.6 * diff), white);
     col = mix(col, mix(vec3(0.72, 0.18, 0.08), c, 0.3) * (0.45 + 0.6 * diff), red);
-    return vec4(mix(col, cam * 0.7, inEye), 1.0);
+    return vec4(col * (1.0 - inEye), 1.0 - inEye);
   }
   if (id == 18) {
-    // Venetian mask: a lacquered half mask with gilt filigree over your eyes; your own face below.
+    // Venetian mask: a lacquered half mask with gilt filigree, on its own.
     float top = 0.22 - 0.9 * F.x * F.x, bot = 0.5 + 0.12 * F.x;
     float m = smoothstep(top - 0.006, top + 0.006, F.y) * smoothstep(bot + 0.006, bot - 0.006, F.y);
     if (fc < 0.5) m = 1.0;
@@ -126,10 +128,9 @@ vec4 mask(int id, vec2 uv, float dep, vec3 n0, vec2 P, vec3 c, vec3 L){
     float gem = (1.0 - smoothstep(0.016, 0.02, length(F - vec2(0.36, 0.28)))) * fc;
     col = mix(col, mix(c, vec3(1.0), 0.4) + spec, gem);
     float hole = fc * (1.0 - smoothstep(0.9, 1.0, ell(F, EYE, vec2(0.1, 0.055))));
-    col = mix(col, cam, hole);
-    // Below the mask: a plain matte face in the colour.
-    vec3 skin = mix(c, vec3(0.85), 0.2) * (0.3 + 0.75 * diff) + spec * 0.12;
-    return vec4(mix(skin, col, m), 1.0);
+    // Just the mask: open eyes and nothing below it.
+    float a = m * (1.0 - hole);
+    return vec4(col * a, a);
   }
   if (id == 19) {
     // Noh: smooth ivory, high painted brows, narrow eyes, small red lips, a parted hairline.
@@ -142,7 +143,8 @@ vec4 mask(int id, vec2 uv, float dep, vec3 n0, vec2 P, vec3 c, vec3 L){
     float lips = (1.0 - smoothstep(0.75, 1.0, ell(uv, vec2(0.5, 0.715), vec2(0.075, 0.03)))) * fc;
     col = mix(col, mix(vec3(0.75, 0.08, 0.1), c, 0.2) * (0.5 + 0.5 * diff), lips);
     float slit = fc * (1.0 - smoothstep(0.85, 1.0, ell(F, EYE + vec2(0.0, 0.004), vec2(0.075, 0.022))));
-    return vec4(mix(col, cam * 0.55, slit), 1.0);
+    // Open eye slits: the mask on its own.
+    return vec4(col * (1.0 - slit), 1.0 - slit);
   }
   if (id == 20) {
     // Plague doctor: stitched leather, a long beak, round brass goggles.
