@@ -3064,7 +3064,7 @@ const headObs = () => settings.obstacles === 'head';
 // The silhouette with your face in it: the face open, its features as obstacles.
 const bodyFaceOn = () => bodyObs() && settings.obsBodyFace;
 const faceStyleShown = () => (headObs() && settings.obsHeadParts !== 'head') || bodyFaceOn();
-const FACE_STYLES: [Settings['obsFaceStyle'], string][] = [['drawn', 'Drawn'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['demon', 'Demon mask'], ['skin', 'Skin']];
+const FACE_STYLES: [Settings['obsFaceStyle'], string][] = [['drawn', 'Drawn'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['demon', 'Demon mask'], ['shonen', 'Action anime'], ['oni', 'Oni mask'], ['skin', 'Skin']];
 const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
 // Which keys can turn the camera or a tracker on or off.
 const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'obsBodyFace', 'maskFx', 'gaze', 'voice', 'links'];
@@ -4347,7 +4347,7 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
         g.arc(x, y, r, 0, Math.PI * 2);
       }
       g.fill();
-    } else if (style === 'anime' || style === 'demon') {
+    } else if (style === 'anime' || style === 'demon' || style === 'shonen' || style === 'oni') {
       const b = blend ?? {};
       const S = len * grow;
       // Face-space: right (rx, ry) and up (ux, uy), in units of the face's height.
@@ -4453,6 +4453,201 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
           g.quadraticCurveTo(...L(mx, my, -mw * 0.6, -mh), ...L(mx, my, -mw, 0.01));
           g.fill();
         }
+      } else if (style === 'shonen') {
+        // Action anime: sharp eyes under heavy brows, bold ink lines, hatching
+        // for shadow, a set jaw; teeth show when the mouth opens.
+        for (const e of eyes) {
+          const o = e.out;
+          const open = Math.max(0, 1 - e.shut);
+          const glare = 1 + e.wide * 0.4;
+          if (open < 0.25) {
+            // Shut: one hard line, slanting down to the nose.
+            g.lineWidth = lw * 1.6;
+            g.beginPath();
+            g.moveTo(...L(e.ex, e.ey, -o * 0.07, -0.005));
+            g.lineTo(...L(e.ex, e.ey, o * 0.1, 0.012));
+            g.stroke();
+          } else {
+            // The eye: a sharp almond, pointed at the outer corner, with a thick upper lid.
+            const top = 0.05 * open * glare, bot = 0.028 * open * glare;
+            g.lineWidth = lw * 2;
+            g.beginPath();
+            g.moveTo(...L(e.ex, e.ey, -o * 0.075, 0.004));
+            g.lineTo(...L(e.ex, e.ey, -o * 0.03, top));
+            g.lineTo(...L(e.ex, e.ey, o * 0.06, top * 0.9));
+            g.lineTo(...L(e.ex, e.ey, o * 0.11, 0.022));
+            g.stroke();
+            g.lineWidth = lw * 0.8;
+            g.beginPath();
+            g.moveTo(...L(e.ex, e.ey, -o * 0.06, -bot * 0.3));
+            g.lineTo(...L(e.ex, e.ey, o * 0.02, -bot));
+            g.lineTo(...L(e.ex, e.ey, o * 0.09, 0.012));
+            g.stroke();
+            // A small, fierce iris and a ring round the pupil, clipped to the eye.
+            g.save();
+            g.beginPath();
+            poly([L(e.ex, e.ey, -o * 0.075, 0.004), L(e.ex, e.ey, -o * 0.03, top), L(e.ex, e.ey, o * 0.06, top * 0.9), L(e.ex, e.ey, o * 0.11, 0.022), L(e.ex, e.ey, o * 0.02, -bot)]);
+            g.clip();
+            const [px, py] = [e.ex + (e.ix - e.ex) * 0.8, e.ey + (e.iy - e.ey) * 0.8];
+            const ir = 0.028 * S;
+            g.beginPath();
+            g.arc(px, py, ir, 0, Math.PI * 2);
+            g.moveTo(px + ir * 0.45, py);
+            g.arc(px, py, ir * 0.45, 0, Math.PI * 2);
+            g.moveTo(px + ir * 0.22, py);
+            g.arc(px, py, ir * 0.22, 0, Math.PI * 2);
+            g.fill('evenodd');
+            g.restore();
+          }
+          // Heavy brows: thick at the nose, down low over the eye, a hard angle up and out.
+          const up = (b.browInnerUp ?? 0) * 0.035;
+          const down = ((b.browDownLeft ?? 0) + (b.browDownRight ?? 0)) * 0.012;
+          g.beginPath();
+          poly([
+            L(e.ex, e.ey, -o * 0.08, 0.075 - down + up),
+            L(e.ex, e.ey, o * 0.04, 0.105 + up * 0.5),
+            L(e.ex, e.ey, o * 0.14, 0.095),
+            L(e.ex, e.ey, o * 0.035, 0.085 + up * 0.5),
+            L(e.ex, e.ey, -o * 0.075, 0.058 - down + up),
+          ]);
+          g.fill();
+          // Hatching under the eye and down the cheek for shadow.
+          g.lineWidth = lw * 0.55;
+          g.beginPath();
+          for (let k = 0; k < 4; k++) {
+            g.moveTo(...L(e.ex, e.ey, o * (0.0 + k * 0.025), -0.05));
+            g.lineTo(...L(e.ex, e.ey, o * (0.02 + k * 0.025), -0.085));
+          }
+          g.moveTo(...L(e.ex, e.ey, o * 0.13, -0.08));
+          g.lineTo(...L(e.ex, e.ey, o * 0.11, -0.2));
+          g.stroke();
+        }
+        // The nose: a hard line down one side and a short base.
+        const [nx, ny] = at(4, false);
+        g.lineWidth = lw;
+        g.beginPath();
+        g.moveTo(...L(nx, ny, -0.012, 0.09));
+        g.lineTo(...L(nx, ny, -0.02, 0.005));
+        g.lineTo(...L(nx, ny, 0.015, -0.01));
+        g.stroke();
+        // The mouth: a set line with a frown at the corners, or bared teeth when open.
+        const frown = ((b.mouthFrownLeft ?? 0) + (b.mouthFrownRight ?? 0)) / 2;
+        const mw = 0.09 * (1 + smile * 0.3);
+        const corner = (smile - frown) * 0.02 - 0.006;
+        if (jaw < 0.1) {
+          g.lineWidth = lw * 1.3;
+          g.beginPath();
+          g.moveTo(...L(mx, my, -mw, corner));
+          g.lineTo(...L(mx, my, -mw * 0.3, 0));
+          g.lineTo(...L(mx, my, mw * 0.4, 0.002));
+          g.lineTo(...L(mx, my, mw, corner));
+          g.stroke();
+          g.lineWidth = lw * 0.6;
+          g.beginPath();
+          g.moveTo(...L(mx, my, -mw * 0.3, -0.03));
+          g.lineTo(...L(mx, my, mw * 0.3, -0.03));
+          g.stroke();
+        } else {
+          const mh = 0.02 + jaw * 0.1;
+          // The open mouth, squared off, with a row of teeth at the top.
+          g.lineWidth = lw * 1.2;
+          g.beginPath();
+          poly([L(mx, my, -mw, corner + 0.005), L(mx, my, mw, corner + 0.005), L(mx, my, mw * 0.7, -mh), L(mx, my, -mw * 0.7, -mh)]);
+          g.stroke();
+          g.beginPath();
+          poly([L(mx, my, -mw * 0.9, corner + 0.004), L(mx, my, mw * 0.9, corner + 0.004), L(mx, my, mw * 0.85, -0.012), L(mx, my, -mw * 0.85, -0.012)]);
+          g.fill();
+        }
+      } else if (style === 'oni') {
+        // Oni mask: curved horns, bulging eyes under furrowed brows, a flared
+        // nose and a huge mouth with tusks; it gapes wider as the jaw opens.
+        const [fx, fy] = at(10, false);
+        g.beginPath();
+        for (const side of [-1, 1]) {
+          const [hx, hy] = L(fx, fy, side * 0.2, -0.04);
+          // A thick horn curving out then up, to a point.
+          g.moveTo(...L(hx, hy, -side * 0.06, 0));
+          g.quadraticCurveTo(...L(hx, hy, side * 0.02, 0.2), ...L(hx, hy, side * 0.2, 0.3));
+          g.quadraticCurveTo(...L(hx, hy, side * 0.1, 0.12), ...L(hx, hy, side * 0.07, 0));
+          g.closePath();
+        }
+        g.fill();
+        for (const e of eyes) {
+          const o = e.out;
+          const open = Math.max(0.15, 1 - e.shut);
+          const r = 0.065 * (1 + e.wide * 0.3);
+          // A bulging eye with a small pupil cut out, and a heavy lid that drops as it closes.
+          g.beginPath();
+          g.ellipse(e.ex, e.ey, r * S, r * S * (0.55 + 0.45 * open), Math.atan2(ry, rx), 0, Math.PI * 2);
+          const [px, py] = [e.ex + (e.ix - e.ex) * 0.5, e.ey + (e.iy - e.ey) * 0.5];
+          if (open > 0.4) {
+            g.moveTo(px + r * S * 0.28, py);
+            g.arc(px, py, r * S * 0.28, 0, Math.PI * 2);
+          }
+          g.fill('evenodd');
+          // Furrowed brows: a thick wavy band, angry at the nose, raised with the brows.
+          const up = (b.browInnerUp ?? 0) * 0.03;
+          g.beginPath();
+          g.moveTo(...L(e.ex, e.ey, -o * 0.1, 0.06 + up));
+          g.quadraticCurveTo(...L(e.ex, e.ey, -o * 0.02, 0.14 + up), ...L(e.ex, e.ey, o * 0.05, 0.1 + up));
+          g.quadraticCurveTo(...L(e.ex, e.ey, o * 0.12, 0.17), ...L(e.ex, e.ey, o * 0.17, 0.12));
+          g.lineTo(...L(e.ex, e.ey, o * 0.15, 0.09));
+          g.quadraticCurveTo(...L(e.ex, e.ey, o * 0.07, 0.11), ...L(e.ex, e.ey, o * 0.03, 0.075 + up));
+          g.quadraticCurveTo(...L(e.ex, e.ey, -o * 0.04, 0.1 + up), ...L(e.ex, e.ey, -o * 0.09, 0.035 + up));
+          g.closePath();
+          g.fill();
+          // Wrinkles at the outer corner.
+          g.lineWidth = lw * 0.8;
+          g.beginPath();
+          for (const k of [0, 1, 2]) {
+            g.moveTo(...L(e.ex, e.ey, o * 0.09, 0.02 - k * 0.025));
+            g.quadraticCurveTo(...L(e.ex, e.ey, o * 0.12, 0.01 - k * 0.025), ...L(e.ex, e.ey, o * 0.14, 0.03 - k * 0.03));
+          }
+          g.stroke();
+        }
+        // A furrow between the brows.
+        const [gx, gy] = at(9, false);
+        g.lineWidth = lw * 0.9;
+        g.beginPath();
+        g.moveTo(...L(gx, gy, -0.012, 0.04));
+        g.lineTo(...L(gx, gy, -0.006, -0.01));
+        g.moveTo(...L(gx, gy, 0.012, 0.04));
+        g.lineTo(...L(gx, gy, 0.006, -0.01));
+        g.stroke();
+        // A flared nose: wide nostrils either side of the tip.
+        const [nx, ny] = at(4, false);
+        g.beginPath();
+        for (const side of [-1, 1]) {
+          g.moveTo(...L(nx, ny, side * 0.015, 0.02));
+          g.quadraticCurveTo(...L(nx, ny, side * 0.1, 0.03), ...L(nx, ny, side * 0.085, -0.04));
+          g.quadraticCurveTo(...L(nx, ny, side * 0.04, -0.05), ...L(nx, ny, side * 0.01, -0.025));
+          g.closePath();
+        }
+        g.fill();
+        // The mouth: huge and downturned, a row of teeth, tusks up from the lower jaw.
+        const mw = 0.22 * (1 + smile * 0.15);
+        const gape = 0.04 + jaw * 0.14;
+        // Thick lips round the opening.
+        g.lineWidth = lw * 2.2;
+        g.beginPath();
+        g.moveTo(...L(mx, my, -mw, -0.02));
+        g.quadraticCurveTo(...L(mx, my, 0, 0.08), ...L(mx, my, mw, -0.02));
+        g.quadraticCurveTo(...L(mx, my, 0, -gape * 2 - 0.03), ...L(mx, my, -mw, -0.02));
+        g.closePath();
+        g.stroke();
+        // Square upper teeth, with gaps between.
+        g.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const t0 = -0.66 + (k / 6) * 1.32 + 0.015, t1 = -0.66 + ((k + 1) / 6) * 1.32 - 0.015;
+          const lift = 0.045 - Math.abs((t0 + t1) / 2) * 0.03;
+          poly([L(mx, my, t0 * mw, lift), L(mx, my, t1 * mw, lift), L(mx, my, t1 * mw, lift - 0.032), L(mx, my, t0 * mw, lift - 0.032)]);
+        }
+        // Tusks up from the lower jaw.
+        for (const side of [-1, 1]) {
+          const base = -gape * 1.45 - 0.01;
+          poly([L(mx, my, side * mw * 0.4, base), L(mx, my, side * mw * 0.68, base - 0.005), L(mx, my, side * mw * 0.6, base + 0.11 + gape * 0.25)]);
+        }
+        g.fill();
       } else {
         // Demon mask: horns, angry brows, slit eyes, a wide grin with fangs.
         const [fx, fy] = at(10, false);
