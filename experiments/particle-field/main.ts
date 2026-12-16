@@ -32,7 +32,7 @@ import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts
 import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
 import { renderFace, STYLE_IDS, STYLE_MOVING, STYLE_VIDEO, type StyleInputs } from './facestyles.ts';
 import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, type HeadPaint, type HeadPose } from './head3d.ts';
-import { avatarLoad, avatarRender, avatarState, avatarError, avatarOnReady } from './avatar.ts';
+import { avatarLoad, avatarRender, avatarRenderBody, avatarState, avatarError, avatarOnReady } from './avatar.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
 import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SOUNDS, TICK_PATTERNS, STEP_SOUNDS, SCAN_DIRS, STEP_RATES, CHIME_SOUNDS, PAD_SOUNDS, ENGINES, BASS_SOUNDS, pct, GFX_LENSES, GFX_BLURS, GFX_SURFACES, FLOW_TYPES, label, POINTER_MODES, CLICK_MODES, RENDERS, PAL_BGS, SPEC_LAYOUTS, COLOR_BY, BEAT_ACTIONS, TOP_BLENDS } from './options.ts';
@@ -4751,7 +4751,7 @@ let linkFlash = 0;
 const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || FACE_FX.includes(figFx()) || linkNeed.face || lightFace();
 const handsTracked = () => figFx() === 'magnet' || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
 // A styled whole body uses your skeleton for its form.
-const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose || (youOn() && settings.obsYouShow === 'body' && youBodyStyle() !== 'plain');
+const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose || (youOn() && settings.obsYouShow === 'body' && youBodyStyle() !== 'plain') || avatarOn();
 // You (camera): which of the three ways it's drawn (the silhouette, the
 // head, or the styled figure), worked out from Show and Style by youSync.
 let youAs: 'body' | 'head' | 'figure' | null = null;
@@ -4884,6 +4884,18 @@ function avatarLayer(): HTMLCanvasElement | null {
   A.c.height = Math.max(1, Math.round(h));
   const g = A.c.getContext('2d')!;
   A.any = false;
+  // Your whole body when the pose is tracked and the avatar has arms to pose;
+  // else a head and shoulders on each face.
+  const P = cam.poses[0];
+  if (P && P.x.length >= 29) {
+    const body = Array.from(P.x, (x, i) => [toSx(x), toSy(P.y[i]), P.v[i]]);
+    const pose = headPts.length ? facePose(0, headPts[0], settings.obsHead) : null;
+    if (avatarRenderBody(A.one, body, pose ?? null, headBlend[0] ?? {}, camMap.mir < 0, A.c.width, A.c.height)) {
+      g.drawImage(A.one, 0, 0, A.c.width, A.c.height);
+      A.any = true;
+      return A.c;
+    }
+  }
   headPts.forEach((p, k) => {
     const pose = facePose(k, p, settings.obsHead);
     if (!pose) return;
