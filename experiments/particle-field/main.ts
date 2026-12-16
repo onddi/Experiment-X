@@ -1455,7 +1455,7 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
 const headLayers = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function headLayer(colour: string) {
   const S = settings;
-  const key = [headFrame, S.obsHeadParts, S.obsFaceStyle, S.obsFaceSkin, S.obsHead, w, h, S.obsFaceSkin === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  const key = [headFrame, S.obsHeadParts, S.obsFaceStyle, S.obsFaceSkin, S.obsHead, headLook(), w, h, S.obsFaceSkin === 'camera' || headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = headLayers.get(colour);
   if (!e) {
     if (headLayers.size > 8) headLayers.clear();
@@ -1470,7 +1470,60 @@ function headLayer(colour: string) {
   g.fillStyle = colour;
   const parts = S.obsHeadParts === 'both' ? 'features' : S.obsHeadParts;
   headPts.forEach((p, k) => traceHead(g, p, parts, S.obsHead, headBlend[k], k));
+  if (parts === 'head') paintHead(g);
   return c;
+}
+// Head style: what the head round the face is made of. Match takes the
+// face's own style when that's a surface; Plain (or a line style) is one colour.
+const HEAD_MATS = ['demon', 'angel', 'skull', 'gold', 'lion', 'eagle', 'bull', 'god', 'oni', 'ghibli', 'monk', 'light', 'dark'];
+function headLook(): string {
+  if (!youOn() || settings.obsYouShow !== 'head') return 'plain';
+  const h = settings.obsYouHead;
+  if (h !== 'match') return h;
+  const st = settings.obsYouStyle;
+  return st === 'camera' || HEAD_MATS.includes(st) ? st : 'plain';
+}
+// Paints the head already drawn on g (one colour) in the head style, shaded
+// darker at its edges so it reads as round.
+function paintHead(g: CanvasRenderingContext2D) {
+  const kind = headLook();
+  if (kind === 'plain' || obGridPass || !headPts.length) return;
+  const c = g.canvas;
+  const p = headPts[0];
+  const S = Math.hypot(p[20] - p[304], p[21] - p[305]) || 200;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // The shape as it is, for the shaded rim.
+  const shape = document.createElement('canvas');
+  shape.width = c.width;
+  shape.height = c.height;
+  shape.getContext('2d')!.drawImage(c, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  if (kind === 'camera') {
+    g.translate(toSx(0), toSy(0));
+    g.scale(camMap.sc * camMap.mir, camMap.sc);
+    g.drawImage(cam.video, 0, 0);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  } else {
+    const mat = bodyMaterial(kind as MaskKind);
+    const pat = g.createPattern(mat, 'repeat')!;
+    const sc = (S * 1.2) / mat.width;
+    pat.setTransform(new DOMMatrix().scale(sc, sc));
+    g.fillStyle = pat;
+    g.fillRect(0, 0, c.width, c.height);
+  }
+  const rim = document.createElement('canvas');
+  rim.width = c.width;
+  rim.height = c.height;
+  const rg = rim.getContext('2d')!;
+  rg.fillStyle = kind === 'light' ? '#ffc860' : kind === 'dark' ? '#9a40ff' : '#000';
+  rg.fillRect(0, 0, rim.width, rim.height);
+  rg.globalCompositeOperation = 'destination-out';
+  rg.drawImage(shape, 0, 0);
+  g.filter = `blur(${Math.max(5, S * 0.1).toFixed(0)}px)`;
+  g.globalAlpha = 0.8;
+  g.drawImage(rim, 0, 0);
+  g.restore();
 }
 
 function obstacleField(): ObField | null {
@@ -4675,6 +4728,7 @@ const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
 const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
 const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
+const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as face'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
 const youOn = () => settings.obstacles === 'you';
 // Effects that need your face tracked, whatever Show is.
@@ -4707,7 +4761,7 @@ let youSig = '';
 function youSync() {
   const S = settings;
   const migrated = youMigrate();
-  const sig = [S.obstacles, S.obsYouShow, S.obsYouStyle, S.obsYouOpen].join('|');
+  const sig = [S.obstacles, S.obsYouShow, S.obsYouStyle, S.obsYouOpen, S.obsYouHead].join('|');
   if (sig === youSig && !migrated) return;
   youSig = sig;
   if (!youOn()) {
@@ -6940,7 +6994,7 @@ function figureFxTick(now: number) {
 // the cut-out or the face moves.
 const faceCuts = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function withFace(colour: string, base: 'body' | 'head') {
-  const key = [base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, w, h].join('|');
+  const key = [base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, base === 'head' ? headLook() : '', w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = faceCuts.get(colour);
   if (!e) {
     if (faceCuts.size > 8) faceCuts.clear();
@@ -6961,7 +7015,10 @@ function withFace(colour: string, base: 'body' | 'head') {
     g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
     g.drawImage(bodyMask(colour), 0, 0);
     g.restore();
-  } else for (const p of headPts) traceHead(g, p, 'head', grow);
+  } else {
+    for (const p of headPts) traceHead(g, p, 'head', grow);
+    paintHead(g);
+  }
   // The face a little inside its outline, so a rim stays round it.
   g.globalCompositeOperation = 'destination-out';
   for (const p of headPts) traceHead(g, p, 'face', grow * 0.94);
@@ -16649,12 +16706,13 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouStyle', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
     summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['you', 'You (camera)']] },
   { kind: 'select', key: 'obsYouShow', label: 'Show', options: YOU_SHOW, show: youOn },
   { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: youOn },
+  { kind: 'select', key: 'obsYouHead', label: 'Head style', options: HEAD_STYLES, show: () => youOn() && settings.obsYouShow === 'head' },
   { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
@@ -17145,6 +17203,7 @@ const CONTROLS: Control[] = [
   { kind: 'buttons', buttons: [['Particles flow round you', () => set('obstacles', youOn() ? 'none' : 'you')]], active: youOn },
   { kind: 'select', key: 'obsYouShow', label: 'Show', options: YOU_SHOW, show: youOn },
   { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: youOn },
+  { kind: 'select', key: 'obsYouHead', label: 'Head style', options: HEAD_STYLES, show: () => youOn() && settings.obsYouShow === 'head' },
   { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
@@ -25529,7 +25588,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouShow', 'obsYouStyle', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
