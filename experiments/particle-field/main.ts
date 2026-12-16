@@ -25,7 +25,7 @@ import type { SoundStudio, StudioMode, StudioTab } from './soundview.ts';
 import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLES, cycleLabel, type Anim, type Wave as AWave, type Ease } from './animate.ts';
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
 import { FACE_TRIS, FACE_UV } from './facemesh.ts';
-import { faceMask } from './facemasks.ts';
+import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
 
@@ -775,10 +775,14 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
   } else if (S.obstacles === 'text' || S.obstacles === 'wall' || S.obstacles === 'ring' || S.obstacles === 'icon') {
     // One piece, placed (Position, or dragged on the field) and turned.
     onePiece(g, { kind: S.obstacles, icon: S.obsIcon, text: S.obsText, font: S.obsFont, size: S.obsSize, angle: S.obsAngle, x: S.obsX, y: S.obsY, spin: S.obsSpin, drift: S.obsDrift }, 0);
-  } else if (S.obstacles === 'body') {
+  } else if (S.obstacles === 'body' || S.obstacles === 'figure') {
     // Your silhouette from the camera, where the camera shows you on screen.
     const m = cam.body;
     if (!m || !cam.ready) return;
+    if (S.obstacles === 'figure') {
+      g.drawImage(figureImage(String(g.fillStyle)), 0, 0, w, h);
+      return;
+    }
     g.save();
     g.translate(toSx(0), toSy(0));
     g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
@@ -793,18 +797,40 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
     // Your head (or its features) from face tracking, where the camera shows you on screen.
     if (settings.obsHeadParts === 'both') {
       if (headPts.length) g.drawImage(withFace(String(g.fillStyle), 'head'), 0, 0, w, h);
-    } else {
+    } else if (obGridPass) {
       const parts = settings.obsHeadParts;
       headPts.forEach((p, k) => traceHead(g, p, parts, settings.obsHead, headBlend[k], k));
-    }
+    } else if (headPts.length) g.drawImage(headLayer(String(g.fillStyle)), 0, 0, w, h);
   }
+}
+// The head as a picture, redrawn only when it moves or its look changes: a
+// painted mask is hundreds of warped triangles, too many to draw every frame.
+const headLayers = new Map<string, { key: string; c: HTMLCanvasElement }>();
+function headLayer(colour: string) {
+  const S = settings;
+  const key = [headFrame, S.obsHeadParts, S.obsFaceStyle, S.obsFaceSkin, S.obsHead, w, h, S.obsFaceSkin === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  let e = headLayers.get(colour);
+  if (!e) {
+    if (headLayers.size > 8) headLayers.clear();
+    headLayers.set(colour, (e = { key: '', c: document.createElement('canvas') }));
+  }
+  const c = e.c;
+  if (e.key === key) return c;
+  e.key = key;
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d')!;
+  g.fillStyle = colour;
+  const parts = S.obsHeadParts === 'both' ? 'features' : S.obsHeadParts;
+  headPts.forEach((p, k) => traceHead(g, p, parts, S.obsHead, headBlend[k], k));
+  return c;
 }
 
 function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : S.obstacles === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen].join('|');
+  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : S.obstacles === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : S.obstacles === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -3065,11 +3091,14 @@ let linkFlash = 0;
 const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || linkNeed.face;
 const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands;
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
-const bodyObs = () => settings.obstacles === 'body';
+const bodyObs = () => settings.obstacles === 'body' || settings.obstacles === 'figure';
+// You, styled: body and face in one look.
+const figureObs = () => settings.obstacles === 'figure';
 const headObs = () => settings.obstacles === 'head';
 // The silhouette with your face in it: the face open, its features as obstacles.
-const bodyFaceOn = () => bodyObs() && settings.obsBodyFace;
-const faceStyleShown = () => (headObs() && settings.obsHeadParts !== 'head') || bodyFaceOn();
+const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs());
+const faceStyleShown = () => (headObs() && settings.obsHeadParts !== 'head') || (bodyFaceOn() && !figureObs());
+const FIGURE_STYLES: [Settings['obsFigure'], string][] = [['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold statue'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime']];
 const FACE_STYLES: [Settings['obsFaceStyle'], string][] = [['drawn', 'Drawn'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['demon', 'Demon mask'], ['shonen', 'Action anime'], ['oni', 'Oni mask'], ['skin', 'Skin']];
 const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
 // Which keys can turn the camera or a tracker on or off.
@@ -4109,6 +4138,100 @@ function bodyMask(colour: string) {
   return e.c;
 }
 
+// You, styled: the silhouette in a mask's material, shaded round its edges so
+// it looks solid, the matching mask on the face, and wings, a mane or horns
+// where the mask has them. In the distance grid, just the shapes.
+const figureCache = new Map<string, { key: string; c: HTMLCanvasElement }>();
+function figureImage(colour: string) {
+  const kind = settings.obsFigure;
+  const key = [obGridPass, bodyFrame, headFrame, kind, w, h, kind === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  const ck = `${obGridPass}|${colour}`;
+  let e = figureCache.get(ck);
+  if (!e) {
+    if (figureCache.size > 8) figureCache.clear();
+    figureCache.set(ck, (e = { key: '', c: document.createElement('canvas') }));
+  }
+  const c = e.c;
+  if (e.key === key) return c;
+  e.key = key;
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d')!;
+  g.fillStyle = colour;
+  const m = cam.body!;
+  const p = headPts[0];
+  // The face's frame on screen, for the wings: centre, height, right and up.
+  let fr: { cx: number; cy: number; S: number; ux: number; uy: number } | null = null;
+  if (p) {
+    const tx = p[20], ty = p[21], bx = p[304], by = p[305];
+    const S = Math.hypot(tx - bx, ty - by) || 1;
+    fr = { cx: (tx + bx) / 2, cy: (ty + by) / 2, S, ux: (tx - bx) / S, uy: (ty - by) / S };
+  }
+  const wings = kind === 'angel' || kind === 'demon' || kind === 'eagle';
+  // Between the shoulders: a face-height below the chin's middle.
+  const wingsAt = (shape: boolean) => fr && drawWings(g, kind as MaskKind, fr.cx - fr.ux * fr.S * 1.1, fr.cy - fr.uy * fr.S * 1.1, fr.S, -fr.uy, fr.ux, fr.ux, fr.uy, shape);
+  const body = document.createElement('canvas');
+  body.width = c.width;
+  body.height = c.height;
+  const bg = body.getContext('2d')!;
+  bg.save();
+  bg.translate(toSx(0), toSy(0));
+  bg.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+  bg.drawImage(bodyMask('#fff'), 0, 0);
+  bg.restore();
+  const look = { style: 'skin' as const, skin: kind as Settings['obsFaceSkin'] };
+  if (obGridPass) {
+    if (wings) wingsAt(true);
+    g.drawImage(body, 0, 0);
+    headPts.forEach((q, k) => traceHead(g, q, 'features', 1, headBlend[k], k, look));
+    return c;
+  }
+  if (kind === 'camera') {
+    // You from the camera, head to toe, inside your silhouette.
+    bg.globalCompositeOperation = 'source-in';
+    bg.save();
+    bg.translate(toSx(0), toSy(0));
+    bg.scale(camMap.sc * camMap.mir, camMap.sc);
+    bg.drawImage(cam.video, 0, 0);
+    bg.restore();
+    g.drawImage(body, 0, 0);
+    return c;
+  }
+  if (wings) wingsAt(false);
+  // The body in the material, scaled to the face so it matches the mask's grain.
+  const mat = bodyMaterial(kind as MaskKind);
+  const pat = bg.createPattern(mat, 'repeat')!;
+  const sc = fr ? (fr.S * 1.6) / mat.width : 1;
+  pat.setTransform(new DOMMatrix().scale(sc, sc));
+  bg.globalCompositeOperation = 'source-in';
+  bg.fillStyle = pat;
+  bg.fillRect(0, 0, body.width, body.height);
+  // Rounded: the edges darkened, softly, so the body looks solid.
+  const rim = document.createElement('canvas');
+  rim.width = body.width;
+  rim.height = body.height;
+  const rg = rim.getContext('2d')!;
+  rg.fillStyle = '#000';
+  rg.fillRect(0, 0, rim.width, rim.height);
+  rg.globalCompositeOperation = 'destination-out';
+  rg.drawImage(body, 0, 0);
+  bg.globalCompositeOperation = 'source-atop';
+  bg.filter = `blur(${Math.max(6, (fr?.S ?? 200) * 0.12).toFixed(0)}px)`;
+  bg.globalAlpha = 0.85;
+  bg.drawImage(rim, 0, 0);
+  bg.filter = 'none';
+  bg.globalAlpha = 1;
+  // A soft light from above-left.
+  const lg = bg.createLinearGradient(0, 0, body.width, body.height);
+  lg.addColorStop(0, 'rgba(255,255,255,0.12)');
+  lg.addColorStop(1, 'rgba(0,0,0,0.25)');
+  bg.fillStyle = lg;
+  bg.fillRect(0, 0, body.width, body.height);
+  g.drawImage(body, 0, 0);
+  headPts.forEach((q, k) => traceHead(g, q, 'features', 1, headBlend[k], k, look));
+  return c;
+}
+
 // The silhouette (or the whole head) with the face cut out of it and the
 // features drawn in, in screen pixels; one picture per colour, redrawn when
 // the cut-out or the face moves.
@@ -4223,7 +4346,7 @@ const hash = (k: number) => {
   const v = Math.sin(k * 127.1 + 311.7) * 43758.5453;
   return v - Math.floor(v);
 };
-function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle' | 'god', layer: 'back' | 'front', at: (q: number, skull: boolean) => [number, number], cx: number, cy: number, ux: number, uy: number, S: number) {
+function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle' | 'god' | 'oni' | 'ghibli', layer: 'back' | 'front', at: (q: number, skull: boolean) => [number, number], cx: number, cy: number, ux: number, uy: number, S: number) {
   const rx = -uy, ry = ux;
   const L = ([ox, oy]: [number, number], x: number, y: number): [number, number] => [ox + (rx * x + ux * y) * S, oy + (ry * x + uy * y) * S];
   const grid = obGridPass;
@@ -4234,8 +4357,9 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
     g.fillStyle = grid ? flat : fill;
     g.fill();
   };
-  if (kind === 'lion' && layer === 'back') {
-    // The mane: a ring of fur round the face, and strands over it.
+  if ((kind === 'lion' || kind === 'oni') && layer === 'back') {
+    // The mane: a ring of fur round the face, and strands over it (an oni's is wild and black).
+    const oni = kind === 'oni';
     const oval = FACE_OVAL.map((q) => at(q, false));
     const N = oval.length;
     const out = oval.map(([x, y], k) => {
@@ -4252,13 +4376,13 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
     }
     g.closePath();
     const rad = g.createRadialGradient(cx, cy, S * 0.3, cx, cy, S * 0.85);
-    rad.addColorStop(0, '#4a2a0c');
-    rad.addColorStop(0.45, '#8a5520');
-    rad.addColorStop(0.8, '#c88a3a');
-    rad.addColorStop(1, '#e0aa5a');
+    rad.addColorStop(0, oni ? '#050505' : '#4a2a0c');
+    rad.addColorStop(0.45, oni ? '#121212' : '#8a5520');
+    rad.addColorStop(0.8, oni ? '#262626' : '#c88a3a');
+    rad.addColorStop(1, oni ? '#3a3a3a' : '#e0aa5a');
     paint(rad);
     if (!grid) {
-      const cols = ['#5a3510', '#a56a2a', '#d49a48', '#7a4a18', '#e8b868'];
+      const cols = oni ? ['#000', '#1c1c1c', '#333', '#0c0c0c', '#4a4a4a'] : ['#5a3510', '#a56a2a', '#d49a48', '#7a4a18', '#e8b868'];
       for (let k = 0; k < 260; k++) {
         const t = (k / 260) * N;
         const i = Math.floor(t), f = t - i;
@@ -4273,6 +4397,79 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
         g.beginPath();
         g.moveTo(x - (dx / l) * 4, y - (dy / l) * 4);
         g.quadraticCurveTo(x + (dx / l) * reach * 0.5 - (dy / l) * reach * bend, y + (dy / l) * reach * 0.5 + (dx / l) * reach * bend, x + (dx / l) * reach, y + (dy / l) * reach);
+        g.stroke();
+      }
+    }
+  }
+  if (kind === 'oni' && layer === 'front') {
+    // Two horns from the brow, gold, curving up.
+    for (const q of [67, 297]) {
+      const base = at(q, false);
+      const s = Math.sign((base[0] - cx) * rx + (base[1] - cy) * ry) || 1;
+      g.beginPath();
+      g.moveTo(...L(base, -s * 0.05, 0));
+      g.quadraticCurveTo(...L(base, s * 0.02, 0.2), ...L(base, s * 0.14, 0.34));
+      g.quadraticCurveTo(...L(base, s * 0.06, 0.15), ...L(base, s * 0.06, -0.01));
+      g.closePath();
+      const gr = g.createLinearGradient(...L(base, 0, 0), ...L(base, s * 0.14, 0.34));
+      gr.addColorStop(0, '#8a5a10');
+      gr.addColorStop(0.5, '#ffd76a');
+      gr.addColorStop(1, '#fff6d0');
+      paint(gr);
+    }
+  } else if (kind === 'ghibli') {
+    // Hair: a soft dark bob behind, and bangs over the brow in front.
+    const oval = FACE_OVAL.map((q) => at(q, true));
+    const N = oval.length;
+    if (layer === 'back') {
+      g.beginPath();
+      oval.forEach(([x, y], k) => {
+        const dx = x - cx, dy = y - cy;
+        const l = Math.hypot(dx, dy) || 1;
+        // Fuller round the crown and sides, ending at the jaw.
+        const up = (dx * ux + dy * uy) / l;
+        const reach = S * (0.06 + Math.max(0, up + 0.3) * 0.08);
+        const px = x + (dx / l) * reach, py = y + (dy / l) * reach;
+        k ? g.lineTo(px, py) : g.moveTo(px, py);
+      });
+      g.closePath();
+      g.moveTo(...L(at(152, false), -0.25, 0.35));
+      const hg = g.createLinearGradient(...L([cx, cy], 0, 0.6), ...L([cx, cy], 0, -0.4));
+      hg.addColorStop(0, '#3a2416');
+      hg.addColorStop(1, '#22140a');
+      // The bob: round the head down to the jaw.
+      g.beginPath();
+      g.moveTo(...L([cx, cy], -0.48, -0.25));
+      g.quadraticCurveTo(...L([cx, cy], -0.62, 0.75), ...L([cx, cy], 0, 0.78));
+      g.quadraticCurveTo(...L([cx, cy], 0.62, 0.75), ...L([cx, cy], 0.48, -0.25));
+      g.quadraticCurveTo(...L([cx, cy], 0, -0.36), ...L([cx, cy], -0.48, -0.25));
+      g.closePath();
+      paint(hg);
+      void N;
+    } else {
+      // Bangs: from temple to temple over the forehead, with a soft uneven fringe.
+      const pts = [127, 162, 21, 54, 103, 67, 109, 10, 338, 297, 332, 284, 251, 389, 356].map((q) => at(q, true));
+      g.beginPath();
+      g.moveTo(...pts[0]);
+      for (const p of pts.slice(1)) g.lineTo(...p);
+      const brow = [356, 300, 293, 334, 296, 336, 9, 107, 66, 105, 63, 70, 127].map((q) => at(q, false));
+      brow.forEach((p, k) => {
+        const lift = k % 2 ? 0.035 : 0.06;
+        g.lineTo(...L(p, 0, lift));
+      });
+      g.closePath();
+      const bg2 = g.createLinearGradient(...L([cx, cy], 0, 0.55), ...L([cx, cy], 0, 0.2));
+      bg2.addColorStop(0, '#22140a');
+      bg2.addColorStop(0.6, '#3e2818');
+      bg2.addColorStop(1, '#2a180c');
+      paint(bg2);
+      if (!grid) {
+        // A soft sheen across the bangs.
+        g.strokeStyle = 'rgba(140,100,70,0.45)';
+        g.lineWidth = S * 0.02;
+        g.beginPath();
+        g.moveTo(...L([cx, cy], -0.25, 0.42));
+        g.quadraticCurveTo(...L([cx, cy], 0, 0.5), ...L([cx, cy], 0.25, 0.42));
         g.stroke();
       }
     }
@@ -4387,7 +4584,7 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
 }
 
 // One face as obstacle shapes, in the colour g is set to.
-function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' | 'features' | 'face', grow: number, blend?: Record<string, number>, slot = 0) {
+function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' | 'features' | 'face', grow: number, blend?: Record<string, number>, slot = 0, look?: { style: Settings['obsFaceStyle']; skin: Settings['obsFaceSkin'] }) {
   // Up the face: chin (152) to the top of the forehead (10).
   const tx = p[20], ty = p[21], bx = p[304], by = p[305];
   const len = Math.hypot(tx - bx, ty - by) || 1;
@@ -4428,7 +4625,7 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
   // Face features: line widths scale with the face, so they hold at any distance.
   // No outline: the flow runs across the face and round each feature.
   const lw = Math.max(2.5, len * grow * 0.016);
-  const style = settings.obsFaceStyle;
+  const style = look?.style ?? settings.obsFaceStyle;
   if (style !== 'drawn') {
     g.save();
     g.strokeStyle = g.fillStyle;
@@ -4437,7 +4634,7 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
     if (style === 'skin') {
       // The whole face as filled triangles of the tracker's mesh.
       const tris = FACE_TRIS;
-      const skin = settings.obsFaceSkin;
+      const skin = look?.skin ?? settings.obsFaceSkin;
       const f = cam.faces[slot];
       // How lit a triangle is (0..1): facing the camera, and a little from above.
       const litOf = (a: number, b2: number, c: number) => {
@@ -4455,7 +4652,7 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
         g.lineTo(...at(c, false));
         g.closePath();
       };
-      const extras = skin === 'lion' || skin === 'bull' || skin === 'eagle' || skin === 'god';
+      const extras = skin === 'lion' || skin === 'bull' || skin === 'eagle' || skin === 'god' || skin === 'oni' || skin === 'ghibli';
       if (extras) headExtras(g, skin, 'back', at, cx, cy, ux, uy, len * grow);
       if (obGridPass || skin === 'flat' || skin === 'shaded' || (skin === 'camera' && !cam.ready)) {
         // The distance grid only needs the shape; Flat is one colour, Shaded
@@ -4496,6 +4693,8 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
         // A painted mask, each triangle of it warped onto its triangle of
         // your face, then shaded so it takes the face's shape.
         const img = faceMask(skin);
+        // Painted, flat-lit styles take less shading.
+        const shadeK = skin === 'ghibli' ? 0.3 : 0.65;
         const W = img.width;
         for (let t = 0; t < tris.length; t += 3) {
           const a = tris[t], b2 = tris[t + 1], c = tris[t + 2];
@@ -4534,7 +4733,7 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
           g.restore();
           const shade = 1 - litOf(a, b2, c);
           if (shade > 0.02) {
-            g.fillStyle = `rgba(0,0,0,${(shade * 0.65).toFixed(3)})`;
+            g.fillStyle = `rgba(0,0,0,${(shade * shadeK).toFixed(3)})`;
             g.fill();
           }
           g.restore();
@@ -12732,18 +12931,19 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'flockRange', label: 'Sees as far as', min: 15, max: 100, step: 1, format: (v) => `${v}px`, show: () => settings.flock > 0 },
   { kind: 'range', key: 'spaceDist', label: 'Spacing', min: 4, max: 40, step: 1, format: (v) => `${v}px`, show: () => settings.space > 0 },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsBodyFace', 'obsHeadParts', 'obsFaceStyle', 'obsFaceSkin', 'obsHead', 'obsHeadFollow'],
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsFigure', 'obsBodyFace', 'obsHeadParts', 'obsFaceStyle', 'obsFaceSkin', 'obsHead', 'obsHeadFollow'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
-    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : settings.obstacles === 'head' ? (settings.obsHeadParts === 'head' ? 'your head' : 'your face') : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
-  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)']] },
+    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : settings.obstacles === 'figure' ? `you as ${label(FIGURE_STYLES, settings.obsFigure).toLowerCase()}` : settings.obstacles === 'head' ? (settings.obsHeadParts === 'head' ? 'your head' : 'your face') : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
+  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)'], ['figure', 'You, styled (camera)']] },
+  { kind: 'select', key: 'obsFigure', label: 'Style', options: FIGURE_STYLES, show: figureObs },
   { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features'], ['both', 'Head and face']], show: headObs },
   { kind: 'select', key: 'obsFaceStyle', label: 'Face style', options: FACE_STYLES, show: faceStyleShown },
-  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['god', 'Greek god'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
+  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['god', 'Greek god'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: headObs },
   { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => headObs() || bodyFaceOn() },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
   { kind: 'range', key: 'camRate', label: 'Silhouette updates per second', min: 1, max: 15, step: 1, show: bodyObs },
-  { kind: 'toggle', key: 'obsBodyFace', label: 'Your face in it', show: bodyObs },
+  { kind: 'toggle', key: 'obsBodyFace', label: 'Your face in it', show: () => settings.obstacles === 'body' },
   { kind: 'toggle', key: 'obsPlace', label: 'Tap adds or removes circles, drag moves them', show: () => settings.obstacles === 'circles' },
   { kind: 'range', key: 'obsRadius', label: 'Circle size', min: 15, max: 220, step: 5, format: (v) => `${v}px`, show: () => settings.obstacles === 'circles' },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => settings.obstacles === 'text' },
@@ -13210,10 +13410,12 @@ const CONTROLS: Control[] = [
 
   { kind: 'heading', label: 'Your body', tab: 'camera' },
   { kind: 'section', id: 'mirror', label: 'Silhouette & mirror world', tab: 'camera', about: 'Particles flow round you, or the left half is reflected.',
-    summary: () => [settings.obstacles === 'body' ? 'silhouette' : settings.obstacles === 'head' ? 'head' : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
+    summary: () => [settings.obstacles === 'body' ? 'silhouette' : settings.obstacles === 'figure' ? 'styled' : settings.obstacles === 'head' ? 'head' : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'buttons', buttons: [['Particles flow round your silhouette', () => set('obstacles', settings.obstacles === 'body' ? 'none' : 'body')]], active: () => settings.obstacles === 'body' },
-  { kind: 'toggle', key: 'obsBodyFace', label: 'Your face in it', show: bodyObs },
+  { kind: 'toggle', key: 'obsBodyFace', label: 'Your face in it', show: () => settings.obstacles === 'body' },
   { kind: 'buttons', buttons: [['Particles flow round your head', () => set('obstacles', settings.obstacles === 'head' ? 'none' : 'head')]], active: () => settings.obstacles === 'head' },
+  { kind: 'buttons', buttons: [['Particles flow round you, styled', () => set('obstacles', settings.obstacles === 'figure' ? 'none' : 'figure')]], active: () => settings.obstacles === 'figure' },
+  { kind: 'select', key: 'obsFigure', label: 'Style', options: FIGURE_STYLES, show: figureObs },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
   { kind: 'note', text: 'The silhouette and head are obstacles: Push, Follow and how often the silhouette updates are in Obstacles on the Motion tab.' },
 
@@ -21500,7 +21702,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsBodyFace', 'obsHeadParts', 'obsFaceStyle', 'obsFaceSkin', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsFigure', 'obsBodyFace', 'obsHeadParts', 'obsFaceStyle', 'obsFaceSkin', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
@@ -21511,7 +21713,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     folds.push([1, wrap, det]);
     refreshers.push(() => {
       const o = settings.obstacles;
-      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'body' ? 'Your silhouette' : o === 'head' ? (settings.obsHeadParts === 'head' ? 'Your head' : 'Your face') : 'off';
+      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'body' ? 'Your silhouette' : o === 'figure' ? `You as ${label(FIGURE_STYLES, settings.obsFigure).toLowerCase()}` : o === 'head' ? (settings.obsHeadParts === 'head' ? 'Your head' : 'Your face') : 'off';
     });
     wrap.append(row, det);
     list.append(wrap);
@@ -23259,7 +23461,7 @@ const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, f
 const REMIX_KEY = 'particle-field:remix';
 let remixCardList: RemixCard[] | null = null;
 // Scenes usable as donors: not ones that need your camera, a drawing or an image.
-const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && p.obstacles !== 'body' && p.obstacles !== 'head' && !p.camHands && !p.poseOn;
+const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && p.obstacles !== 'body' && p.obstacles !== 'head' && p.obstacles !== 'figure' && !p.camHands && !p.poseOn;
 function remixCards(): RemixCard[] {
   if (remixCardList) return remixCardList;
   const cards: RemixCard[] = [];
@@ -23367,7 +23569,7 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
         if (Math.random() < (lead ? (wild ? 0.6 : 0.4) : wild ? 0.25 : 0.12)) {
           let opts = c.options.map(([o]) => o);
           if (c.key === 'shape') opts = opts.filter((o) => !['image', 'drawing', 'camera', 'none'].includes(o));
-          if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'body' && o !== 'head');
+          if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'body' && o !== 'head' && o !== 'figure');
           if (opts.length) patch[k] = pickFresh(opts, (o) => `${k}=${o}`, seen);
         }
         used.push(`${k}=${patch[k]}`);
@@ -23495,7 +23697,7 @@ function shuffle(again?: unknown) {
       S[k] = D[k];
       keys.add(k as keyof Settings);
     }
-    if ((settings.obstacles === 'body' || settings.obstacles === 'head') && !('obstacles' in patch) && !locked.has('obstacles')) {
+    if ((settings.obstacles === 'body' || settings.obstacles === 'head' || settings.obstacles === 'figure') && !('obstacles' in patch) && !locked.has('obstacles')) {
       settings.obstacles = 'none';
       keys.add('obstacles');
     }

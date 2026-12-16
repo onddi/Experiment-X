@@ -403,11 +403,12 @@ export interface Settings {
   wellRange: number;
   placeWell: PlaceWell;
   showWells: boolean;
-  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body' | 'head';
+  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body' | 'head' | 'figure';
+  obsFigure: 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli'; // You, styled: body and face in one look
   obsBodyFace: boolean; // the silhouette with your face (eyes, brows, nose, lips) in it
   obsHeadParts: 'head' | 'features' | 'both'; // the whole head, eyes, brows, nose and lips, or the head with the face in it
   obsFaceStyle: 'drawn' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'demon' | 'shonen' | 'oni' | 'skin'; // how the face's features are drawn
-  obsFaceSkin: 'flat' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god'; // the Skin style's surface
+  obsFaceSkin: 'flat' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli'; // the Skin style's surface
   obsHead: number; // head obstacle size, × the face outline
   obsHeadFollow: number; // 0 … 1, how tightly it follows your head
   obsIcon: string;
@@ -1173,6 +1174,7 @@ export const DEFAULTS: Settings = {
   obsDrift: 0,
   obsInside: false,
   obsBodyFace: false,
+  obsFigure: 'angel',
   obsHeadParts: 'head',
   obsFaceStyle: 'drawn',
   obsFaceSkin: 'shaded',
