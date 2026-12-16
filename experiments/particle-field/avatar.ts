@@ -1,0 +1,286 @@
+// Avatars for You (camera): a VRM or GLB character whose head turns with
+// yours and whose face copies your expressions, drawn as a picture where your
+// face is. three.js and three-vrm load only when an avatar is first shown.
+//
+// Expressions: MediaPipe's 52 blendshapes (ARKit names). A model with those
+// names (a "Perfect Sync" VRM, or a GLB with ARKit morph targets) gets all of
+// them; any other VRM gets its standard set (blinks, aa ih ou ee oh, happy,
+// angry, sad, surprised), driven from the nearest of the 52.
+import type { HeadPose } from './head3d.ts';
+
+type Three = typeof import('three');
+type VRMLib = typeof import('@pixiv/three-vrm');
+type Lib = { T: Three; V: VRMLib; GLTFLoader: typeof import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader };
+let lib: Promise<Lib> | null = null;
+function load3(): Promise<Lib> {
+  lib ??= Promise.all([import('three'), import('@pixiv/three-vrm'), import('three/examples/jsm/loaders/GLTFLoader.js')]).then(([T, V, G]) => ({ T, V, GLTFLoader: G.GLTFLoader }));
+  return lib;
+}
+
+type Model = {
+  scene: import('three').Object3D;
+  vrm: import('@pixiv/three-vrm').VRM | null;
+  head: import('three').Object3D | null; // turns with your head (a VRM's head bone)
+  pivot: import('three').Object3D; // turns with your head when there's no head bone
+  anchor: import('three').Object3D; // the face's centre, on the head
+  faceLen: number; // chin to forehead, in model units
+  perfect: boolean; // has the 52 by name
+  morphs: { mesh: import('three').Mesh; map: Record<string, number> }[];
+};
+
+let state: 'none' | 'loading' | 'ready' | 'error' = 'none';
+let loadedKey = '';
+let model: Model | null = null;
+let err = '';
+let onReady: (() => void) | null = null;
+export const avatarState = () => state;
+export const avatarError = () => err;
+export function avatarOnReady(f: () => void) {
+  onReady = f;
+}
+
+let R: import('three').WebGLRenderer | null = null;
+let scene: import('three').Scene;
+let cam: import('three').OrthographicCamera;
+let lastT = 0;
+
+// Loads the avatar named key (once); src gives its bytes.
+export function avatarLoad(key: string, src: () => Promise<ArrayBuffer>) {
+  if (key === loadedKey) return;
+  loadedKey = key;
+  state = 'loading';
+  err = '';
+  const mine = key;
+  (async () => {
+    const L = await load3();
+    T3 = L.T;
+    const buf = await src();
+    if (mine !== loadedKey) return;
+    const loader = new L.GLTFLoader();
+    loader.register((p) => new L.V.VRMLoaderPlugin(p));
+    const gltf = await loader.parseAsync(buf, '');
+    if (mine !== loadedKey) return;
+    model = setUp(L, gltf);
+    state = 'ready';
+    onReady?.();
+  })().catch((e) => {
+    if (mine !== loadedKey) return;
+    console.warn('Avatar:', e);
+    err = String(e?.message ?? e);
+    state = 'error';
+    model = null;
+    onReady?.();
+  });
+}
+
+const ARKIT = ['browDownLeft', 'browDownRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight', 'cheekPuff', 'cheekSquintLeft', 'cheekSquintRight', 'eyeBlinkLeft', 'eyeBlinkRight', 'eyeLookDownLeft', 'eyeLookDownRight', 'eyeLookInLeft', 'eyeLookInRight', 'eyeLookOutLeft', 'eyeLookOutRight', 'eyeLookUpLeft', 'eyeLookUpRight', 'eyeSquintLeft', 'eyeSquintRight', 'eyeWideLeft', 'eyeWideRight', 'jawForward', 'jawLeft', 'jawOpen', 'jawRight', 'mouthClose', 'mouthDimpleLeft', 'mouthDimpleRight', 'mouthFrownLeft', 'mouthFrownRight', 'mouthFunnel', 'mouthLeft', 'mouthLowerDownLeft', 'mouthLowerDownRight', 'mouthPressLeft', 'mouthPressRight', 'mouthPucker', 'mouthRight', 'mouthRollLower', 'mouthRollUpper', 'mouthShrugLower', 'mouthShrugUpper', 'mouthSmileLeft', 'mouthSmileRight', 'mouthStretchLeft', 'mouthStretchRight', 'mouthUpperUpLeft', 'mouthUpperUpRight', 'noseSneerLeft', 'noseSneerRight', 'tongueOut'];
+const lc = (s: string) => s.toLowerCase().replace(/^.*[._:]/, '');
+const ARKIT_LC = new Map(ARKIT.map((k) => [k.toLowerCase(), k]));
+
+function setUp(L: Lib, gltf: { scene: import('three').Group; userData: Record<string, unknown> }): Model {
+  const { T, V } = L;
+  const vrm = (gltf.userData.vrm as import('@pixiv/three-vrm').VRM | undefined) ?? null;
+  const root = vrm ? vrm.scene : gltf.scene;
+  if (vrm) {
+    V.VRMUtils.rotateVRM0(vrm);
+    V.VRMUtils.removeUnnecessaryVertices(root);
+    // Arms down from the T-pose, so the shoulders sit naturally.
+    const h = vrm.humanoid;
+    h.getNormalizedBoneNode('leftUpperArm')?.rotation.set(0, 0, -1.2);
+    h.getNormalizedBoneNode('rightUpperArm')?.rotation.set(0, 0, 1.2);
+    vrm.update(0);
+  }
+  root.traverse((o) => {
+    o.frustumCulled = false;
+  });
+  const pivot = new T.Group();
+  pivot.add(root);
+  root.updateMatrixWorld(true);
+  const box = new T.Box3().setFromObject(root);
+  const size = box.getSize(new T.Vector3());
+  let head: import('three').Object3D | null = vrm?.humanoid.getNormalizedBoneNode('head') ?? null;
+  if (!head) root.traverse((o) => void (!head && /head/i.test(o.name) && !/top|end/i.test(o.name) && (head = o)));
+  // Where the face is, and how long: from the eyes where there are eye bones,
+  // else from the head bone to the top of the model.
+  let centre = new T.Vector3(), faceLen = 0;
+  const le = vrm?.humanoid.getRawBoneNode('leftEye'), re = vrm?.humanoid.getRawBoneNode('rightEye');
+  if (head) {
+    // The face's length from the head's height (the head bone to the top of the hair).
+    const hp = (head as import('three').Object3D).getWorldPosition(new T.Vector3());
+    const hh = box.max.y - hp.y;
+    faceLen = hh * 0.62;
+    centre.set(hp.x, hp.y + hh * 0.36, hp.z);
+    if (le && re) {
+      const a = le.getWorldPosition(new T.Vector3()), b = re.getWorldPosition(new T.Vector3());
+      centre.y = (a.y + b.y) / 2 - faceLen * 0.12;
+    }
+  } else {
+    // No head at all (a mask, a bust): the model's front, its height the face.
+    faceLen = size.y * 0.8;
+    centre = box.getCenter(new T.Vector3());
+  }
+  if (!(faceLen > 0)) faceLen = Math.max(size.x, size.y, 1e-3);
+  const anchor = new T.Object3D();
+  const holder = (head as import('three').Object3D | null) ?? pivot;
+  holder.add(anchor);
+  holder.updateMatrixWorld(true);
+  anchor.position.copy(holder.worldToLocal(centre.clone()));
+  // A model without a head bone turns about its face.
+  if (!head) {
+    root.position.sub(centre);
+    anchor.position.set(0, 0, 0);
+  }
+  // Expressions by ARKit name: VRM custom expressions, or a GLB's morph targets.
+  let perfect = false;
+  const morphs: Model['morphs'] = [];
+  if (vrm?.expressionManager) perfect = !!vrm.expressionManager.getExpression('jawOpen') || !!vrm.expressionManager.getExpression('JawOpen');
+  if (!vrm) {
+    root.traverse((o) => {
+      const m = o as import('three').Mesh;
+      if (!m.isMesh || !m.morphTargetDictionary || !m.morphTargetInfluences) return;
+      const map: Record<string, number> = {};
+      for (const [k, i] of Object.entries(m.morphTargetDictionary)) {
+        const n = ARKIT_LC.get(lc(k));
+        if (n) map[n] = i;
+      }
+      if (Object.keys(map).length) morphs.push({ mesh: m, map });
+    });
+    perfect = morphs.length > 0;
+  }
+  return { scene: pivot, vrm, head, pivot, anchor, faceLen, perfect, morphs };
+}
+
+function initRenderer(T: Three) {
+  if (R) return;
+  const c = document.createElement('canvas');
+  R = new T.WebGLRenderer({ canvas: c, alpha: true, antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: true });
+  R.setClearColor(0x000000, 0);
+  R.outputColorSpace = T.SRGBColorSpace;
+  scene = new T.Scene();
+  scene.add(new T.AmbientLight(0xffffff, 1.1));
+  const key = new T.DirectionalLight(0xffffff, 2.2);
+  key.position.set(-1, 1.4, 2);
+  scene.add(key);
+  const rim = new T.DirectionalLight(0xffffff, 0.8);
+  rim.position.set(1.5, 0.5, -1);
+  scene.add(rim);
+  cam = new T.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+}
+
+const sm = (a: number, b: number) => (a + b) / 2;
+// Sets the face: by name where the model has the 52; else the VRM standard set.
+function express(m: Model, bl: Record<string, number>, swap: boolean) {
+  const b = (k: string) => bl[k] ?? 0;
+  // Your left is the avatar's right when you see it as in a mirror.
+  const side = (k: string) => (swap ? (k.endsWith('Left') ? k.replace(/Left$/, 'Right') : k.endsWith('Right') ? k.replace(/Right$/, 'Left') : k) : k);
+  if (m.vrm?.expressionManager) {
+    const em = m.vrm.expressionManager;
+    if (m.perfect) {
+      for (const k of ARKIT) {
+        const v = b(side(k));
+        if (em.getExpression(k)) em.setValue(k, v);
+        else {
+          const K = k[0].toUpperCase() + k.slice(1);
+          if (em.getExpression(K)) em.setValue(K, v);
+        }
+      }
+      return;
+    }
+    const L = swap ? 'Right' : 'Left', Rr = swap ? 'Left' : 'Right';
+    const smile = sm(b('mouthSmileLeft'), b('mouthSmileRight'));
+    const ooo = b('mouthFunnel'), uuu = b('mouthPucker');
+    const set = (k: string, v: number) => em.getExpression(k) && em.setValue(k, Math.max(0, Math.min(1, v)));
+    set('blinkLeft', b(`eyeBlink${L}`) * 1.15);
+    set('blinkRight', b(`eyeBlink${Rr}`) * 1.15);
+    set('aa', b('jawOpen') * 1.3 - ooo * 0.5);
+    set('oh', ooo * 1.2);
+    set('ou', uuu * 1.2);
+    set('ee', sm(b('mouthStretchLeft'), b('mouthStretchRight')) * 1.5);
+    set('ih', smile * 0.3);
+    set('happy', smile * 1.1);
+    set('angry', sm(b('browDownLeft'), b('browDownRight')) * 0.9);
+    set('sad', sm(b('mouthFrownLeft'), b('mouthFrownRight')) * 1.3);
+    set('surprised', Math.max(0, b('browInnerUp') - 0.25) * 1.2 * sm(b('eyeWideLeft'), b('eyeWideRight')) * 2);
+    return;
+  }
+  for (const { mesh, map } of m.morphs) {
+    const inf = mesh.morphTargetInfluences!;
+    for (const k in map) inf[map[k]] = b(side(k));
+  }
+}
+
+// Draws the avatar into out where your face is (pose, as for the 3D head
+// shapes) and returns where on screen it goes; null until it has loaded.
+export function avatarRender(out: HTMLCanvasElement, pose: HeadPose, blend: Record<string, number>, swap: boolean): { x: number; y: number; s: number } | null {
+  if (state !== 'ready' || !model) return null;
+  return draw(out, pose, blend, swap);
+}
+
+let T3: Three | null = null;
+function draw(out: HTMLCanvasElement, pose: HeadPose, blend: Record<string, number>, swap: boolean) {
+  const m = model!;
+  if (!T3) return null;
+  const T = T3;
+  initRenderer(T);
+  if (m.scene.parent !== scene) {
+    scene.children.filter((o) => o.userData.avatar).forEach((o) => scene.remove(o));
+    m.scene.userData.avatar = true;
+    scene.add(m.scene);
+  }
+  // Your head's turn: screen axes (y down, z away) to the model's (y up, z toward you).
+  const w = (v: number[]) => new T.Vector3(v[0], -v[1], -v[2]);
+  const Uw = w(pose.U).normalize();
+  let Rw = w(pose.R);
+  Rw.sub(Uw.clone().multiplyScalar(Rw.dot(Uw))).normalize();
+  let Fw = new T.Vector3().crossVectors(Rw, Uw);
+  // Right and left as you see them: facing you, not away.
+  if (Fw.z < 0) (Rw = Rw.negate()), (Fw = new T.Vector3().crossVectors(Rw, Uw));
+  const basis = new T.Matrix4().makeBasis(Rw, Uw, Fw);
+  const q = new T.Quaternion().setFromRotationMatrix(basis);
+  if (m.head && m.vrm) {
+    // Most of the turn in the head, a little in the neck.
+    const neck = m.vrm.humanoid.getNormalizedBoneNode('neck');
+    const part = new T.Quaternion().slerp(q, 0.3);
+    if (neck) neck.quaternion.copy(part);
+    m.head.quaternion.copy(neck ? part : q);
+  } else if (m.head) m.head.quaternion.copy(q);
+  else m.pivot.quaternion.copy(q);
+  express(m, blend, swap);
+  const now = performance.now();
+  const dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 1 / 30;
+  lastT = now;
+  m.vrm?.update(dt);
+  m.scene.updateMatrixWorld(true);
+  const a = m.anchor.getWorldPosition(new T.Vector3());
+  // The picture: 3.4 face lengths across, a little above the face's centre.
+  const side = pose.L * 3.4;
+  const half = (m.faceLen * 3.4) / 2;
+  const up = m.faceLen * 0.25;
+  cam.left = -half;
+  cam.right = half;
+  cam.top = half;
+  cam.bottom = -half;
+  cam.position.set(a.x, a.y + up, a.z + 20 * m.faceLen);
+  cam.near = 0.01 * m.faceLen;
+  cam.far = 60 * m.faceLen;
+  cam.lookAt(a.x, a.y + up, a.z);
+  cam.updateProjectionMatrix();
+  const N = Math.max(64, Math.min(512, Math.round(side)));
+  if (R!.domElement.width !== N) R!.setSize(N, N, false);
+  R!.render(scene, cam);
+  if (out.width !== N) (out.width = N), (out.height = N);
+  const g = out.getContext('2d')!;
+  g.clearRect(0, 0, N, N);
+  g.drawImage(R!.domElement, 0, 0);
+  // The body fades out below the shoulders, rather than stopping at the edge.
+  g.globalCompositeOperation = 'destination-out';
+  const fade = g.createLinearGradient(0, N * 0.72, 0, N);
+  fade.addColorStop(0, 'rgba(0,0,0,0)');
+  fade.addColorStop(1, 'rgba(0,0,0,1)');
+  g.fillStyle = fade;
+  g.fillRect(0, N * 0.72, N, N * 0.28);
+  g.globalCompositeOperation = 'source-over';
+  const ox = pose.cx - side / 2;
+  const oy = pose.cy - side / 2 - pose.L * 0.25;
+  return { x: ox, y: oy, s: side };
+}

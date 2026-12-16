@@ -489,7 +489,8 @@ export interface Settings {
   placeWell: PlaceWell;
   showWells: boolean;
   obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'you' | 'body' | 'head' | 'figure'; // body, head and figure: older scenes, read as You
-  obsYouShow: 'body' | 'head' | 'face'; // You (camera): your whole body, your head, or just your face's features
+  obsYouShow: 'body' | 'head' | 'face' | 'avatar'; // You (camera): your whole body, your head, just your face's features, or an avatar
+  obsYouAvatar: string; // You (camera), Avatar: a built-in avatar's id, or 'file' (one you loaded)
   obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'crystals' | 'metal' | 'thorns' | 'lattice' | 'halo' | 'laurel' | 'circlet' | 'veil' | 'visor' | 'plumes' | 'shards' | 'ribbon' | 'stars' | 'petals' | 'smoke' | 'atom'; // You (camera), Head: the head's outline round your face
   obsYouHead: 'plain' | 'match' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark'; // You (camera), Head: what the head round your face is made of
   obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
@@ -1394,6 +1395,7 @@ export const DEFAULTS: Settings = {
   obsHead: 1.2,
   obsHeadFollow: 0.6,
   obsYouShow: 'body',
+  obsYouAvatar: 'olivia',
   obsYouOpen: false,
   obsYouHeadShape: 'face',
   obsYouHead: 'plain',
