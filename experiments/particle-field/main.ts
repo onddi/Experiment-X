@@ -29,6 +29,7 @@ import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLE
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
 import { FACE_TRIS, FACE_UV } from './facemesh.ts';
 import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
+import { renderHead3D, HEAD_3D_SHAPES, type HeadPaint } from './head3d.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
 import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SOUNDS, TICK_PATTERNS, STEP_SOUNDS, SCAN_DIRS, STEP_RATES, CHIME_SOUNDS, PAD_SOUNDS, ENGINES, BASS_SOUNDS, pct, GFX_LENSES, GFX_BLURS, GFX_SURFACES, FLOW_TYPES, label, POINTER_MODES, CLICK_MODES, RENDERS, PAL_BGS, SPEC_LAYOUTS, COLOR_BY, BEAT_ACTIONS, TOP_BLENDS } from './options.ts';
@@ -1490,13 +1491,13 @@ function headShape(): Settings['obsYouHeadShape'] {
 // A styled head is drawn a little larger than a plain one (the face keeps its
 // size), so there is a band of it round the face to see.
 function headGrow(): number {
-  return settings.obsHead + (headLook() === 'plain' ? 0 : 0.25);
+  return settings.obsHead + (headLook() === 'plain' || headShape() !== 'face' ? 0 : 0.25);
 }
 // Paints the head already drawn on g (one colour) in the head style, shaded
 // darker at its edges so it reads as round.
 function paintHead(g: CanvasRenderingContext2D) {
   const kind = headLook();
-  if (kind === 'plain' || obGridPass || !headPts.length) return;
+  if (kind === 'plain' || obGridPass || !headPts.length || head3dOn) return;
   const c = g.canvas;
   const p = headPts[0];
   const S = Math.hypot(p[20] - p[304], p[21] - p[305]) || 200;
@@ -7026,7 +7027,7 @@ function withFace(colour: string, base: 'body' | 'head') {
     g.drawImage(bodyMask(colour), 0, 0);
     g.restore();
   } else {
-    for (const p of headPts) traceHead(g, p, 'head', headGrow());
+    headPts.forEach((p, k) => traceHead(g, p, 'head', headGrow(), undefined, k));
     paintHead(g);
   }
   // The face a little inside its outline, so a rim stays round it.
@@ -7366,6 +7367,49 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
 }
 
 // One face as obstacle shapes, in the colour g is set to.
+// 3D head shapes: the head's pose from the tracker's landmarks (with depth),
+// rendered once per tracked move and drawn as a picture. The obstacle pass
+// reuses the picture whatever its colour.
+let head3dOn = false;
+const head3dCache = new Map<number, { geo: string; key: string; c: HTMLCanvasElement; at: { x: number; y: number; s: number } }>();
+function rgbOf(c: string): [number, number, number] {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c);
+  if (m) return [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255];
+  const n = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(c);
+  return n ? [+n[1] / 255, +n[2] / 255, +n[3] / 255] : [0.8, 0.7, 0.4];
+}
+function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
+  const f = cam.faces[slot];
+  if (!f || f.z.length <= 454 || !HEAD_3D_SHAPES.includes(headShape())) return null;
+  const look = headLook();
+  const geo = [headFrame, headShape(), grow, w, h].join('|');
+  const key = [geo, colour, look, look === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  let e = head3dCache.get(slot);
+  if (e && (e.key === key || (obGridPass && e.geo === geo))) return e;
+  const sc = camMap.sc, mir = camMap.mir;
+  const v = (a: number, b: number): [number, number, number] => [(f.x[b] - f.x[a]) * sc * mir, (f.y[b] - f.y[a]) * sc, (f.z[b] - f.z[a]) * sc];
+  const len = (a: number[]) => Math.hypot(a[0], a[1], a[2]) || 1;
+  const up = v(152, 10);
+  const Lpx = len(up);
+  const U = up.map((x) => x / Lpx) as [number, number, number];
+  const rt = v(234, 454);
+  const d = rt[0] * U[0] + rt[1] * U[1] + rt[2] * U[2];
+  const r0 = rt.map((x, i) => x - U[i] * d);
+  const R = r0.map((x) => x / len(r0)) as [number, number, number];
+  let F: [number, number, number] = [R[1] * U[2] - R[2] * U[1], R[2] * U[0] - R[0] * U[2], R[0] * U[1] - R[1] * U[0]];
+  if (F[2] > 0) F = [-F[0], -F[1], -F[2]];
+  const pose = { R, U, F, cx: (p[20] + p[304]) / 2, cy: (p[21] + p[305]) / 2, L: Lpx * grow };
+  const paint: HeadPaint = { col: rgbOf(colour), fill: 'colour', glow: look === 'light' ? 1 : look === 'dark' ? 2 : 0 };
+  if (look === 'camera') Object.assign(paint, { fill: 'camera', video: cam.video, vid: [toSx(0), toSy(0), sc * mir, sc] });
+  else if (look !== 'plain') Object.assign(paint, { fill: 'texture', tex: bodyMaterial(look as MaskKind), texKey: look });
+  if (!e) head3dCache.set(slot, (e = { geo: '', key: '', c: document.createElement('canvas'), at: { x: 0, y: 0, s: 0 } }));
+  const at = renderHead3D(e.c, headShape(), pose, paint);
+  if (!at) return null;
+  e.at = at;
+  e.geo = geo;
+  e.key = key;
+  return e;
+}
 // Head shapes, in the face's own frame: x across, y up the face, in face
 // lengths (chin to forehead) from its centre. The face sits at y -0.5..0.5,
 // about 0.8 wide. Own shapes replace the face outline; the rest add to it.
@@ -7474,6 +7518,11 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
   if (parts !== 'features') {
     // The whole head, or just the face outline (to cut out of the silhouette).
     const shape = parts === 'head' ? headShape() : 'face';
+    if (shape !== 'face') {
+      const r = head3d(slot, p, grow, String(g.fillStyle));
+      head3dOn = !!r;
+      if (r) return void g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
+    }
     if (!HEAD_OWN.includes(shape)) {
       g.beginPath();
       curve(FACE_OVAL, true, parts === 'head');

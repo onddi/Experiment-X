@@ -1,0 +1,247 @@
+// 3D head shapes for You (camera), Show Head: each shape is a distance field
+// (skull, horns, a crown…) ray-marched on the GPU in the head's own frame, so
+// it turns and tilts with your head and is lit from the upper left.
+// Returns null where WebGL 2 isn't available; the caller then draws flat.
+
+export type HeadPose = {
+  R: [number, number, number]; // the head's right, up and forward (toward you) axes, in screen space (y down, z into the screen)
+  U: [number, number, number];
+  F: [number, number, number];
+  cx: number; // the face's centre on screen, and its length (chin to forehead) in pixels
+  cy: number;
+  L: number;
+};
+export type HeadPaint = {
+  col: [number, number, number]; // 0..1
+  fill: 'colour' | 'texture' | 'camera';
+  tex?: TexImageSource; // a material, tiled over the surface
+  texKey?: string;
+  video?: HTMLVideoElement;
+  vid?: [number, number, number, number]; // screen → video pixels: (P - [0,1]) / [2,3]
+  glow: 0 | 1 | 2; // none, glowing light, glowing darkness
+};
+export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'alien', 'hood', 'horns', 'ears', 'crown', 'spikes'];
+
+const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
+const FS = `precision highp float;
+uniform vec2 uOrig; uniform float uSide; uniform vec2 uRes;
+uniform vec3 uR, uU, uF; uniform vec2 uC; uniform float uL;
+uniform int uShape; uniform vec3 uCol; uniform int uFill; uniform int uGlow;
+uniform sampler2D uTex; uniform vec4 uVid; uniform vec2 uVidSize;
+
+float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
+float sdEll(vec3 p, vec3 r){ float k0 = length(p / r); float k1 = length(p / (r * r)); return k0 * (k0 - 1.0) / k1; }
+float sdRBox(vec3 p, vec3 b, float r){ vec3 q = abs(p) - b + r; return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r; }
+float sdRCone(vec3 p, vec3 a, vec3 b, float r1, float r2){
+  vec3 ba = b - a; float l2 = dot(ba, ba); float rr = r1 - r2; float a2 = l2 - rr * rr; float il2 = 1.0 / l2;
+  vec3 pa = p - a; float y = dot(pa, ba); float z = y - l2;
+  vec3 xv = pa * l2 - ba * y; float x2 = dot(xv, xv); float y2 = y * y * l2; float z2 = z * z * l2;
+  float k = sign(rr) * rr * rr * x2;
+  if (sign(z) * a2 * z2 > k) return sqrt(x2 + z2) * il2 - r2;
+  if (sign(y) * a2 * y2 < k) return sqrt(x2 + y2) * il2 - r1;
+  return (sqrt(x2 * a2 * il2) + y * rr) * il2 - r1;
+}
+// A head: the skull and a jaw under it.
+float skull(vec3 p){
+  return smin(sdEll(p - vec3(0.0, 0.1, -0.4), vec3(0.5, 0.66, 0.6)), sdEll(p - vec3(0.0, -0.2, -0.25), vec3(0.4, 0.38, 0.42)), 0.15);
+}
+float map(vec3 p){
+  vec3 q = vec3(abs(p.x), p.yz);
+  if (uShape == 1) return sdEll(p - vec3(0.0, 0.08, -0.38), vec3(0.58, 0.64, 0.6));
+  if (uShape == 2) { vec3 e = p - vec3(0.0, 0.14, -0.4); e.x /= 1.0 + 0.16 * e.y; return sdEll(e, vec3(0.46, 0.74, 0.56)) * 0.85; }
+  if (uShape == 3) return sdRBox(p - vec3(0.0, 0.1, -0.38), vec3(0.5, 0.68, 0.56), 0.14);
+  if (uShape == 4) return smin(sdEll(p - vec3(0.0, 0.42, -0.6), vec3(0.64, 0.82, 0.8)), sdEll(p - vec3(0.0, -0.2, -0.25), vec3(0.36, 0.42, 0.4)), 0.25);
+  float d = skull(p);
+  if (uShape == 5) {
+    float open = sdEll(p - vec3(0.0, -0.02, 0.4), vec3(0.44, 0.6, 0.72));
+    float shell = abs(sdEll(p - vec3(0.0, 0.12, -0.42), vec3(0.68, 0.84, 0.76))) - 0.05;
+    float drape = sdRCone(p, vec3(0.0, -0.35, -0.45), vec3(0.0, -0.95, -0.45), 0.58, 0.72);
+    // Soft folds down the cloth.
+    drape += 0.015 * sin(atan(p.z + 0.42, p.x) * 9.0) * smoothstep(0.2, -0.6, p.y);
+    return min(d, max(smin(shell, drape, 0.2), -open));
+  }
+  if (uShape == 6) {
+    vec3 a0 = vec3(0.3, 0.44, -0.25), a1 = vec3(0.62, 0.62, -0.3), a2 = vec3(0.76, 0.94, -0.2), a3 = vec3(0.6, 1.2, -0.02);
+    float h = min(min(sdRCone(q, a0, a1, 0.13, 0.1), sdRCone(q, a1, a2, 0.1, 0.06)), sdRCone(q, a2, a3, 0.06, 0.012));
+    // Growth rings along the horn.
+    h += 0.006 * sin(length(q - a0) * 70.0) * smoothstep(0.9, 0.2, length(q - a0));
+    return smin(d, h, 0.08);
+  }
+  if (uShape == 7) {
+    vec3 e = q - vec3(0.0, 0.0, -0.4); e.z *= 2.4;
+    float ear = sdRCone(e, vec3(0.34, 0.44, 0.0), vec3(0.52, 1.0, 0.0), 0.17, 0.02) / 2.4;
+    // The inner ear, hollowed from the front.
+    float inner = sdRCone(e - vec3(-0.01, 0.0, 0.16), vec3(0.35, 0.5, 0.0), vec3(0.5, 0.9, 0.0), 0.1, 0.01) / 2.4;
+    return smin(d, max(ear, -inner), 0.06);
+  }
+  if (uShape == 8) {
+    vec3 c = p - vec3(0.0, 0.58, -0.4);
+    float r = length(c.xz); float an = atan(c.z, c.x);
+    float top = 0.12 + 0.2 * pow(abs(cos(an * 3.5)), 6.0);
+    float ring = abs(r - 0.42) - 0.035;
+    float crown = max(ring, max(-c.y - 0.04, c.y - top)) * 0.8;
+    // A ball on each point, and a band of stones round the base.
+    float seg = 3.14159265 / 3.5;
+    float a = an - seg * floor(an / seg + 0.5);
+    vec2 rc = vec2(cos(a), sin(a)) * 0.42;
+    float ball = length(vec3(rc.x, c.y - 0.335, rc.y)) - 0.035;
+    float a2 = an - seg * (floor(an / seg) + 0.5);
+    vec2 rs = vec2(cos(a2), sin(a2)) * 0.455;
+    float stone = length(vec3(rs.x, c.y - 0.05, rs.y)) - 0.028;
+    return min(d, min(crown, min(ball, stone)));
+  }
+  if (uShape == 9) {
+    vec3 o = vec3(0.0, 0.15, -0.42);
+    for (int i = 0; i < 7; i++) {
+      float th = 0.35 + float(i) * 0.4;
+      vec3 dir = normalize(vec3(cos(th), sin(th), -0.35));
+      d = smin(d, sdRCone(p, o + dir * 0.42, o + dir * 1.05, 0.14, 0.01), 0.05);
+      vec3 dir2 = normalize(vec3(cos(th) * 0.8, sin(th) * 0.8, -1.1));
+      d = smin(d, sdRCone(p, o + dir2 * 0.42, o + dir2 * 0.95, 0.13, 0.01), 0.05);
+    }
+    return d;
+  }
+  return d;
+}
+vec3 nrm(vec3 p){
+  vec2 e = vec2(0.002, -0.002);
+  return normalize(e.xyy * map(p + e.xyy) + e.yyx * map(p + e.yyx) + e.yxy * map(p + e.yxy) + e.xxx * map(p + e.xxx));
+}
+vec3 tri(vec3 p, vec3 n){
+  vec3 w = pow(abs(n), vec3(4.0)); w /= w.x + w.y + w.z;
+  p /= 0.9;
+  return texture2D(uTex, p.yz).rgb * w.x + texture2D(uTex, p.xz).rgb * w.y + texture2D(uTex, p.xy).rgb * w.z;
+}
+void main(){
+  vec2 P = uOrig + vec2(gl_FragCoord.x / uRes.x, 1.0 - gl_FragCoord.y / uRes.y) * uSide;
+  vec3 rel = vec3(P - uC, -4.0 * uL);
+  vec3 ro = vec3(dot(rel, uR), dot(rel, uU), dot(rel, uF)) / uL;
+  vec3 rd = vec3(uR.z, uU.z, uF.z);
+  float t = 0.0, dm = 1e9; bool hit = false;
+  for (int i = 0; i < 90; i++) {
+    float d = map(ro + rd * t);
+    dm = min(dm, d);
+    if (d < 0.0015) { hit = true; break; }
+    t += d;
+    if (t > 9.0) break;
+  }
+  float px = uSide / uRes.x / uL;
+  if (!hit) { float a = 1.0 - smoothstep(0.0, px * 1.5, dm); gl_FragColor = vec4(uCol * 0.15 * a, a); return; }
+  vec3 p = ro + rd * t;
+  vec3 n = nrm(p);
+  vec3 ns = normalize(uR * n.x + uU * n.y + uF * n.z);
+  vec3 L = normalize(vec3(-0.45, -0.65, -0.6));
+  vec3 V = vec3(0.0, 0.0, -1.0);
+  float diff = max(dot(ns, L), 0.0);
+  float spec = pow(max(dot(reflect(-L, ns), V), 0.0), 30.0);
+  float fres = pow(1.0 - max(dot(ns, V), 0.0), 3.0);
+  float ao = 0.55 + 0.45 * clamp(map(p + n * 0.08) / 0.08, 0.0, 1.0);
+  vec3 base = uCol;
+  if (uFill == 1) base = tri(p, n);
+  if (uFill == 2) base = texture2D(uTex, (P - uVid.xy) / uVid.zw / uVidSize).rgb;
+  vec3 col = base * (0.22 + 0.9 * diff) * ao + vec3(spec * 0.35) + base * fres * 0.25;
+  if (uGlow == 1) col = mix(col, vec3(1.0, 0.86, 0.6), 0.3) + vec3(1.0, 0.75, 0.35) * fres * 0.9;
+  if (uGlow == 2) col = col * 0.22 + vec3(0.55, 0.22, 1.0) * fres * 0.9;
+  gl_FragColor = vec4(col, 1.0);
+}`;
+
+let gl: WebGL2RenderingContext | null | undefined;
+let glc: HTMLCanvasElement;
+let prog: WebGLProgram;
+const U: Record<string, WebGLUniformLocation | null> = {};
+let tex: WebGLTexture;
+let texFor = '';
+
+function init(): boolean {
+  if (gl !== undefined) return !!gl;
+  glc = document.createElement('canvas');
+  gl = glc.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true });
+  if (!gl) return false;
+  const sh = (type: number, src: string) => {
+    const s = gl!.createShader(type)!;
+    gl!.shaderSource(s, src);
+    gl!.compileShader(s);
+    if (!gl!.getShaderParameter(s, gl!.COMPILE_STATUS)) throw new Error(gl!.getShaderInfoLog(s) ?? 'shader');
+    return s;
+  };
+  try {
+    prog = gl.createProgram()!;
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) ?? 'link');
+  } catch (e) {
+    console.warn('3D heads off:', e);
+    gl = null;
+    return false;
+  }
+  gl.useProgram(prog);
+  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uVid', 'uVidSize']) U[k] = gl.getUniformLocation(prog, k);
+  const b = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, b);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const a = gl.getAttribLocation(prog, 'a');
+  gl.enableVertexAttribArray(a);
+  gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+  tex = gl.createTexture()!;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  return true;
+}
+
+// Draws the head into out (resized to fit) and returns where it goes on screen.
+export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPose, paint: HeadPaint): { x: number; y: number; s: number } | null {
+  if (!init() || !gl) return null;
+  const id = HEAD_3D_SHAPES.indexOf(shape) + 1;
+  if (id < 1) return null;
+  const side = pose.L * 3;
+  // Centred a little above the face: the skull, horns and crown rise over it.
+  const ox = pose.cx - pose.U[0] * pose.L * 0.2 - side / 2;
+  const oy = pose.cy - pose.U[1] * pose.L * 0.2 - side / 2;
+  const N = Math.max(64, Math.min(420, Math.round(side)));
+  if (glc.width !== N) (glc.width = N), (glc.height = N);
+  gl.viewport(0, 0, N, N);
+  gl.useProgram(prog);
+  gl.uniform2f(U.uOrig, ox, oy);
+  gl.uniform1f(U.uSide, side);
+  gl.uniform2f(U.uRes, N, N);
+  gl.uniform3fv(U.uR, pose.R);
+  gl.uniform3fv(U.uU, pose.U);
+  gl.uniform3fv(U.uF, pose.F);
+  gl.uniform2f(U.uC, pose.cx, pose.cy);
+  gl.uniform1f(U.uL, pose.L);
+  gl.uniform1i(U.uShape, id);
+  gl.uniform3fv(U.uCol, paint.col);
+  gl.uniform1i(U.uGlow, paint.glow);
+  let fill = 0;
+  gl.activeTexture(gl.TEXTURE0);
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.uniform1i(U.uTex, 0);
+  if (paint.fill === 'texture' && paint.tex) {
+    if (texFor !== paint.texKey) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, paint.tex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+      texFor = paint.texKey ?? '';
+    }
+    fill = 1;
+  } else if (paint.fill === 'camera' && paint.video && paint.vid && paint.video.videoWidth) {
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, paint.video);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    texFor = '';
+    gl.uniform4fv(U.uVid, paint.vid);
+    gl.uniform2f(U.uVidSize, paint.video.videoWidth, paint.video.videoHeight);
+    fill = 2;
+  }
+  gl.uniform1i(U.uFill, fill);
+  gl.clearColor(0, 0, 0, 0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  if (out.width !== N) (out.width = N), (out.height = N);
+  const g = out.getContext('2d')!;
+  g.clearRect(0, 0, N, N);
+  g.drawImage(glc, 0, 0);
+  return { x: ox, y: oy, s: side };
+}

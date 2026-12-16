@@ -243,7 +243,7 @@ export const TIPS: Record<string, string> = {
   obsHeadParts: 'Whole head: one shape the particles part round. Face features: your eyes, brows, nose and lips, which move with your expressions: raise your brows or open your mouth and the shapes follow. Head and face: the whole head with your face in it.',
   obsHead: 'How big your head obstacle is, from just the face to the whole head with room round it.',
   obsYouShow: 'How much of you is the obstacle: your whole body, your head, or just the features of your face (eyes, brows, nose, lips) with the flow running over the rest.',
-  obsYouHeadShape: 'The outline of your head round your face: your own face\u2019s, a round or egg head, a block, a tall alien dome, a hood, or with horns, ears, a crown or spikes. It turns and tilts with you.',
+  obsYouHeadShape: 'Your head round your face, as a lit 3D shape that turns and tilts with you: your own outline, a round or egg head, a block, an alien dome, a hood, or a head with horns, ears, a crown or spikes. Head fill paints it.',
   obsYouHead: 'What your head is made of, round your face: one colour, the same as your face\u2019s style, your camera, or a mask\u2019s material (stone, gold, fur, feathers, glow). Mix it with any face style.',
   obsYouOpen: 'Cuts your face open so the particles flow through it, round your eyes, brows and lips, each its own small obstacle.',
   obsYouStyle: 'How you\u2019re drawn. Plain is one colour (Colour, under Look). The line styles draw your face and follow its expressions. Shaded, Your camera and the masks cover you, and on your whole body they cover all of you: the material on your body, the mask on your face, wings, a mane or horns where it has them.',
