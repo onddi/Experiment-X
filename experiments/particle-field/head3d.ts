@@ -591,14 +591,14 @@ float fireflies(vec3 p){
 float wordBand(vec3 p){
   vec3 q = p - vec3(0.0, 0.5, -0.4);
   q.yz = rot(q.yz, 0.18);
-  return max(abs(length(q.xz) - 0.74) - 0.003, abs(q.y) - 0.075);
+  return max(abs(length(q.xz) - 0.74) - 0.003, abs(q.y) - 0.1);
 }
 float wordInk(vec3 p){
   vec3 q = p - vec3(0.0, 0.5, -0.4);
   q.yz = rot(q.yz, 0.18);
   if (q.z < -0.05) return 0.0; // only the near side: the far side would read backwards
-  float u = fract(-(atan(q.z, q.x) / 6.2831853) + uTime * 0.05);
-  return texture2D(uWord, vec2(u, 0.5 - q.y / 0.15)).a;
+  float u = fract(atan(q.z, q.x) / 6.2831853 - uTime * 0.05);
+  return texture2D(uWord, vec2(u, 0.5 - q.y / 0.2)).a;
 }
 // ---- Shapes that react to you ----
 // Perky ears: droop when you're neutral, prick up when you smile.
