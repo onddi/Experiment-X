@@ -98,11 +98,11 @@ float antlers(vec3 p){
   a = min(a, sdRCone(q, b3, vec3(1.0, 1.5, -0.4), 0.02, 0.004));
   a = min(a, sdRCone(q, mix(b0, b1, 0.5), vec3(0.46, 0.72, -0.12), 0.035, 0.006));
   a += 0.004 * sin(q.y * 90.0) * sin(q.x * 70.0);
-  return smin(skull(p), a, 0.05);
+  return a;
 }
 // Orbits: three thin rings round the head, slowly precessing, a bead on each.
 float orbits(vec3 p){
-  float d = skull(p);
+  float d = 1e9;
   vec3 c = p - HC;
   for (int i = 0; i < 3; i++) {
     float fi = float(i);
@@ -140,7 +140,7 @@ float sdCrystal(vec3 p, vec3 a, vec3 dir, float len, float r){
   return max(max(h.x * 0.866 + h.y * 0.5, h.y) - re, max(-q.y, q.y - len)) * 0.7;
 }
 float crystals(vec3 p){
-  float d = skull(p);
+  float d = 1e9;
   for (int i = 0; i < 9; i++) {
     float fi = float(i);
     float th = 0.25 + fi * 0.33 + hash(fi) * 0.15;
@@ -172,7 +172,7 @@ float thorns(vec3 p){
   float hs = hash(id + 40.0);
   vec3 b = vec3(0.48, 0.0, 0.0);
   float th = sdRCone(lq, b, b + vec3(0.1 * cos(hs * 3.0 - 0.8), 0.1 * sin(hs * 3.0 - 0.8), 0.04 * (hs - 0.5)), 0.02, 0.002);
-  return min(skull(p), min(v, th));
+  return min(v, th);
 }
 // Lattice: the skull as a see-through frame of struts.
 float lattice(vec3 p){
@@ -196,10 +196,21 @@ float map(vec3 p){
   if (uShape == 16) return thorns(p);
   if (uShape == 17) return lattice(p);
   vec3 q = vec3(abs(p.x), p.yz);
-  if (uShape == 1) return sdEll(p - vec3(0.0, 0.08, -0.38), vec3(0.58, 0.64, 0.6));
-  if (uShape == 2) { vec3 e = p - vec3(0.0, 0.14, -0.4); e.x /= 1.0 + 0.16 * e.y; return sdEll(e, vec3(0.46, 0.74, 0.56)) * 0.85; }
-  if (uShape == 3) return sdRBox(p - vec3(0.0, 0.1, -0.38), vec3(0.5, 0.68, 0.56), 0.14);
-  float d = skull(p);
+  // Bubble: a glass sphere round the whole head.
+  if (uShape == 1) return abs(length(p - vec3(0.0, 0.05, -0.32)) - 0.86) - 0.012;
+  if (uShape == 2) {
+    // Egg: you hatching from a cracked shell, its broken rim round your jaw.
+    vec3 e = p - vec3(0.0, -0.25, -0.38);
+    e.x /= 1.0 + 0.2 * e.y;
+    float shell = abs(sdEll(e, vec3(0.62, 0.82, 0.66))) - 0.018;
+    float an = atan(e.z, e.x);
+    float rim = -0.02 + 0.09 * abs(fract(an * 1.6) - 0.5) * 2.0 + 0.04 * sin(an * 5.0);
+    return max(shell, e.y - rim) * 0.85;
+  }
+  // Block: a cube, edges just softened.
+  if (uShape == 3) return sdRBox(p - vec3(0.0, 0.08, -0.42), vec3(0.62), 0.035);
+  // Horns, ears, a crown, spikes: on their own round the face, no head under them.
+  float d = 1e9;
   if (uShape == 4) {
     vec3 a0 = vec3(0.3, 0.44, -0.25), a1 = vec3(0.62, 0.62, -0.3), a2 = vec3(0.76, 0.94, -0.2), a3 = vec3(0.6, 1.2, -0.02);
     float h = min(min(sdRCone(q, a0, a1, 0.13, 0.1), sdRCone(q, a1, a2, 0.1, 0.06)), sdRCone(q, a2, a3, 0.06, 0.012));
@@ -208,11 +219,11 @@ float map(vec3 p){
     return smin(d, h, 0.08);
   }
   if (uShape == 5) {
-    vec3 e = q - vec3(0.0, 0.0, -0.4); e.z *= 2.4;
-    float ear = sdRCone(e, vec3(0.34, 0.44, 0.0), vec3(0.52, 1.0, 0.0), 0.17, 0.02) / 2.4;
-    // The inner ear, hollowed from the front.
-    float inner = sdRCone(e - vec3(-0.01, 0.0, 0.16), vec3(0.35, 0.5, 0.0), vec3(0.5, 0.9, 0.0), 0.1, 0.01) / 2.4;
-    return smin(d, max(ear, -inner), 0.06);
+    // Ears: long and pointed, at the sides of the face, sweeping up and back.
+    vec3 e = q - vec3(0.47, 0.0, -0.4); e.x *= 2.4;
+    float ear = sdRCone(e, vec3(0.0, -0.12, 0.0), vec3(0.3, 0.5, -0.24), 0.16, 0.012) / 2.4;
+    float inner = sdRCone(e - vec3(0.13, 0.0, 0.0), vec3(0.0, -0.06, 0.02), vec3(0.27, 0.4, -0.18), 0.1, 0.008) / 2.4;
+    return max(ear, -inner);
   }
   if (uShape == 6) {
     vec3 c = p - vec3(0.0, 0.58, -0.4);
@@ -231,13 +242,13 @@ float map(vec3 p){
     return min(d, min(crown, min(ball, stone)));
   }
   if (uShape == 7) {
-    vec3 o = vec3(0.0, 0.15, -0.42);
-    for (int i = 0; i < 7; i++) {
-      float th = 0.35 + float(i) * 0.4;
-      vec3 dir = normalize(vec3(cos(th), sin(th), -0.35));
-      d = smin(d, sdRCone(p, o + dir * 0.42, o + dir * 1.05, 0.14, 0.01), 0.05);
-      vec3 dir2 = normalize(vec3(cos(th) * 0.8, sin(th) * 0.8, -1.1));
-      d = smin(d, sdRCone(p, o + dir2 * 0.42, o + dir2 * 0.95, 0.13, 0.01), 0.05);
+    // Spikes: a crest from the brow over the crown, longest on top.
+    for (int i = 0; i < 9; i++) {
+      float ph = 0.35 + float(i) * 0.28;
+      float side = mod(float(i), 2.0) * 2.0 - 1.0;
+      vec3 n = normalize(vec3(side * 0.45, sin(ph), cos(ph)));
+      vec3 b = HC + vec3(side * 0.08, n.y * 0.62, n.z * 0.55);
+      d = min(d, sdRCone(p, b, b + n * (0.16 + 0.22 * sin(ph * 0.9)), 0.075, 0.004));
     }
     return d;
   }
@@ -297,6 +308,13 @@ void main(){
   }
   if (uGlow == 1) col = mix(col, vec3(1.0, 0.86, 0.6), 0.3) + vec3(1.0, 0.75, 0.35) * fres * 0.9;
   if (uGlow == 2) col = col * 0.22 + vec3(0.55, 0.22, 1.0) * fres * 0.9;
+  if (uShape == 1 && uFill == 0) {
+    // Glass: clear face-on, bright at the rim, with the light's highlight.
+    float a = clamp(0.08 + 0.85 * fres + spec, 0.0, 1.0);
+    vec3 g = mix(uCol, vec3(1.0), 0.5) * (0.5 + 0.5 * diff) + vec3(spec);
+    gl_FragColor = vec4(g * a, a);
+    return;
+  }
   gl_FragColor = vec4(col, 1.0);
 }`;
 

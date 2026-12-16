@@ -4768,7 +4768,7 @@ const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
 const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
 const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
-const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Round'], ['egg', 'Egg'], ['block', 'Block'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['marble', 'Broken marble'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice']];
+const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Bubble'], ['egg', 'Hatching egg'], ['block', 'Cube'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['marble', 'Broken marble'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice']];
 const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as face'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
 const youOn = () => settings.obstacles === 'you';
@@ -7085,6 +7085,8 @@ const FACE_BROWS = [
 ];
 const FACE_NOSE = [168, 6, 197, 195, 5, 4];
 const FACE_NOSE_TIP = [98, 97, 2, 326, 327, 4];
+// The inside edge of the lips, round the mouth's opening.
+const INNER_LIP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
 const FACE_LIPS = [
   [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191, 78],
   [291, 375, 321, 405, 314, 17, 84, 181, 91, 146, 61, 78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308],
@@ -7457,6 +7459,8 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
 // lengths (chin to forehead) from its centre. The face sits at y -0.5..0.5,
 // about 0.8 wide. Own shapes replace the face outline; the rest add to it.
 const HEAD_OWN = ['round', 'egg', 'block'];
+// 3D shapes that are a whole head; the rest sit round your face.
+const HEAD_SOLID = ['block', 'shatter', 'melt', 'sliced', 'marble', 'metal'];
 function headShapeTrace(g: CanvasRenderingContext2D, shape: string, cx: number, cy: number, ux: number, uy: number, L: number) {
   const rx = -uy, ry = ux;
   const at = (x: number, y: number): [number, number] => [cx + (rx * x + ux * y) * L, cy + (ry * x + uy * y) * L];
@@ -7551,7 +7555,15 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
     if (shape !== 'face') {
       const r = head3d(slot, p, grow, String(g.fillStyle));
       head3dOn = !!r;
-      if (r) return void g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
+      if (r) {
+        // Pieces round the face (a crown, horns…) keep your face's own outline.
+        if (!HEAD_SOLID.includes(shape)) {
+          g.beginPath();
+          curve(FACE_OVAL, true, false);
+          g.fill();
+        }
+        return void g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
+      }
     }
     if (!HEAD_OWN.includes(shape)) {
       g.beginPath();
@@ -7692,6 +7704,16 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
           }
           g.restore();
         }
+      }
+      // An open mouth is a hole through the face, not stretched lips.
+      if (Math.hypot(p[26] - p[28], p[27] - p[29]) > len * 0.012) {
+        g.save();
+        g.globalCompositeOperation = 'destination-out';
+        g.beginPath();
+        INNER_LIP.forEach((q, k) => (k ? g.lineTo(...at(q, false)) : g.moveTo(...at(q, false))));
+        g.closePath();
+        g.fill();
+        g.restore();
       }
       if (extras) headExtras(g, skin, 'front', at, cx, cy, ux, uy, len * grow);
     } else if (style === 'mesh' || style === 'lines') {
