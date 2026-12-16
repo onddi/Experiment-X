@@ -198,16 +198,18 @@ float halo(vec3 p){
 }
 // Laurel wreath: two leafy branches round the brow, meeting at the back, open over the forehead.
 float laurel(vec3 p){
-  vec3 q = p - vec3(0.0, 0.36, -0.36);
+  // Sits above the brow and stays clear of the face at the front, so it never cuts across the forehead.
+  vec3 q = p - vec3(0.0, 0.47, -0.38);
+  q.yz = rot(q.yz, -0.12);
   float an = atan(q.z, q.x), rr = length(q.xz);
   float gap = abs(an - 1.5708);
-  float stem = max(length(vec2(rr - 0.48, q.y)) - 0.009, 0.32 - gap);
+  float stem = max(length(vec2(rr - 0.48, q.y)) - 0.009, 0.5 - gap);
   float seg = 6.2831853 / 20.0;
   float d = stem;
   for (int k = 0; k < 2; k++) {
     float id = floor(an / seg) - float(k);
     float ac = (id + 0.5) * seg;
-    if (abs(mod(ac - 1.5708 + 3.14159, 6.2831853) - 3.14159) < 0.4) continue;
+    if (abs(mod(ac - 1.5708 + 3.14159, 6.2831853) - 3.14159) < 0.58) continue;
     float aa = an - ac;
     // Leaves point toward the gap: the two branches grow toward the front.
     float dirn = sin(ac - 1.5708) > 0.0 ? 1.0 : -1.0;

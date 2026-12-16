@@ -491,6 +491,10 @@ export interface Settings {
   obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'you' | 'body' | 'head' | 'figure'; // body, head and figure: older scenes, read as You
   obsYouShow: 'body' | 'head' | 'face' | 'avatar'; // You (camera): your whole body, your head, just your face's features, or an avatar
   obsYouAvatar: string; // You (camera), Avatar: a built-in avatar's id, or 'file' (one you loaded)
+  obsYouKind: 'you' | 'avatar'; // You (camera): your layers, or an avatar in your place
+  obsYouLayers: string; // You: which layers show, comma-separated: body, head, face ('' = from Show, for older scenes)
+  obsYouFaceStyle: string; // You: the face's own style, or 'same' (Style)
+  obsYouBodyStyle: string; // You: the body's own style, or 'same' (Style)
   obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'crystals' | 'metal' | 'thorns' | 'lattice' | 'halo' | 'laurel' | 'circlet' | 'veil' | 'visor' | 'plumes' | 'shards' | 'ribbon' | 'stars' | 'petals' | 'smoke' | 'atom'; // You (camera), Head: the head's outline round your face
   obsYouHead: 'plain' | 'match' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark'; // You (camera), Head: what the head round your face is made of
   obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
@@ -1396,6 +1400,10 @@ export const DEFAULTS: Settings = {
   obsHeadFollow: 0.6,
   obsYouShow: 'body',
   obsYouAvatar: 'olivia',
+  obsYouKind: 'you',
+  obsYouLayers: '',
+  obsYouFaceStyle: 'same',
+  obsYouBodyStyle: 'same',
   obsYouOpen: false,
   obsYouHeadShape: 'face',
   obsYouHead: 'plain',
@@ -1694,6 +1702,8 @@ export function upgradeShape<T extends Partial<Settings>>(p: T): T {
   const sw = (p as { sndShow?: unknown }).sndShow;
   if (typeof sw === 'boolean') p = { ...p, sndShow: sw ? 'lines' : 'off' };
   else if (sw === 'glow' || sw === 'score') p = { ...p, sndShow: 'lines' };
+  // You: Show became layers; a scene from before has its layers worked out from Show.
+  if (p.obsYouShow && p.obsYouLayers === undefined) p = { ...p, obsYouLayers: '', obsYouKind: p.obsYouShow === 'avatar' ? 'avatar' : 'you' };
   const sh = p.shape as string | undefined;
   if (sh === 'sunflower' || sh === 'grid') return { ...p, shape: 'pattern', shapePattern: sh };
   if (sh === 'ring') return { ...p, shape: 'geo', shapeGeo: 'circle', shapeSpin: p.shapeSpin ?? 0 };
