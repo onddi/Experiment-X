@@ -4640,6 +4640,33 @@ const headObs = () => youAs === 'head';
 // The silhouette with your face in it: the face open, its features as obstacles.
 const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs());
 const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails'], ['shadow', 'Shadow puppets'], ['voice', 'Voice shaping'], ['gaze', 'Gaze beam'], ['bridge', 'Two people'], ['freeze', 'Freeze frame'], ['breath', 'Breathing'], ['magnet', 'Magnet hands'], ['ink', 'Ink trail'], ['twin', 'Mirror twin'], ['mood', 'Mood weather'], ['moons', 'Orbiting moons'], ['sand', 'Sand sculpture'], ['burn', 'Afterimage burn'], ['heart', 'Heartbeat'], ['portal', 'Portal'], ['swarm', 'Swarm follows gaze']];
+// One line on the picked Effect, shown under it.
+const FX_ABOUT: Record<Settings['obsFigureFx'], string> = {
+  none: 'Particles just flow round you.',
+  reveal: 'You\u2019re invisible: the particles take your colours as they stream through you.',
+  dissolve: 'You\u2019re made of particles: move fast or open your mouth to blow apart, hold still to form again.',
+  echoes: 'Fading copies trail your moves, and the flow goes round them too.',
+  contour: 'Rings ripple out from your outline with the music, pushing the particles.',
+  emit: 'Your open mouth breathes particles out; a blink sheds sparks.',
+  gravity: 'You pull the particles in: they orbit you and settle on you, harder with your mouth open.',
+  wake: 'Where you move, the flow stays bent for a few seconds, like a hand through water.',
+  shadow: 'A lamp in the corner casts your shadow huge across the field; particles in it go dark and slow.',
+  voice: '\u201cOoo\u201d swirls the particles at your mouth, \u201caaa\u201d fans them out, a smile warms the colours.',
+  gaze: 'A beam goes where your head points and lights the particles it passes; blink to cut it.',
+  bridge: 'With two faces on camera, the particles stream between you, tighter the closer you are.',
+  freeze: 'Hold still for two seconds and the particles set into a picture of you; move to shatter it.',
+  breath: 'The field leans in as your shoulders rise and out as they fall.',
+  magnet: 'Your raised hands are poles: one pulls, one pushes; close a fist to flip it.',
+  ink: 'Particles that touch you take your colour and keep it as they drift off.',
+  twin: 'A mirrored copy of you, half a second behind, on the other side of the screen.',
+  mood: 'A smile brings warm, calm drift, a frown a cold storm, surprise a burst.',
+  moons: 'Bright clusters circle your head: faster as you move, wider as your mouth opens.',
+  sand: 'Particles fall and pile on your head and shoulders; shake to shed them.',
+  burn: 'Hold a pose and your outline burns into the field, fading over ten seconds.',
+  heart: 'The field pulses out from your chest, once a second or on the music\u2019s beat.',
+  portal: 'Open your mouth: it swallows the particles near it, and your eyes shoot them out.',
+  swarm: 'A flock chases where your head points; blink to scatter it.',
+};
 // You, styled's effect, when it's on.
 const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.obsFigureFx : 'none');
 // Whether there's a you to play with: a cut-out, or a tracked face for the head.
@@ -15074,7 +15101,8 @@ type ControlBody =
   | { kind: 'text'; key: keyof Settings; label: string; placeholder?: string }
   | { kind: 'buttons'; buttons: [string, () => void][]; active?: (text: string) => boolean; limit?: number }
   | { kind: 'icons'; buttons: [string, string, () => void, string?, Tab?][] }
-  | { kind: 'note'; text: string }
+  // text as a function: worked out again whenever the panel refreshes; tag: a data-key, so a fold can move it.
+  | { kind: 'note'; text: string | (() => string); tag?: string }
   | { kind: 'swatch' }
   | { kind: 'audio' };
 
@@ -16637,6 +16665,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: youOn },
   { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
+  { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && settings.obsYouShow !== 'body' },
   { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && (settings.obsYouShow !== 'body' || bodyFaceOn()) },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
@@ -17146,6 +17175,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: youOn },
   { kind: 'toggle', key: 'obsYouOpen', label: 'Open face', show: () => youOn() && settings.obsYouStyle === 'plain' && settings.obsYouShow !== 'face' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
+  { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
   { kind: 'note', text: 'You are an obstacle: Push, Head size, Follow and how often the cut-out updates are in Obstacles on the Motion tab.' },
 
@@ -22636,7 +22666,12 @@ function renderControls() {
     if (ctl.kind === 'note') {
       const pEl = document.createElement('p');
       pEl.className = 'note';
-      pEl.textContent = ctl.text;
+      const txt = ctl.text;
+      if (typeof txt === 'function') {
+        pEl.textContent = txt();
+        refreshers.push(() => (pEl.textContent = txt()));
+      } else pEl.textContent = txt;
+      if (ctl.tag) pEl.dataset.key = ctl.tag;
       dest.append(pEl);
       if (ctl.show) conditional.push([pEl, ctl.show]);
       continue;
@@ -25591,7 +25626,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
