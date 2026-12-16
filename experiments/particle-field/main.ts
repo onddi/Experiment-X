@@ -7714,11 +7714,16 @@ function rgbOf(c: string): [number, number, number] {
 const headTick3d = () => (HEAD_3D_MOVING.includes(headShape()) || settings.obsHeadTrail > 0 ? Math.floor(performance.now() / 50) : 0);
 // Head trail: recent pictures of the head shape, drawn fading behind it.
 const headTrails = new Map<number, { c: HTMLCanvasElement; at: { x: number; y: number; s: number } }[]>();
+// One picture every 150 ms, so the echoes spread out along your movement.
+const trailAt = new Map<number, number>();
 function trailPush(slot: number, src: HTMLCanvasElement, at: { x: number; y: number; s: number }) {
-  const n = settings.obsHeadTrail * 2;
+  const n = settings.obsHeadTrail;
   let T = headTrails.get(slot);
   if (!T) headTrails.set(slot, (T = []));
   if (!n) return void (T.length = 0);
+  const now = performance.now();
+  if (now - (trailAt.get(slot) ?? 0) < 150) return;
+  trailAt.set(slot, now);
   const e = T.length >= n ? T.shift()! : { c: document.createElement('canvas'), at };
   if (e.c.width !== src.width || e.c.height !== src.height) (e.c.width = src.width), (e.c.height = src.height);
   const g = e.c.getContext('2d')!;
@@ -7732,9 +7737,9 @@ function drawTrail(g: CanvasRenderingContext2D, slot: number) {
   const T = headTrails.get(slot);
   if (!T?.length || !settings.obsHeadTrail) return;
   const a0 = g.globalAlpha;
-  // Every other picture, oldest faintest.
-  for (let k = T.length % 2; k < T.length - 1; k += 2) {
-    g.globalAlpha = a0 * 0.55 * ((k + 1) / T.length);
+  // Oldest faintest.
+  for (let k = 0; k < T.length; k++) {
+    g.globalAlpha = a0 * 0.6 * ((k + 1) / (T.length + 1));
     g.drawImage(T[k].c, T[k].at.x, T[k].at.y, T[k].at.s, T[k].at.s);
   }
   g.globalAlpha = a0;
