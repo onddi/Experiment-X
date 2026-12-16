@@ -4796,7 +4796,7 @@ const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
 const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
 const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal'], ['kintsugi', 'Kintsugi'], ['glass', 'Stained glass'], ['engrave', 'Engraving'], ['wood', 'Woodcarving'], ['stitch', 'Embroidery'], ['mosaic', 'Mosaic'], ['holo', 'Hologram'], ['glitch', 'Glitch'], ['type', 'Type'], ['moire', 'Op-art'], ['circuit', 'Circuit'], ['mirror', 'Broken mirror'], ['biolum', 'Bioluminescent'], ['xray', 'X-ray'], ['ink', 'Ink in water'], ['brush', 'Brushstrokes']];
-const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Bubble'], ['egg', 'Hatching egg'], ['block', 'Cube'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['marble', 'Broken marble'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice']];
+const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Bubble'], ['egg', 'Hatching egg'], ['block', 'Cube'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice']];
 const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as face'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
 const youOn = () => settings.obstacles === 'you';
@@ -7500,7 +7500,7 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
 let head3dOn = false;
 const head3dCache = new Map<number, { geo: string; key: string; c: HTMLCanvasElement; cf: HTMLCanvasElement; split: boolean; at: { x: number; y: number; s: number } }>();
 // Shapes that wrap round the face: what passes in front of it is drawn over it.
-const HEAD_WRAP = ['round', 'horns', 'ears', 'crown', 'spikes', 'antlers', 'orbits', 'crystals', 'thorns', 'lattice'];
+const HEAD_WRAP = ['round', 'egg', 'horns', 'ears', 'crown', 'spikes', 'antlers', 'orbits', 'crystals', 'thorns', 'lattice', 'melt'];
 function drawHeadFront(g: CanvasRenderingContext2D) {
   if (!head3dOn) return;
   headPts.forEach((_, k) => {
@@ -7565,7 +7565,7 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
 // about 0.8 wide. Own shapes replace the face outline; the rest add to it.
 const HEAD_OWN = ['round', 'egg', 'block'];
 // 3D shapes that are a whole head; the rest sit round your face.
-const HEAD_SOLID = ['block', 'shatter', 'melt', 'sliced', 'marble', 'metal'];
+const HEAD_SOLID = ['block', 'shatter', 'sliced', 'metal'];
 function headShapeTrace(g: CanvasRenderingContext2D, shape: string, cx: number, cy: number, ux: number, uy: number, L: number) {
   const rx = -uy, ry = ux;
   const at = (x: number, y: number): [number, number] => [cx + (rx * x + ux * y) * L, cy + (ry * x + uy * y) * L];

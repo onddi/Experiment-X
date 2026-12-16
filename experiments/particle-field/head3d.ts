@@ -72,18 +72,22 @@ float shatter(vec3 p){
   }
   return d;
 }
-// Melting: the head sags and drips, longer the longer you hold still.
+// Melting: a molten rim along your jaw, dripping, longer the longer you hold still.
 float melt(vec3 p){
   float m = clamp(uStill / 6.0, 0.0, 1.0);
-  vec3 q = p;
-  q.y += 0.12 * m * smoothstep(0.3, -0.6, p.y);
-  float d = skull(q);
-  for (int i = 0; i < 9; i++) {
+  float d = 1e9;
+  vec3 prev = vec3(0.0);
+  for (int i = 0; i <= 10; i++) {
     float fi = float(i);
-    float a = fi * 0.7 + hash(fi) * 0.3;
-    vec3 top = HC + vec3(0.44 * cos(a), -0.3 - 0.1 * hash(fi + 3.0), 0.44 * sin(a));
-    float len = 0.06 + (0.15 + 0.5 * m) * (0.3 + 0.7 * hash(fi + 7.0));
-    d = smin(d, sdRCone(p, top, top - vec3(0.0, len, 0.0), 0.07, 0.03 + 0.025 * hash(fi + 11.0)), 0.1);
+    float a = 3.14159 * (1.18 + fi / 10.0 * 0.64);
+    float s = sin(a);
+    vec3 b = vec3(0.47 * cos(a), 0.6 * s + 0.02, -0.32 + 0.4 * (-s));
+    if (i > 0) d = smin(d, sdRCone(p, prev, b, 0.03, 0.03), 0.04);
+    if (i > 0 && i < 10) {
+      float len = 0.08 + (0.14 + 0.5 * m) * (0.3 + 0.7 * hash(fi + 7.0));
+      d = smin(d, sdRCone(p, b, b - vec3(0.0, len, 0.0), 0.035, 0.022 + 0.02 * hash(fi + 11.0)), 0.06);
+    }
+    prev = b;
   }
   return d;
 }
@@ -198,7 +202,7 @@ float map(vec3 p){
   if (uShape == 17) return lattice(p);
   vec3 q = vec3(abs(p.x), p.yz);
   // Bubble: a glass sphere round the whole head.
-  if (uShape == 1) return abs(length(p - vec3(0.0, 0.05, -0.32)) - 0.86) - 0.012;
+  if (uShape == 1) return abs(length(p - vec3(0.0, 0.04, -0.3)) - 0.7) - 0.01;
   if (uShape == 2) {
     // Egg: you hatching from a cracked shell, its broken rim round your jaw.
     vec3 e = p - vec3(0.0, -0.25, -0.38);
@@ -245,7 +249,7 @@ float map(vec3 p){
   if (uShape == 7) {
     // Spikes: a crest from the brow over the crown, longest on top.
     for (int i = 0; i < 9; i++) {
-      float ph = 0.35 + float(i) * 0.28;
+      float ph = 1.0 + float(i) * 0.26;
       float side = mod(float(i), 2.0) * 2.0 - 1.0;
       vec3 n = normalize(vec3(side * 0.45, sin(ph), cos(ph)));
       vec3 b = HC + vec3(side * 0.08, n.y * 0.62, n.z * 0.55);
@@ -285,8 +289,13 @@ void main(){
   vec3 p = ro + rd * t;
   if (uLayer >= 0) {
     // In front of your face: over the face's oval, nearer than its surface.
-    float o = (p.x / 0.44) * (p.x / 0.44) + (p.y / 0.56) * (p.y / 0.56);
-    bool front = o < 1.0 && p.z > -0.3 + 0.42 * sqrt(max(0.0, 1.0 - o));
+    // A real depth test against your face (an ellipsoid the face's size):
+    // nearer along this ray than the face, or beside it, and it's in front.
+    vec3 fr = vec3(0.45, 0.58, 0.4);
+    vec3 oo = (ro - vec3(0.0, 0.0, -0.32)) / fr, dd = rd / fr;
+    float qa = dot(dd, dd), qb = dot(oo, dd), qc = dot(oo, oo) - 1.0;
+    float disc = qb * qb - qa * qc;
+    bool front = disc < 0.0 || t < (-qb - sqrt(disc)) / qa;
     if (front != (uLayer == 1)) { gl_FragColor = vec4(0.0); return; }
   }
   vec3 n = nrm(p);
@@ -320,8 +329,8 @@ void main(){
   if (uGlow == 2) col = col * 0.22 + vec3(0.55, 0.22, 1.0) * fres * 0.9;
   if (uShape == 1 && uFill == 0) {
     // Glass: clear face-on, bright at the rim, with the light's highlight.
-    float a = clamp(0.08 + 0.85 * fres + spec, 0.0, 1.0);
-    vec3 g = mix(uCol, vec3(1.0), 0.5) * (0.5 + 0.5 * diff) + vec3(spec);
+    float a = clamp(0.03 + 0.7 * fres * fres + spec * spec, 0.0, 1.0);
+    vec3 g = mix(uCol, vec3(1.0), 0.5) * (0.5 + 0.5 * diff) + vec3(spec * spec);
     gl_FragColor = vec4(g * a, a);
     return;
   }
