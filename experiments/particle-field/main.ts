@@ -29,6 +29,7 @@ import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLE
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
 import { FACE_TRIS, FACE_UV } from './facemesh.ts';
 import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
+import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
 import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, type HeadPaint } from './head3d.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
@@ -1435,6 +1436,12 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
     g.translate(toSx(0), toSy(0));
     g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
     if (!bodyFaceOn() || !headPts.length) {
+      const st = styledBody(String(g.fillStyle));
+      if (st) {
+        g.restore();
+        g.drawImage(st, 0, 0, w, h);
+        return;
+      }
       g.drawImage(bodyMask(String(g.fillStyle)), 0, 0);
       g.restore();
       return;
@@ -1471,7 +1478,10 @@ function headLayer(colour: string) {
   g.fillStyle = colour;
   const parts = S.obsHeadParts === 'both' ? 'features' : S.obsHeadParts;
   headPts.forEach((p, k) => traceHead(g, p, parts, parts === 'head' ? headGrow() : S.obsHead, headBlend[k], k));
-  if (parts === 'head') paintHead(g);
+  if (parts === 'head') {
+    paintHead(g);
+    drawHeadFront(g);
+  }
   return c;
 }
 // Head style: what the head round the face is made of. Match takes the
@@ -1541,7 +1551,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -5886,13 +5896,49 @@ function bodyMask(colour: string) {
   return e.c;
 }
 
+// The whole body drawn in its style (a mesh, contour lines, dots, inked, or a
+// material with its detail) on the GPU; null where that isn't available.
+const styledCache = { key: '', ok: false, c: document.createElement('canvas') };
+const bodyMaskScreen = document.createElement('canvas');
+function bodyStyle(): string | null {
+  if (youAs === 'figure') return settings.obsFigure in BODY_MODES ? settings.obsFigure : null;
+  if (youAs === 'body') return settings.obsYouStyle !== 'plain' && settings.obsYouStyle in BODY_MODES ? settings.obsYouStyle : null;
+  return null;
+}
+function styledBody(colour: string): HTMLCanvasElement | null {
+  const mode = bodyStyle();
+  const m = cam.body;
+  if (!mode || !m || obGridPass) return null;
+  const moving = BODY_MOVING.includes(mode);
+  const key = [bodyFrame, headFrame, mode, colour, w, h, moving ? Math.floor(performance.now() / 50) : 0].join('|');
+  if (styledCache.key === key) return styledCache.ok ? styledCache.c : null;
+  styledCache.key = key;
+  bodyMaskScreen.width = Math.max(1, Math.round(w));
+  bodyMaskScreen.height = Math.max(1, Math.round(h));
+  const bg = bodyMaskScreen.getContext('2d')!;
+  bg.save();
+  bg.translate(toSx(0), toSy(0));
+  bg.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+  bg.drawImage(bodyMask('#fff'), 0, 0);
+  bg.restore();
+  const p = headPts[0];
+  let fr = { cx: w / 2, cy: h * 0.3, S: h * 0.2, ux: 0, uy: -1 };
+  if (p) {
+    const S = Math.hypot(p[20] - p[304], p[21] - p[305]) || 1;
+    fr = { cx: (p[20] + p[304]) / 2, cy: (p[21] + p[305]) / 2, S, ux: (p[20] - p[304]) / S, uy: (p[21] - p[305]) / S };
+  }
+  const tex = mode in { shaded: 1, mesh: 1, lines: 1, dots: 1, cartoon: 1, anime: 1, shonen: 1 } ? undefined : bodyMaterial(mode as MaskKind);
+  styledCache.ok = renderBody(styledCache.c, bodyMaskScreen, w, h, mode, rgbOf(colour), fr, performance.now() / 1000, tex);
+  return styledCache.ok ? styledCache.c : null;
+}
+
 // You, styled: the silhouette in a mask's material, shaded round its edges so
 // it looks solid, the matching mask on the face, and wings, a mane or horns
 // where the mask has them. In the distance grid, just the shapes.
 const figureCache = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function figureImage(colour: string) {
   const kind = settings.obsFigure;
-  const key = [obGridPass, bodyFrame, headFrame, kind, w, h, kind === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  const key = [obGridPass, bodyFrame, headFrame, kind, w, h, kind === 'camera' ? Math.floor(performance.now() / 33) : BODY_MOVING.includes(kind) ? Math.floor(performance.now() / 50) : 0].join('|');
   const ck = `${obGridPass}|${colour}`;
   let e = figureCache.get(ck);
   if (!e) {
@@ -5972,6 +6018,12 @@ function figureImage(colour: string) {
     return c;
   }
   if (wings) wingsAt(false);
+  const st = styledBody(colour);
+  if (st) {
+    g.drawImage(st, 0, 0, w, h);
+    headPts.forEach((q, k) => traceHead(g, q, 'features', 1, headBlend[k], k, look));
+    return c;
+  }
   if (kind === 'light' || kind === 'dark') {
     // An aura: the silhouette, blurred wide, glowing round you.
     const L = kind === 'light';
@@ -7035,7 +7087,7 @@ function figureFxTick(now: number) {
 // the cut-out or the face moves.
 const faceCuts = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function withFace(colour: string, base: 'body' | 'head') {
-  const key = [base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, base === 'head' ? headLook() + headShape() + headTick3d() : '', w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  const key = [base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, base === 'head' ? headLook() + headShape() + headTick3d() : `${bodyStyle()}${BODY_MOVING.includes(bodyStyle() ?? '') ? Math.floor(performance.now() / 50) : ''}`, w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = faceCuts.get(colour);
   if (!e) {
     if (faceCuts.size > 8) faceCuts.clear();
@@ -7049,7 +7101,9 @@ function withFace(colour: string, base: 'body' | 'head') {
   const g = c.getContext('2d')!;
   g.fillStyle = colour;
   const grow = base === 'head' ? settings.obsHead : 1;
-  if (base === 'body') {
+  const st = base === 'body' ? styledBody(colour) : null;
+  if (st) g.drawImage(st, 0, 0, w, h);
+  else if (base === 'body') {
     const m = cam.body!;
     g.save();
     g.translate(toSx(0), toSy(0));
@@ -7065,6 +7119,7 @@ function withFace(colour: string, base: 'body' | 'head') {
   for (const p of headPts) traceHead(g, p, 'face', grow * 0.94);
   g.globalCompositeOperation = 'source-over';
   headPts.forEach((p, k) => traceHead(g, p, 'features', grow, headBlend[k], k));
+  if (base === 'head') drawHeadFront(g);
   return c;
 }
 
@@ -7403,7 +7458,16 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
 // rendered once per tracked move and drawn as a picture. The obstacle pass
 // reuses the picture whatever its colour.
 let head3dOn = false;
-const head3dCache = new Map<number, { geo: string; key: string; c: HTMLCanvasElement; at: { x: number; y: number; s: number } }>();
+const head3dCache = new Map<number, { geo: string; key: string; c: HTMLCanvasElement; cf: HTMLCanvasElement; split: boolean; at: { x: number; y: number; s: number } }>();
+// Shapes that wrap round the face: what passes in front of it is drawn over it.
+const HEAD_WRAP = ['round', 'horns', 'ears', 'crown', 'spikes', 'antlers', 'orbits', 'crystals', 'thorns', 'lattice'];
+function drawHeadFront(g: CanvasRenderingContext2D) {
+  if (!head3dOn) return;
+  headPts.forEach((_, k) => {
+    const e = head3dCache.get(k);
+    if (e?.split) g.drawImage(e.cf, e.at.x, e.at.y, e.at.s, e.at.s);
+  });
+}
 function rgbOf(c: string): [number, number, number] {
   const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c);
   if (m) return [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255];
@@ -7447,8 +7511,9 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
   const paint: HeadPaint = { col: rgbOf(colour), fill: 'colour', glow: look === 'light' ? 1 : look === 'dark' ? 2 : 0 };
   if (look === 'camera') Object.assign(paint, { fill: 'camera', video: cam.video, vid: [toSx(0), toSy(0), sc * mir, sc] });
   else if (look !== 'plain') Object.assign(paint, { fill: 'texture', tex: bodyMaterial(look as MaskKind), texKey: look });
-  if (!e) head3dCache.set(slot, (e = { geo: '', key: '', c: document.createElement('canvas'), at: { x: 0, y: 0, s: 0 } }));
-  const at = renderHead3D(e.c, headShape(), pose, paint);
+  if (!e) head3dCache.set(slot, (e = { geo: '', key: '', c: document.createElement('canvas'), cf: document.createElement('canvas'), split: false, at: { x: 0, y: 0, s: 0 } }));
+  e.split = HEAD_WRAP.includes(headShape());
+  const at = renderHead3D(e.c, headShape(), pose, paint, e.split ? e.cf : undefined);
   if (!at) return null;
   e.at = at;
   e.geo = geo;
@@ -7562,7 +7627,10 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
           curve(FACE_OVAL, true, false);
           g.fill();
         }
-        return void g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
+        g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
+        // The obstacle is all of it; on screen the front goes over the face (drawHeadFront).
+        if (obGridPass && r.split) g.drawImage(r.cf, r.at.x, r.at.y, r.at.s, r.at.s);
+        return;
       }
     }
     if (!HEAD_OWN.includes(shape)) {

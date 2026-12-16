@@ -35,6 +35,7 @@ uniform vec3 uR, uU, uF; uniform vec2 uC; uniform float uL;
 uniform int uShape; uniform vec3 uCol; uniform int uFill; uniform int uGlow;
 uniform sampler2D uTex; uniform vec4 uVid; uniform vec2 uVidSize;
 uniform float uTime, uMove, uStill, uVoice, uFan;
+uniform int uLayer; // -1 all, 0 what's behind your face, 1 what's in front of it
 const vec3 HC = vec3(0.0, 0.1, -0.4);
 float hash(float n){ return fract(sin(n * 127.1) * 43758.5453); }
 vec2 rot(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
@@ -277,8 +278,17 @@ void main(){
     if (t > 9.0) break;
   }
   float px = uSide / uRes.x / uL;
-  if (!hit) { float a = 1.0 - smoothstep(0.0, px, dm); gl_FragColor = vec4(uCol * 0.15 * a, a); return; }
+  if (!hit) {
+    if (uLayer == 1) { gl_FragColor = vec4(0.0); return; }
+    float a = 1.0 - smoothstep(0.0, px, dm); gl_FragColor = vec4(uCol * 0.15 * a, a); return;
+  }
   vec3 p = ro + rd * t;
+  if (uLayer >= 0) {
+    // In front of your face: over the face's oval, nearer than its surface.
+    float o = (p.x / 0.44) * (p.x / 0.44) + (p.y / 0.56) * (p.y / 0.56);
+    bool front = o < 1.0 && p.z > -0.3 + 0.42 * sqrt(max(0.0, 1.0 - o));
+    if (front != (uLayer == 1)) { gl_FragColor = vec4(0.0); return; }
+  }
   vec3 n = nrm(p);
   vec3 ns = normalize(uR * n.x + uU * n.y + uF * n.z);
   vec3 L = normalize(vec3(-0.45, -0.65, -0.6));
@@ -349,7 +359,7 @@ function init(): boolean {
     return false;
   }
   gl.useProgram(prog);
-  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uVid', 'uVidSize', 'uTime', 'uMove', 'uStill', 'uVoice', 'uFan']) U[k] = gl.getUniformLocation(prog, k);
+  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uVid', 'uVidSize', 'uTime', 'uMove', 'uStill', 'uVoice', 'uFan', 'uLayer']) U[k] = gl.getUniformLocation(prog, k);
   const b = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, b);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -364,7 +374,8 @@ function init(): boolean {
 }
 
 // Draws the head into out (resized to fit) and returns where it goes on screen.
-export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPose, paint: HeadPaint): { x: number; y: number; s: number } | null {
+// With front, draws what's behind your face into out and what's in front into front.
+export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPose, paint: HeadPaint, front?: HTMLCanvasElement): { x: number; y: number; s: number } | null {
   if (!init() || !gl) return null;
   const id = HEAD_3D_SHAPES.indexOf(shape) + 1;
   if (id < 1) return null;
@@ -415,12 +426,17 @@ export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPo
     fill = 2;
   }
   gl.uniform1i(U.uFill, fill);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  if (out.width !== N) (out.width = N), (out.height = N);
-  const g = out.getContext('2d')!;
-  g.clearRect(0, 0, N, N);
-  g.drawImage(glc, 0, 0);
+  const pass = (to: HTMLCanvasElement, layer: number) => {
+    gl!.uniform1i(U.uLayer, layer);
+    gl!.clearColor(0, 0, 0, 0);
+    gl!.clear(gl!.COLOR_BUFFER_BIT);
+    gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
+    if (to.width !== N) (to.width = N), (to.height = N);
+    const g = to.getContext('2d')!;
+    g.clearRect(0, 0, N, N);
+    g.drawImage(glc, 0, 0);
+  };
+  pass(out, front ? 0 : -1);
+  if (front) pass(front, 1);
   return { x: ox, y: oy, s: side };
 }
