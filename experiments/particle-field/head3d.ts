@@ -10,6 +10,10 @@ export type HeadPose = {
   cx: number; // the face's centre on screen, and its length (chin to forehead) in pixels
   cy: number;
   L: number;
+  time?: number; // seconds, for the moving shapes
+  move?: number; // how fast the head moves, 0..1
+  still?: number; // seconds held still
+  voice?: number; // how open the mouth is, 0..1
 };
 export type HeadPaint = {
   col: [number, number, number]; // 0..1
@@ -20,7 +24,9 @@ export type HeadPaint = {
   vid?: [number, number, number, number]; // screen → video pixels: (P - [0,1]) / [2,3]
   glow: 0 | 1 | 2; // none, glowing light, glowing darkness
 };
-export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'horns', 'ears', 'crown', 'spikes'];
+export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'horns', 'ears', 'crown', 'spikes', 'shatter', 'melt', 'antlers', 'orbits', 'sliced', 'marble', 'crystals', 'metal', 'thorns', 'lattice'];
+// Shapes that move on their own, so they redraw as time passes.
+export const HEAD_3D_MOVING = ['shatter', 'melt', 'orbits', 'metal'];
 
 const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
 const FS = `precision highp float;
@@ -28,6 +34,10 @@ uniform vec2 uOrig; uniform float uSide; uniform vec2 uRes;
 uniform vec3 uR, uU, uF; uniform vec2 uC; uniform float uL;
 uniform int uShape; uniform vec3 uCol; uniform int uFill; uniform int uGlow;
 uniform sampler2D uTex; uniform vec4 uVid; uniform vec2 uVidSize;
+uniform float uTime, uMove, uStill, uVoice, uFan;
+const vec3 HC = vec3(0.0, 0.1, -0.4);
+float hash(float n){ return fract(sin(n * 127.1) * 43758.5453); }
+vec2 rot(vec2 v, float a){ float c = cos(a), s = sin(a); return vec2(c * v.x - s * v.y, s * v.x + c * v.y); }
 
 float smin(float a, float b, float k){ float h = max(k - abs(a - b), 0.0) / k; return min(a, b) - h * h * k * 0.25; }
 float sdEll(vec3 p, vec3 r){ float k0 = length(p / r); float k1 = length(p / (r * r)); return k0 * (k0 - 1.0) / k1; }
@@ -45,7 +55,146 @@ float sdRCone(vec3 p, vec3 a, vec3 b, float r1, float r2){
 float skull(vec3 p){
   return smin(sdEll(p - vec3(0.0, 0.1, -0.4), vec3(0.5, 0.66, 0.6)), sdEll(p - vec3(0.0, -0.2, -0.25), vec3(0.4, 0.38, 0.42)), 0.15);
 }
+// Shattered: the skull cut by four planes into shards, which drift apart as you move.
+float shatter(vec3 p){
+  float e = 0.025 + uMove * 0.4;
+  vec3 n1 = normalize(vec3(1.0, 0.2, 0.1)), n2 = normalize(vec3(-0.15, 1.0, 0.3)), n3 = normalize(vec3(0.2, -0.3, 1.0)), n4 = normalize(vec3(0.7, 0.7, -0.4));
+  float d = 1e9;
+  for (int k = 0; k < 16; k++) {
+    float fk = float(k);
+    vec4 s = vec4(mod(fk, 2.0), mod(floor(fk / 2.0), 2.0), mod(floor(fk / 4.0), 2.0), floor(fk / 8.0)) * 2.0 - 1.0;
+    vec3 dir = normalize(s.x * n1 + s.y * n2 + s.z * n3 + s.w * n4 * 0.6);
+    vec3 q = p - dir * e * (0.6 + 0.8 * hash(fk));
+    vec3 r = q - HC;
+    float cell = max(max(-s.x * dot(r, n1), -s.y * dot(r, n2)), max(-s.z * dot(r, n3), -s.w * dot(r - n4 * 0.05, n4))) + 0.012;
+    d = min(d, max(skull(q), cell));
+  }
+  return d;
+}
+// Melting: the head sags and drips, longer the longer you hold still.
+float melt(vec3 p){
+  float m = clamp(uStill / 6.0, 0.0, 1.0);
+  vec3 q = p;
+  q.y += 0.12 * m * smoothstep(0.3, -0.6, p.y);
+  float d = skull(q);
+  for (int i = 0; i < 9; i++) {
+    float fi = float(i);
+    float a = fi * 0.7 + hash(fi) * 0.3;
+    vec3 top = HC + vec3(0.44 * cos(a), -0.3 - 0.1 * hash(fi + 3.0), 0.44 * sin(a));
+    float len = 0.06 + (0.15 + 0.5 * m) * (0.3 + 0.7 * hash(fi + 7.0));
+    d = smin(d, sdRCone(p, top, top - vec3(0.0, len, 0.0), 0.07, 0.03 + 0.025 * hash(fi + 11.0)), 0.1);
+  }
+  return d;
+}
+// Antlers: a beam that forks into tines, with a rough burr.
+float antlers(vec3 p){
+  vec3 q = vec3(abs(p.x), p.yz);
+  vec3 b0 = vec3(0.26, 0.5, -0.38), b1 = vec3(0.5, 0.8, -0.48), b2 = vec3(0.68, 1.08, -0.45), b3 = vec3(0.8, 1.36, -0.36);
+  float a = min(min(sdRCone(q, b0, b1, 0.06, 0.048), sdRCone(q, b1, b2, 0.048, 0.036)), sdRCone(q, b2, b3, 0.036, 0.02));
+  a = min(a, sdRCone(q, b1, vec3(0.42, 1.04, -0.22), 0.04, 0.007));
+  a = min(a, sdRCone(q, b2, vec3(0.56, 1.36, -0.2), 0.032, 0.006));
+  a = min(a, sdRCone(q, b2, vec3(0.98, 1.22, -0.55), 0.03, 0.006));
+  a = min(a, sdRCone(q, b3, vec3(0.7, 1.56, -0.25), 0.02, 0.004));
+  a = min(a, sdRCone(q, b3, vec3(1.0, 1.5, -0.4), 0.02, 0.004));
+  a = min(a, sdRCone(q, mix(b0, b1, 0.5), vec3(0.46, 0.72, -0.12), 0.035, 0.006));
+  a += 0.004 * sin(q.y * 90.0) * sin(q.x * 70.0);
+  return smin(skull(p), a, 0.05);
+}
+// Orbits: three thin rings round the head, slowly precessing, a bead on each.
+float orbits(vec3 p){
+  float d = skull(p);
+  vec3 c = p - HC;
+  for (int i = 0; i < 3; i++) {
+    float fi = float(i);
+    vec3 q = c;
+    q.xz = rot(q.xz, uTime * (0.25 + 0.15 * fi) + fi * 2.1);
+    q.yz = rot(q.yz, 0.5 + fi * 0.55);
+    float R = 0.78 + fi * 0.1;
+    d = min(d, length(vec2(length(q.xz) - R, q.y)) - 0.014);
+    float t = uTime * (1.2 - 0.3 * fi) + fi;
+    d = min(d, length(q - vec3(R * cos(t), 0.0, R * sin(t))) - 0.04);
+  }
+  return d;
+}
+// Sliced: thin slabs, fanned further apart the more you turn.
+float sliced(vec3 p){
+  float hgt = 0.11;
+  float id = floor((p.y - HC.y) / hgt + 0.5);
+  float d = 1e9;
+  for (int j = -1; j <= 1; j++) {
+    float k = id + float(j);
+    vec3 q = p - HC;
+    q.xz = rot(q.xz, k * uFan);
+    d = min(d, max(skull(q + HC), abs(p.y - HC.y - k * hgt) - hgt * 0.5 + 0.012));
+  }
+  return d;
+}
+// Broken marble: a chunk knocked out of the crown, rough inside.
+float chunk(vec3 p){ return sdEll(p - vec3(0.32, 0.55, -0.2), vec3(0.32, 0.26, 0.3)) + 0.025 * sin(p.x * 31.0) * sin(p.y * 27.0) * sin(p.z * 29.0); }
+// A six-sided crystal from a along dir, coming to a point.
+float sdCrystal(vec3 p, vec3 a, vec3 dir, float len, float r){
+  vec3 x = normalize(cross(dir, vec3(0.3, 0.1, 1.0))); vec3 z = cross(x, dir);
+  vec3 q = p - a; q = vec3(dot(q, x), dot(q, dir), dot(q, z));
+  float re = r * clamp((len - q.y) / (r * 1.8), 0.0, 1.0);
+  vec2 h = abs(q.xz);
+  return max(max(h.x * 0.866 + h.y * 0.5, h.y) - re, max(-q.y, q.y - len)) * 0.7;
+}
+float crystals(vec3 p){
+  float d = skull(p);
+  for (int i = 0; i < 9; i++) {
+    float fi = float(i);
+    float th = 0.25 + fi * 0.33 + hash(fi) * 0.15;
+    vec3 dir = normalize(vec3(cos(th), sin(th) + 0.2, -0.4 - hash(fi + 5.0) * 0.8));
+    d = min(d, sdCrystal(p, HC + dir * 0.4, dir, 0.3 + 0.45 * hash(fi + 9.0), 0.06 + 0.06 * hash(fi + 13.0)));
+  }
+  return d;
+}
+// Liquid metal: a smooth blob that ripples, more when you talk or move.
+float metal(vec3 p){
+  vec3 c = p - HC;
+  float amp = 0.02 + 0.06 * uVoice + 0.03 * uMove;
+  float w = sin(c.x * 9.0 + uTime * 2.6) * sin(c.y * 8.0 - uTime * 2.1) * sin(c.z * 9.0 + uTime * 1.7);
+  return (sdEll(c, vec3(0.54, 0.68, 0.6)) + amp * w) * 0.8;
+}
+// Thorns: three twisted vines round the brow, thorns all along them.
+float thorns(vec3 p){
+  vec3 q = p - vec3(0.0, 0.42, -0.4);
+  float an = atan(q.z, q.x), rr = length(q.xz);
+  float v = 1e9;
+  for (int s = 0; s < 3; s++) {
+    float fs = float(s) * 2.094;
+    v = min(v, length(vec2(rr - 0.48 - 0.025 * sin(an * 5.0 + fs), q.y - 0.035 * cos(an * 5.0 + fs))) - 0.02);
+  }
+  float seg = 6.2831853 / 26.0;
+  float id = floor(an / seg + 0.5);
+  float aa = an - id * seg;
+  vec3 lq = vec3(rr * cos(aa), q.y, rr * sin(aa));
+  float hs = hash(id + 40.0);
+  vec3 b = vec3(0.48, 0.0, 0.0);
+  float th = sdRCone(lq, b, b + vec3(0.1 * cos(hs * 3.0 - 0.8), 0.1 * sin(hs * 3.0 - 0.8), 0.04 * (hs - 0.5)), 0.02, 0.002);
+  return min(skull(p), min(v, th));
+}
+// Lattice: the skull as a see-through frame of struts.
+float lattice(vec3 p){
+  vec3 c = p - HC;
+  float s = 0.17, l = 1e9;
+  l = min(l, abs(fract(dot(c, vec3(0.577, 0.577, 0.577)) / s + 0.5) - 0.5) * s);
+  l = min(l, abs(fract(dot(c, vec3(0.577, -0.577, -0.577)) / s + 0.5) - 0.5) * s);
+  l = min(l, abs(fract(dot(c, vec3(-0.577, 0.577, -0.577)) / s + 0.5) - 0.5) * s);
+  l = min(l, abs(fract(dot(c, vec3(-0.577, -0.577, 0.577)) / s + 0.5) - 0.5) * s);
+  return max(abs(skull(p)) - 0.012, l - 0.013);
+}
 float map(vec3 p){
+  if (uShape == 8) return shatter(p);
+  if (uShape == 9) return melt(p);
+  if (uShape == 10) return antlers(p);
+  if (uShape == 11) return orbits(p);
+  if (uShape == 12) return sliced(p);
+  if (uShape == 13) return max(skull(p), -chunk(p));
+  if (uShape == 14) return crystals(p);
+  if (uShape == 15) return metal(p);
+  if (uShape == 16) return thorns(p);
+  if (uShape == 17) return lattice(p);
   vec3 q = vec3(abs(p.x), p.yz);
   if (uShape == 1) return sdEll(p - vec3(0.0, 0.08, -0.38), vec3(0.58, 0.64, 0.6));
   if (uShape == 2) { vec3 e = p - vec3(0.0, 0.14, -0.4); e.x /= 1.0 + 0.16 * e.y; return sdEll(e, vec3(0.46, 0.74, 0.56)) * 0.85; }
@@ -117,7 +266,7 @@ void main(){
     if (t > 9.0) break;
   }
   float px = uSide / uRes.x / uL;
-  if (!hit) { float a = 1.0 - smoothstep(0.0, px * 1.5, dm); gl_FragColor = vec4(uCol * 0.15 * a, a); return; }
+  if (!hit) { float a = 1.0 - smoothstep(0.0, px, dm); gl_FragColor = vec4(uCol * 0.15 * a, a); return; }
   vec3 p = ro + rd * t;
   vec3 n = nrm(p);
   vec3 ns = normalize(uR * n.x + uU * n.y + uF * n.z);
@@ -128,9 +277,24 @@ void main(){
   float fres = pow(1.0 - max(dot(ns, V), 0.0), 3.0);
   float ao = 0.55 + 0.45 * clamp(map(p + n * 0.08) / 0.08, 0.0, 1.0);
   vec3 base = uCol;
+  float shine = 0.35;
+  if (uFill == 0 && uShape == 13) {
+    // Veined marble; the break is rough and darker.
+    float vein = abs(sin(p.x * 12.0 + sin(p.y * 9.0) * 2.0 + p.z * 7.0));
+    base = mix(uCol, vec3(0.93, 0.91, 0.87), 0.7) * (0.82 + 0.18 * smoothstep(0.85, 1.0, 1.0 - vein));
+    if (-chunk(p) > skull(p) - 0.004) { base *= 0.55; n = normalize(n + 0.25 * vec3(sin(p.y * 80.0), sin(p.z * 70.0), sin(p.x * 75.0))); ns = normalize(uR * n.x + uU * n.y + uF * n.z); diff = max(dot(ns, L), 0.0); }
+  }
+  if (uShape == 14 || uShape == 15) shine = 0.9;
   if (uFill == 1) base = tri(p, n);
   if (uFill == 2) base = texture2D(uTex, (P - uVid.xy) / uVid.zw / uVidSize).rgb;
-  vec3 col = base * (0.22 + 0.9 * diff) * ao + vec3(spec * 0.35) + base * fres * 0.25;
+  vec3 col = base * (0.22 + 0.9 * diff) * ao + vec3(spec * shine) + base * fres * 0.25;
+  if (uShape == 15 && uFill == 0) {
+    // Chrome: a studio sky reflected, tinted by the colour.
+    vec3 r = reflect(vec3(0.0, 0.0, 1.0), ns);
+    float sky = smoothstep(0.2, -0.6, r.y);
+    vec3 env = mix(vec3(0.06, 0.06, 0.08), vec3(0.95), sky) + vec3(1.0) * smoothstep(0.08, 0.0, abs(r.y + 0.1)) * 0.6;
+    col = env * mix(vec3(1.0), uCol, 0.45) * ao + vec3(spec);
+  }
   if (uGlow == 1) col = mix(col, vec3(1.0, 0.86, 0.6), 0.3) + vec3(1.0, 0.75, 0.35) * fres * 0.9;
   if (uGlow == 2) col = col * 0.22 + vec3(0.55, 0.22, 1.0) * fres * 0.9;
   gl_FragColor = vec4(col, 1.0);
@@ -167,7 +331,7 @@ function init(): boolean {
     return false;
   }
   gl.useProgram(prog);
-  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uVid', 'uVidSize']) U[k] = gl.getUniformLocation(prog, k);
+  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uVid', 'uVidSize', 'uTime', 'uMove', 'uStill', 'uVoice', 'uFan']) U[k] = gl.getUniformLocation(prog, k);
   const b = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, b);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -203,6 +367,12 @@ export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPo
   gl.uniform2f(U.uC, pose.cx, pose.cy);
   gl.uniform1f(U.uL, pose.L);
   gl.uniform1i(U.uShape, id);
+  gl.uniform1f(U.uTime, pose.time ?? 0);
+  gl.uniform1f(U.uMove, pose.move ?? 0);
+  gl.uniform1f(U.uStill, pose.still ?? 0);
+  gl.uniform1f(U.uVoice, pose.voice ?? 0);
+  // Sliced fans out as you turn away from the camera.
+  gl.uniform1f(U.uFan, 0.1 + Math.min(0.6, Math.abs(pose.F[0]) * 1.5));
   gl.uniform3fv(U.uCol, paint.col);
   gl.uniform1i(U.uGlow, paint.glow);
   let fill = 0;
