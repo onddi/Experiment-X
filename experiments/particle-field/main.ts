@@ -1173,6 +1173,7 @@ interface Wave {
   soft: boolean;
   ring: boolean; // draw the outline
   audio?: boolean;
+  quiet?: boolean; // no thump in the particle sound
 }
 const waves: Wave[] = [];
 
@@ -1180,7 +1181,7 @@ function addWave(kind: WaveKind, x: number, y: number, o: Partial<Wave> = {}) {
   const wv: Wave = { kind, x, y, r: 0, life: 1, speed: 1, decay: 1, force: 1, width: kind === 'ripple' ? 50 : 40, dir: 1, angle: 0, soft: false, ring: true, ...o };
   if (kind === 'implode') wv.r = implodeStart();
   if (kind === 'sweep') wv.r = wv.dir > 0 ? 0 : wv.angle === 0 ? w : h;
-  if (sndOn && !wv.audio) sndThump = Math.max(sndThump, Math.min(1, 0.4 + wv.force * 0.6));
+  if (sndOn && !wv.audio && !wv.quiet) sndThump = Math.max(sndThump, Math.min(1, 0.4 + wv.force * 0.6));
   waves.push(wv);
 }
 
@@ -2738,7 +2739,9 @@ function step(dt: number) {
   const depthOn = settings.depth > 0;
   // The whole step runs on the GPU wherever it can (gpusim.ts). More waves,
   // wells or camera points than it has room for: the newest ones it holds.
-  simElig = gpuSimOn && gpuSim.ok();
+  // You's effects push, light and recolour particles one by one on the CPU
+  // (fxForces and the loop below): while one is on, the CPU steps them.
+  simElig = gpuSimOn && gpuSim.ok() && FX_GPU_OK.includes(fxNow);
   // Everything the GPU step needs to know this frame.
   const simF = (aux = false): SimForces => {
     const fg = fluidGl ? gpuSim.fluidGrid : null;
@@ -4788,6 +4791,8 @@ const FX_ABOUT: Record<Settings['obsFigureFx'], string> = {
   portal: 'Open your mouth: it swallows the particles near it, and your eyes shoot them out.',
   swarm: 'A flock chases where your head points; blink to scatter it.',
 };
+// Effects the GPU step can run as they are: they only change the obstacle or draw on top.
+const FX_GPU_OK: Settings['obsFigureFx'][] = ['none', 'echoes', 'twin', 'burn'];
 // You, styled's effect, when it's on.
 const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.obsFigureFx : 'none');
 // Whether there's a you to play with: a cut-out, or a tracked face for the head.
@@ -6864,13 +6869,13 @@ function heartTick(now: number) {
   const R = Math.min(w, h);
   if (heartDub && now >= heartDub) {
     heartDub = 0;
-    addWave('ripple', x, y, { force: 0.5, width: R * 0.05, speed: 1.4 });
+    addWave('ripple', x, y, { force: 0.5, width: R * 0.05, speed: 1.4, quiet: true });
   }
   const beat = reacting() ? audio.levels.beat && now - heartAt > 280 : now - heartAt > 1000;
   if (!beat) return;
   heartAt = now;
   heartDub = now + 230;
-  addWave('ripple', x, y, { force: 1, width: R * 0.07, speed: 1.4 });
+  addWave('ripple', x, y, { force: 1, width: R * 0.07, speed: 1.4, quiet: true });
 }
 
 // Sand sculpture: the top of you, column by column, and how much sand is
