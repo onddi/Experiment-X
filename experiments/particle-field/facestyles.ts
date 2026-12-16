@@ -8,12 +8,10 @@ export const STYLE_IDS: Record<string, number> = {
   type: 9, moire: 10, circuit: 11, mirror: 12, biolum: 13, xray: 14, ink: 15, brush: 16,
   tribal: 17, venetian: 18, noh: 19, plague: 20, kabuki: 21, aztec: 22, gasmask: 23, calavera: 24, doll: 25, wireskull: 26,
 };
-const MASK_EYES = ['tribal', 'venetian', 'noh', 'plague', 'kabuki', 'aztec', 'gasmask', 'calavera', 'doll'];
 // Styles that move on their own (or show the live camera), so they redraw as time passes.
-// The masks show your own eyes through them, so they redraw too.
-export const STYLE_MOVING = ['holo', 'glitch', 'circuit', 'mirror', 'biolum', 'ink', 'wireskull', ...MASK_EYES];
+export const STYLE_MOVING = ['holo', 'glitch', 'circuit', 'mirror', 'biolum', 'ink', 'wireskull'];
 // Styles that read the camera picture.
-export const STYLE_VIDEO = ['glitch', 'mirror', ...MASK_EYES];
+export const STYLE_VIDEO = ['glitch', 'mirror'];
 
 // The shared GLSL (ES 1.00): uniforms, helpers and look(), which returns a
 // premultiplied colour for a point of you. uv: face coordinates (0..1 across
@@ -94,7 +92,8 @@ vec4 mask(int id, vec2 uv, float dep, vec3 n0, vec2 P, vec3 c, vec3 L){
   float diff = max(dot(n, L), 0.0);
   float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 30.0);
   float eye = ell(F, EYE, vec2(0.085, 0.042)); // under 1: your eye
-  vec3 cam = fc > 0.5 ? vid(P) : vec3(0.0);
+  // Eye holes are dark hollows, not your camera: the mask reads as a mask.
+  vec3 cam = c * 0.04 + vec3(0.01) * (0.5 + 0.5 * diff);
   float inEye = fc * (1.0 - smoothstep(0.9, 1.0, eye));
   if (id == 17) {
     // Tribal mask: dark carved wood, painted bands, almond eye slits.
@@ -128,7 +127,9 @@ vec4 mask(int id, vec2 uv, float dep, vec3 n0, vec2 P, vec3 c, vec3 L){
     col = mix(col, mix(c, vec3(1.0), 0.4) + spec, gem);
     float hole = fc * (1.0 - smoothstep(0.9, 1.0, ell(F, EYE, vec2(0.1, 0.055))));
     col = mix(col, cam, hole);
-    return vec4(mix(cam, col, m), 1.0);
+    // Below the mask: a plain matte face in the colour.
+    vec3 skin = mix(c, vec3(0.85), 0.2) * (0.3 + 0.75 * diff) + spec * 0.12;
+    return vec4(mix(skin, col, m), 1.0);
   }
   if (id == 19) {
     // Noh: smooth ivory, high painted brows, narrow eyes, small red lips, a parted hairline.
