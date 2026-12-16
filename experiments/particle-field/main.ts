@@ -4215,6 +4215,177 @@ function headTick(now: number) {
   if (next.length !== headPts.length || moved > 0.75) headFrame++;
   headPts = next;
 }
+// Parts of a mask that stand out from the face: a lion's mane, a bull's horns
+// and nose ring, an eagle's beak, a god's laurel wreath. Anchored to the
+// face's landmarks; in the distance grid, just their shapes.
+// A steady pseudo-random number for strand k, so the mane doesn't flicker.
+const hash = (k: number) => {
+  const v = Math.sin(k * 127.1 + 311.7) * 43758.5453;
+  return v - Math.floor(v);
+};
+function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle' | 'god', layer: 'back' | 'front', at: (q: number, skull: boolean) => [number, number], cx: number, cy: number, ux: number, uy: number, S: number) {
+  const rx = -uy, ry = ux;
+  const L = ([ox, oy]: [number, number], x: number, y: number): [number, number] => [ox + (rx * x + ux * y) * S, oy + (ry * x + uy * y) * S];
+  const grid = obGridPass;
+  const flat = String(g.fillStyle);
+  g.save();
+  g.lineCap = g.lineJoin = 'round';
+  const paint = (fill: string | CanvasGradient) => {
+    g.fillStyle = grid ? flat : fill;
+    g.fill();
+  };
+  if (kind === 'lion' && layer === 'back') {
+    // The mane: a ring of fur round the face, and strands over it.
+    const oval = FACE_OVAL.map((q) => at(q, false));
+    const N = oval.length;
+    const out = oval.map(([x, y], k) => {
+      const dx = x - cx, dy = y - cy;
+      const l = Math.hypot(dx, dy) || 1;
+      const reach = (0.3 + hash(k) * 0.12) * S;
+      return [x + (dx / l) * reach, y + (dy / l) * reach] as [number, number];
+    });
+    g.beginPath();
+    for (let k = 0; k <= N; k++) {
+      const a = out[k % N], b = out[(k + 1) % N];
+      const m: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      k ? g.quadraticCurveTo(a[0], a[1], m[0], m[1]) : g.moveTo(m[0], m[1]);
+    }
+    g.closePath();
+    const rad = g.createRadialGradient(cx, cy, S * 0.3, cx, cy, S * 0.85);
+    rad.addColorStop(0, '#4a2a0c');
+    rad.addColorStop(0.45, '#8a5520');
+    rad.addColorStop(0.8, '#c88a3a');
+    rad.addColorStop(1, '#e0aa5a');
+    paint(rad);
+    if (!grid) {
+      const cols = ['#5a3510', '#a56a2a', '#d49a48', '#7a4a18', '#e8b868'];
+      for (let k = 0; k < 260; k++) {
+        const t = (k / 260) * N;
+        const i = Math.floor(t), f = t - i;
+        const a = oval[i % N], b = oval[(i + 1) % N];
+        const x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f;
+        const dx = x - cx, dy = y - cy;
+        const l = Math.hypot(dx, dy) || 1;
+        const reach = (0.2 + hash(k + 7) * 0.25) * S;
+        const bend = (hash(k + 13) - 0.5) * 0.5;
+        g.strokeStyle = cols[k % cols.length];
+        g.lineWidth = 1.5 + hash(k + 3) * 3;
+        g.beginPath();
+        g.moveTo(x - (dx / l) * 4, y - (dy / l) * 4);
+        g.quadraticCurveTo(x + (dx / l) * reach * 0.5 - (dy / l) * reach * bend, y + (dy / l) * reach * 0.5 + (dx / l) * reach * bend, x + (dx / l) * reach, y + (dy / l) * reach);
+        g.stroke();
+      }
+    }
+  } else if (kind === 'bull' && layer === 'back') {
+    // Horns from the temples: out, then up to a point.
+    for (const [q, side] of [[54, -1], [284, 1]] as const) {
+      const base = at(q, false);
+      const s = Math.sign((base[0] - cx) * rx + (base[1] - cy) * ry) || side;
+      g.beginPath();
+      g.moveTo(...L(base, 0, 0.05));
+      g.quadraticCurveTo(...L(base, s * 0.3, 0.06), ...L(base, s * 0.42, 0.36));
+      g.quadraticCurveTo(...L(base, s * 0.26, 0.0), ...L(base, -s * 0.02, -0.04));
+      g.closePath();
+      const gr = g.createLinearGradient(...L(base, 0, 0), ...L(base, s * 0.42, 0.36));
+      gr.addColorStop(0, '#efe4c8');
+      gr.addColorStop(0.6, '#cdb88c');
+      gr.addColorStop(1, '#2a1c10');
+      paint(gr);
+      if (!grid) {
+        g.strokeStyle = 'rgba(90,70,40,0.5)';
+        g.lineWidth = Math.max(1, S * 0.006);
+        for (let k = 1; k <= 3; k++) {
+          g.beginPath();
+          g.moveTo(...L(base, s * (0.03 + k * 0.035), 0.06 - k * 0.002));
+          g.lineTo(...L(base, s * (0.02 + k * 0.03), -0.035 + k * 0.004));
+          g.stroke();
+        }
+      }
+    }
+  } else if (kind === 'bull' && layer === 'front' && !grid) {
+    // A gold ring through the nose.
+    const n = at(2, false);
+    const c = L(n, 0, -0.045);
+    g.lineWidth = S * 0.014;
+    const gr = g.createLinearGradient(c[0] - S * 0.05, c[1], c[0] + S * 0.05, c[1]);
+    gr.addColorStop(0, '#8a6214');
+    gr.addColorStop(0.5, '#ffe58a');
+    gr.addColorStop(1, '#8a6214');
+    g.strokeStyle = gr;
+    g.beginPath();
+    g.ellipse(c[0], c[1], S * 0.05, S * 0.045, Math.atan2(ry, rx), 0, Math.PI * 2);
+    g.stroke();
+  } else if (kind === 'eagle' && layer === 'front') {
+    // The beak: a lower mandible that drops with the jaw, then the hooked upper beak.
+    const top = at(6, false), nose = at(4, false), lip = at(13, false), low = at(14, false);
+    g.beginPath();
+    g.moveTo(...L(at(61, false), 0.01, 0.01));
+    g.quadraticCurveTo(...L(low, 0, -0.01), ...L(at(291, false), -0.01, 0.01));
+    g.lineTo(...L(low, 0, -0.06));
+    g.closePath();
+    const lg = g.createLinearGradient(...L(low, 0, 0.02), ...L(low, 0, -0.06));
+    lg.addColorStop(0, '#e9b23a');
+    lg.addColorStop(1, '#a86d10');
+    paint(lg);
+    g.beginPath();
+    g.moveTo(...L(top, -0.07, 0.03));
+    g.quadraticCurveTo(...L(nose, -0.19, 0.04), ...L(lip, -0.1, 0.01));
+    g.quadraticCurveTo(...L(lip, -0.03, -0.03), ...L(lip, 0, -0.1));
+    g.quadraticCurveTo(...L(lip, 0.03, -0.03), ...L(lip, 0.1, 0.01));
+    g.quadraticCurveTo(...L(nose, 0.19, 0.04), ...L(top, 0.07, 0.03));
+    g.closePath();
+    const ug = g.createLinearGradient(...L(top, -0.08, 0), ...L(top, 0.08, 0));
+    ug.addColorStop(0, '#c98b16');
+    ug.addColorStop(0.45, '#ffd968');
+    ug.addColorStop(1, '#b07812');
+    paint(ug);
+    if (!grid) {
+      g.strokeStyle = 'rgba(90,55,5,0.7)';
+      g.lineWidth = Math.max(1, S * 0.005);
+      g.stroke();
+      // Nostril slits and a dark hooked tip.
+      g.beginPath();
+      for (const s of [-1, 1]) {
+        g.moveTo(...L(nose, s * 0.03, 0.03));
+        g.lineTo(...L(nose, s * 0.055, 0.015));
+      }
+      g.stroke();
+      g.fillStyle = 'rgba(70,45,10,0.75)';
+      g.beginPath();
+      g.moveTo(...L(lip, -0.02, -0.035));
+      g.quadraticCurveTo(...L(lip, 0, -0.03), ...L(lip, 0.02, -0.035));
+      g.lineTo(...L(lip, 0, -0.1));
+      g.closePath();
+      g.fill();
+    }
+  } else if (kind === 'god' && layer === 'front') {
+    // A laurel wreath over the brow, temple to temple.
+    const path = [162, 21, 54, 103, 67, 109, 10, 338, 297, 332, 284, 251, 389].map((q) => at(q, false));
+    const pts = path.map(([x, y]) => {
+      const dx = x - cx, dy = y - cy;
+      const l = Math.hypot(dx, dy) || 1;
+      return [x + (dx / l) * S * 0.01, y + (dy / l) * S * 0.01] as [number, number];
+    });
+    const leaf = S * 0.045;
+    for (let k = 0; k < pts.length - 1; k++)
+      for (const f of [0, 0.5]) {
+        const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
+        const x = x0 + (x1 - x0) * f, y = y0 + (y1 - y0) * f;
+        const ang = Math.atan2(y1 - y0, x1 - x0) + (k < pts.length / 2 - 1 ? 0 : Math.PI);
+        for (const s of [-1, 1]) {
+          g.beginPath();
+          g.ellipse(x, y, leaf, leaf * 0.38, ang + s * 0.7, 0, Math.PI * 2);
+          const gr = g.createLinearGradient(x - leaf, y - leaf, x + leaf, y + leaf);
+          gr.addColorStop(0, '#7a5a10');
+          gr.addColorStop(0.5, '#ffe07a');
+          gr.addColorStop(1, '#a07a18');
+          paint(gr);
+        }
+      }
+  }
+  g.restore();
+}
+
 // One face as obstacle shapes, in the colour g is set to.
 function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' | 'features' | 'face', grow: number, blend?: Record<string, number>, slot = 0) {
   // Up the face: chin (152) to the top of the forehead (10).
@@ -4284,6 +4455,8 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
         g.lineTo(...at(c, false));
         g.closePath();
       };
+      const extras = skin === 'lion' || skin === 'bull' || skin === 'eagle' || skin === 'god';
+      if (extras) headExtras(g, skin, 'back', at, cx, cy, ux, uy, len * grow);
       if (obGridPass || skin === 'flat' || skin === 'shaded' || (skin === 'camera' && !cam.ready)) {
         // The distance grid only needs the shape; Flat is one colour, Shaded
         // each triangle lit by how much it faces the camera.
@@ -4367,6 +4540,7 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
           g.restore();
         }
       }
+      if (extras) headExtras(g, skin, 'front', at, cx, cy, ux, uy, len * grow);
     } else if (style === 'mesh' || style === 'lines') {
       // The tracker's own edges: the whole triangle mesh, or the feature contours.
       const edges = style === 'mesh' ? cam.mesh : cam.features;
@@ -12564,7 +12738,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)']] },
   { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features'], ['both', 'Head and face']], show: headObs },
   { kind: 'select', key: 'obsFaceStyle', label: 'Face style', options: FACE_STYLES, show: faceStyleShown },
-  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
+  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['god', 'Greek god'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: headObs },
   { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => headObs() || bodyFaceOn() },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
