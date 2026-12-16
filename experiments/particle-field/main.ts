@@ -30,6 +30,7 @@ import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyle
 import { FACE_TRIS, FACE_UV } from './facemesh.ts';
 import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
 import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
+import { renderFace, STYLE_IDS, STYLE_MOVING, STYLE_VIDEO, type StyleInputs } from './facestyles.ts';
 import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, type HeadPaint } from './head3d.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
@@ -1463,7 +1464,7 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
 const headLayers = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function headLayer(colour: string) {
   const S = settings;
-  const key = [headFrame, S.obsHeadParts, S.obsFaceStyle, S.obsFaceSkin, S.obsHead, headLook(), headShape(), headTick3d(), w, h, S.obsFaceSkin === 'camera' || headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  const key = [obGridPass, headFrame, S.obsHeadParts, S.obsFaceStyle, S.obsFaceSkin, S.obsHead, headLook(), headShape(), headTick3d(), styleTick(), w, h, S.obsFaceSkin === 'camera' || headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = headLayers.get(colour);
   if (!e) {
     if (headLayers.size > 8) headLayers.clear();
@@ -1551,7 +1552,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -1732,7 +1733,8 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
   // You (camera) in a material (Monk, Gold, Your camera…) keeps its own
   // colours; a picked Colour tints it.
   const tintAs = tint ?? (colour === 'scene' ? col : null);
-  if (id === 1 && youOn() && tintAs) {
+  // (The crafted and digital styles take the colour in themselves.)
+  if (id === 1 && youOn() && tintAs && !STYLE_IDS[settings.obsYouStyle]) {
     const t = mk();
     const tg = t.getContext('2d')!;
     tg.drawImage(m, 0, 0);
@@ -4793,7 +4795,7 @@ const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 // Revealed by flow and Dissolve: you are drawn only by the particles.
 const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
 const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
-const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
+const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal'], ['kintsugi', 'Kintsugi'], ['glass', 'Stained glass'], ['engrave', 'Engraving'], ['wood', 'Woodcarving'], ['stitch', 'Embroidery'], ['mosaic', 'Mosaic'], ['holo', 'Hologram'], ['glitch', 'Glitch'], ['type', 'Type'], ['moire', 'Op-art'], ['circuit', 'Circuit'], ['mirror', 'Broken mirror'], ['biolum', 'Bioluminescent'], ['xray', 'X-ray'], ['ink', 'Ink in water'], ['brush', 'Brushstrokes']];
 const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Bubble'], ['egg', 'Hatching egg'], ['block', 'Cube'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['marble', 'Broken marble'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice']];
 const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as face'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
@@ -5912,6 +5914,25 @@ function bodyMask(colour: string) {
   return e.c;
 }
 
+// What the shared styles read: colour, time, your expression and the camera.
+function styleInputs(colour: string, slot = 0): StyleInputs {
+  const bl = headBlend[slot] ?? {};
+  const st = youOn() ? settings.obsYouStyle : '';
+  return {
+    col: rgbOf(colour),
+    time: performance.now() / 1000,
+    jaw: bl.jawOpen ?? 0,
+    blink: ((bl.eyeBlinkLeft ?? 0) + (bl.eyeBlinkRight ?? 0)) / 2,
+    smile: ((bl.mouthSmileLeft ?? 0) + (bl.mouthSmileRight ?? 0)) / 2,
+    brow: bl.browInnerUp ?? 0,
+    video: STYLE_VIDEO.includes(st) ? cam.video : undefined,
+    vid: [toSx(0), toSy(0), camMap.sc * camMap.mir, camMap.sc],
+    skull: st === 'xray' ? faceMask('skull') : undefined,
+  };
+}
+// Styles that move redraw 20 times a second.
+const styleTick = () => (youOn() && STYLE_MOVING.includes(settings.obsYouStyle) ? Math.floor(performance.now() / 50) : 0);
+
 // The whole body drawn in its style (a mesh, contour lines, dots, inked, or a
 // material with its detail) on the GPU; null where that isn't available.
 const styledCache = { key: '', ok: false, c: document.createElement('canvas') };
@@ -5926,7 +5947,7 @@ function styledBody(colour: string): HTMLCanvasElement | null {
   const m = cam.body;
   if (!mode || !m || obGridPass) return null;
   const moving = BODY_MOVING.includes(mode);
-  const key = [bodyFrame, headFrame, mode, colour, w, h, moving ? Math.floor(performance.now() / 50) : 0].join('|');
+  const key = [bodyFrame, headFrame, mode, colour, w, h, moving ? Math.floor(performance.now() / 50) : 0, styleTick()].join('|');
   if (styledCache.key === key) return styledCache.ok ? styledCache.c : null;
   styledCache.key = key;
   bodyMaskScreen.width = Math.max(1, Math.round(w));
@@ -5943,8 +5964,8 @@ function styledBody(colour: string): HTMLCanvasElement | null {
     const S = Math.hypot(p[20] - p[304], p[21] - p[305]) || 1;
     fr = { cx: (p[20] + p[304]) / 2, cy: (p[21] + p[305]) / 2, S, ux: (p[20] - p[304]) / S, uy: (p[21] - p[305]) / S };
   }
-  const tex = mode in { shaded: 1, mesh: 1, lines: 1, dots: 1, cartoon: 1, anime: 1, shonen: 1 } ? undefined : bodyMaterial(mode as MaskKind);
-  styledCache.ok = renderBody(styledCache.c, bodyMaskScreen, w, h, mode, rgbOf(colour), fr, performance.now() / 1000, tex);
+  const tex = BODY_MODES[mode] >= 10 && BODY_MODES[mode] < 30 ? bodyMaterial(mode as MaskKind) : undefined;
+  styledCache.ok = renderBody(styledCache.c, bodyMaskScreen, w, h, mode, styleInputs(colour), fr, tex);
   return styledCache.ok ? styledCache.c : null;
 }
 
@@ -5954,7 +5975,7 @@ function styledBody(colour: string): HTMLCanvasElement | null {
 const figureCache = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function figureImage(colour: string) {
   const kind = settings.obsFigure;
-  const key = [obGridPass, bodyFrame, headFrame, kind, w, h, kind === 'camera' ? Math.floor(performance.now() / 33) : BODY_MOVING.includes(kind) ? Math.floor(performance.now() / 50) : 0].join('|');
+  const key = [obGridPass, bodyFrame, headFrame, kind, w, h, kind === 'camera' ? Math.floor(performance.now() / 33) : BODY_MOVING.includes(kind) ? Math.floor(performance.now() / 50) : 0, styleTick()].join('|');
   const ck = `${obGridPass}|${colour}`;
   let e = figureCache.get(ck);
   if (!e) {
@@ -7103,7 +7124,8 @@ function figureFxTick(now: number) {
 // the cut-out or the face moves.
 const faceCuts = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function withFace(colour: string, base: 'body' | 'head') {
-  const key = [base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, base === 'head' ? headLook() + headShape() + headTick3d() : `${bodyStyle()}${BODY_MOVING.includes(bodyStyle() ?? '') ? Math.floor(performance.now() / 50) : ''}`, w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  // The distance grid's copy is plain shapes: never the one to show.
+  const key = [obGridPass, base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, styleTick() + (base === 'head' ? headLook() + headShape() + headTick3d() : `${bodyStyle()}${BODY_MOVING.includes(bodyStyle() ?? '') ? Math.floor(performance.now() / 50) : ''}`), w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = faceCuts.get(colour);
   if (!e) {
     if (faceCuts.size > 8) faceCuts.clear();
@@ -7156,6 +7178,8 @@ const FACE_BROWS = [
 ];
 const FACE_NOSE = [168, 6, 197, 195, 5, 4];
 const FACE_NOSE_TIP = [98, 97, 2, 326, 327, 4];
+const faceStyleCanvases: HTMLCanvasElement[] = [];
+const faceStyleCanvas = (slot: number) => (faceStyleCanvases[slot] ??= document.createElement('canvas'));
 // The inside edge of the lips, round the mouth's opening.
 const INNER_LIP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
 const FACE_LIPS = [
@@ -7739,10 +7763,15 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
         g.scale(camMap.sc * camMap.mir, camMap.sc);
         g.drawImage(cam.video, 0, 0);
         g.restore();
+      } else if (STYLE_IDS[skin]) {
+        // The procedural styles, drawn on the GPU over the face's 3D mesh.
+        const zs = f ? camMap.sc * grow : 0;
+        const r = renderFace(faceStyleCanvas(slot), skin, (q) => at(q, false), (q) => (f && f.z.length > q ? f.z[q] * zs : 0), len * grow, styleInputs(String(g.fillStyle), slot));
+        if (r) g.drawImage(faceStyleCanvas(slot), r.x, r.y, r.w, r.h);
       } else {
         // A painted mask, each triangle of it warped onto its triangle of
         // your face, then shaded so it takes the face's shape.
-        const img = faceMask(skin);
+        const img = faceMask(skin as MaskKind);
         // Painted, flat-lit styles take less shading.
         const shadeK = skin === 'ghibli' || skin === 'light' ? 0.3 : 0.65;
         const W = img.width;
