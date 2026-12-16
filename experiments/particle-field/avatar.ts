@@ -13,7 +13,13 @@ type VRMLib = typeof import('@pixiv/three-vrm');
 type Lib = { T: Three; V: VRMLib; GLTFLoader: typeof import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader };
 let lib: Promise<Lib> | null = null;
 function load3(): Promise<Lib> {
-  lib ??= Promise.all([import('three'), import('@pixiv/three-vrm'), import('three/examples/jsm/loaders/GLTFLoader.js')]).then(([T, V, G]) => ({ T, V, GLTFLoader: G.GLTFLoader }));
+  // A version deployed while this page was open has new file names, so these
+  // fail to load (and come back empty): say so, and try again next time.
+  lib ??= Promise.all([import('three'), import('@pixiv/three-vrm'), import('three/examples/jsm/loaders/GLTFLoader.js')]).then(([T, V, G]) => {
+    if (!T || !V || !G?.GLTFLoader) throw new Error('STALE');
+    return { T, V, GLTFLoader: G.GLTFLoader };
+  });
+  lib.catch(() => (lib = null));
   return lib;
 }
 
@@ -67,7 +73,7 @@ export function avatarLoad(key: string, src: () => Promise<ArrayBuffer>) {
   })().catch((e) => {
     if (mine !== loadedKey) return;
     console.warn('Avatar:', e);
-    err = String(e?.message ?? e);
+    err = e?.message === 'STALE' || /dynamically imported module|Failed to fetch/i.test(String(e?.message)) ? 'The app was updated while this page was open. Reload the page to load avatars.' : String(e?.message ?? e);
     state = 'error';
     model = null;
     onReady?.();

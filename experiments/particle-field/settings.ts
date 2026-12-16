@@ -455,7 +455,7 @@ export interface Settings {
   obsYouLayers: string; // You: which layers show, comma-separated: body, head, face ('' = from Show, for older scenes)
   obsYouFaceStyle: string; // You: the face's own style, or 'same' (Style)
   obsYouBodyStyle: string; // You: the body's own style, or 'same' (Style)
-  obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'crystals' | 'metal' | 'thorns' | 'lattice' | 'halo' | 'laurel' | 'circlet' | 'veil' | 'visor' | 'plumes' | 'shards' | 'ribbon' | 'stars' | 'petals' | 'smoke' | 'atom'; // You (camera), Head: the head's outline round your face
+  obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'crystals' | 'metal' | 'thorns' | 'lattice' | 'halo' | 'laurel' | 'circlet' | 'veil' | 'visor' | 'plumes' | 'shards' | 'ribbon' | 'stars' | 'petals' | 'smoke' | 'atom' | 'helm' | 'flowers' | 'phones' | 'thornhalo' | 'jelly' | 'cloud' | 'saturn' | 'cranes' | 'gears' | 'candles' | 'fireflies' | 'word' | 'perk' | 'sun' | 'antennae' | 'hair' | 'mohawk' | 'braids' | 'beard' | 'collar' | 'scarf' | 'ruff' | 'pauldrons' | 'mantle' | 'wings'; // You (camera), Head: the head's outline round your face
   obsYouHead: 'plain' | 'match' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark'; // You (camera), Head: what the head round your face is made of
   obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
   obsYouStyle: 'plain' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'shonen' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush' | 'tribal' | 'venetian' | 'noh' | 'plague' | 'kabuki' | 'aztec' | 'gasmask' | 'calavera' | 'doll' | 'wireskull'; // You (camera): how you're drawn
@@ -468,6 +468,7 @@ export interface Settings {
   obsFaceSkin: 'flat' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush' | 'tribal' | 'venetian' | 'noh' | 'plague' | 'kabuki' | 'aztec' | 'gasmask' | 'calavera' | 'doll' | 'wireskull'; // the Skin style's surface
   obsHead: number; // head obstacle size, × the face outline
   obsHeadFollow: number; // 0 … 1, how tightly it follows your head
+  obsHeadTrail: number; // 0 … 8 echoes of the head shape lagging behind it
   obsIcon: string;
   obsX: number;
   obsY: number;
@@ -1308,6 +1309,7 @@ export const DEFAULTS: Settings = {
   obsFaceSkin: 'shaded',
   obsHead: 1.2,
   obsHeadFollow: 0.6,
+  obsHeadTrail: 0,
   obsYouShow: 'body',
   obsYouAvatar: 'olivia',
   obsYouKind: 'you',
