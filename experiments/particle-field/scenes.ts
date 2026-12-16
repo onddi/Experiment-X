@@ -492,11 +492,35 @@ const FRACTALS: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...FRACTALS);
 
+// --- Big crowds: scenes the GPU makes possible ---------------------------------
+// Tens or hundreds of thousands of particles that stay on the GPU, particle
+// life, water, pitches, lit spheres at scale and a fluid the crowd pushes.
+// Particle life's rules as a 6 × 6 table (row: the one pulled, column: whom it looks at).
+const rules = (f: (a: number, b: number) => number) => Array.from({ length: 36 }, (_, k) => Math.round(f(Math.floor(k / 6), k % 6) * 100) / 100).join(',');
+const CELLS3 = [[0.8, -0.3, 0.5], [0.5, 0.6, -0.4], [-0.4, 0.6, 0.7]];
+export const CROWDS: [string, Partial<Settings>][] = [
+  ['Primordial soup', { count: 40000, size: 1.2, render: 'glow', plife: 0.8, plifeKinds: 5, plifeReach: 36, plifeRules: rules((a, b) => (a === b ? 0.5 : Math.sin(a * 2.1 + b * 3.7) * 0.8)), flow: 0, jitter: 0, renew: 0, friction: 0.08, trail: 0.5, palette: 'neon', colorBy: 'kind', glow: true, pointerMode: 'repel', radius: 120, force: 0.8, click: 'shockwave' }],
+  ['Cell colonies', { count: 12000, size: 1.8, render: 'circles', plife: 1, plifeKinds: 3, plifeReach: 70, plifeRules: rules((a, b) => (a < 3 && b < 3 ? CELLS3[a][b] : 0)), flow: 0, jitter: 0, renew: 0, friction: 0.1, trail: 0.3, palette: 'candy', colorBy: 'kind', glow: true, pointerMode: 'attract', radius: 160, force: 0.5, click: 'shockwave' }],
+  ['Chasers', { count: 30000, size: 1.1, render: 'sparkles', plife: 0.9, plifeKinds: 6, plifeReach: 45, plifeRules: rules((a, b) => (a === b ? 0.3 : b === (a + 1) % 6 ? 0.7 : b === (a + 5) % 6 ? -0.6 : 0)), flow: 0, jitter: 0, renew: 0, friction: 0.06, trail: 0.75, palette: 'sunset', colorBy: 'kind', glow: true, pointerMode: 'vortex', radius: 180, force: 0.7, click: 'gather' }],
+  ['Water tank', { count: 15000, size: 1.6, render: 'liquid', water: 0.8, waterSize: 5, waterThick: 0.4, gravity: 0.6, hitWalls: 'box', hitDo: 'slide', flow: 0, jitter: 0, renew: 0, friction: 0.01, trail: 0, palette: 'ocean', colorBy: 'vertical', glow: true, pointerMode: 'repel', radius: 110, force: 2, click: 'shockwave' }],
+  ['Bead pool', { count: 9000, size: 2.6, render: 'marbles', partMaterial: 'pearl', water: 0.7, waterSize: 6, waterThick: 0.6, gravity: 0.6, hitWalls: 'box', hitDo: 'slide', flow: 0, jitter: 0, renew: 0, friction: 0.01, trail: 0, palette: 'pastel', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 120, force: 2, click: 'shockwave' }],
+  ['Living spectrum', { count: 60000, size: 0.9, render: 'dots', pitch: 1, pitchMap: 'across', pitchMove: 'jump', gravity: 0.4, hitWalls: 'floor', hitDo: 'bounce', hitBounce: 0.3, hitFloor: 0.96, flow: 0, jitter: 0.01, renew: 0, friction: 0.03, trail: 0.6, palette: 'neon', colorBy: 'pitch', glow: true, pointerMode: 'repel', radius: 120, force: 1, click: 'shockwave' }],
+  ['Sound bloom', { count: 80000, size: 1, render: 'glow', pitch: 0.8, pitchMap: 'rings', pitchMove: 'burst', shape: 'geo', shapeGeo: 'circle', shapeSize: 0.7, homeStrength: 0.4, flow: 0.05, jitter: 0, renew: 0, friction: 0.06, trail: 0.7, palette: 'aurora', colorBy: 'pitch', glow: true, pointerMode: 'repel', radius: 140, force: 0.8, click: 'shockwave' }],
+  ['Shimmer', { count: 120000, size: 0.8, render: 'sparkles', pitch: 0.7, pitchMap: 'mixed', pitchMove: 'shiver', flow: 0.5, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.1, jitter: 0, friction: 0.05, trail: 0.5, palette: 'gold', colorBy: 'pitch', glow: true, pointerMode: 'vortex', radius: 200, force: 0.6, click: 'gather' }],
+  ['Half a million', { count: 500000, size: 0.5, render: 'dots', flow: 1, flowType: 'curl', flowScale: 0.0025, flowSpeed: 0.12, jitter: 0, friction: 0.05, trail: 0.85, palette: 'aurora', colorBy: 'direction', glow: true, pointerMode: 'vortex', radius: 220, force: 0.8, click: 'shockwave' }],
+  ['Dust galaxy', { count: 400000, size: 0.6, render: 'sparkles', flow: 0.9, flowType: 'vortex', flowScale: 0.003, flowSpeed: 0.1, jitter: 0, friction: 0.03, trail: 0.8, palette: 'cosmic', colorBy: 'radial', glow: true, pointerMode: 'attract', radius: 260, force: 0.6, click: 'gather' }],
+  ['Fine print', { count: 200000, size: 0.6, render: 'dots', shape: 'text', shapeText: 'GPU', shapeSize: 0.9, homeStrength: 0.6, flow: 0.15, flowScale: 0.004, flowSpeed: 0.2, jitter: 0, friction: 0.05, trail: 0.5, palette: 'ice', colorBy: 'horizontal', glow: true, pointerMode: 'repel', radius: 120, force: 1.2, click: 'shockwave' }],
+  ['Ball pit', { count: 60000, size: 2.4, render: 'marbles', partMaterial: 'mix', gravity: 0.5, hitWalls: 'box', hitDo: 'bounce', hitBounce: 0.4, space: 0.6, spaceDist: 5, flow: 0, jitter: 0, renew: 0, friction: 0.01, trail: 0, palette: 'risograph', colorBy: 'palette', glow: false, pointerMode: 'repel', radius: 140, force: 2, click: 'shockwave' }],
+  ['Push the tide', { count: 150000, size: 0.7, render: 'dots', flow: 1.2, flowType: 'fluid', fluidPush: 0.8, flowScale: 0.003, flowSpeed: 0.2, jitter: 0, friction: 0.04, trail: 0.9, palette: 'ocean', colorBy: 'direction', glow: true, pointerMode: 'repel', radius: 120, force: 1.5, click: 'shockwave' }],
+  ['Sand painting', { count: 300000, size: 0.6, render: 'ink', flow: 1, flowType: 'fluid', fluidPush: 0.5, flowScale: 0.003, flowSpeed: 0.1, gravity: 0.15, jitter: 0, friction: 0.05, trail: 0.95, palette: 'desert', colorBy: 'horizontal', glow: true, pointerMode: 'none', click: 'none' }],
+];
+PRESETS.push(...CROWDS);
+
 // Preset families: each built around one engine feature (see the proposal doc).
-export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals';
+export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds';
 export const FAMILIES: [Family, string][] = [
   ['all', 'All'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
-  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['growth', 'Growth'], ['stories', 'Stories'],
+  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['crowds', 'Big crowds'], ['growth', 'Growth'], ['stories', 'Stories'],
 ];
 export const FAMILY_OF: Record<string, Family> = {};
 for (const [fam, names] of [
@@ -520,6 +544,7 @@ for (const [fam, names] of [
   ['fx', 'Starburst bloom, Hyperspace, Liquid dream, Retro arcade, Green screen, Heat signature, Rose window, Mirror dimension, Candle melt, Pixel rain, Magnifiers, Peephole rave, Silent film, Pop art, Bass drop, VHS tape, Oil painting, Datamosh, Neon outline, Miniature city'],
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],
   ['fractals', FRACTALS.map(([n]) => n).join(', ')],
+  ['crowds', CROWDS.map(([n]) => n).join(', ')],
 ] as [Family, string][]) for (const n of names.split(', ')) FAMILY_OF[n] = fam;
 
 // Vibes: how the music moves the particles. They only set the reaction
@@ -890,6 +915,7 @@ Object.assign(ADDED, {
 Object.assign(ADDED, Object.fromEntries(WORLD.map(([n]) => [n, '2026-11-29T12:00'])));
 Object.assign(ADDED, Object.fromEntries(SHOWCASE.map(([n]) => [n, '2026-12-01T12:00'])));
 Object.assign(ADDED, Object.fromEntries(SURFACES.map(([n]) => [n, '2026-12-02T23:00'])));
+Object.assign(ADDED, Object.fromEntries(CROWDS.map(([n]) => [n, '2026-12-08T03:00'])));
 Object.assign(ADDED, Object.fromEntries(MATERIAL_SURFACES.map(([n]) => [n, '2026-12-03T01:00'])));
 Object.assign(ADDED, Object.fromEntries(GPU_FIELDS.map(([n]) => [n, '2026-12-03T02:00'])));
 Object.assign(ADDED, Object.fromEntries(FRACTALS.map(([n]) => [n, '2026-12-06T02:30'])));

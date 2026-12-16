@@ -15,6 +15,8 @@ const MODE: Record<GpuFieldStyle, number> = { liquid: 0, lava: 1, ferro: 2, smok
  */
 export type FieldGLExtra = {
   g?: Float32Array | null;
+  /** g already on the GPU (this context's), instead. */
+  gTex?: WebGLTexture | null;
   seeds?: Float32Array | null;
   nSeed?: number;
   fl?: number;
@@ -28,6 +30,8 @@ export type FieldGLParams = {
   t: number;
   /** 3D depth: how much each grid cell dims (1 stays as it is), or null. */
   dim?: Float32Array | null;
+  /** The same already on the GPU (this context's; its first channel), instead. */
+  dimTex?: WebGLTexture | null;
   /** Rings from the finger: x, y (CSS px), age (s), 0 each; nRip of them (up to 8). */
   rip?: Float32Array;
   nRip?: number;
@@ -60,6 +64,7 @@ void main(){ vUv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
 const FS = `#version 300 es
 precision highp float;
 in vec2 vUv; out vec4 o;
+uniform float uOut; // drawn straight onto a shared picture: its opacity
 uniform sampler2D uF, uRamp, uZ;
 uniform int uDim;
 uniform int uMode, uLampOn, uLight;
@@ -517,9 +522,16 @@ void main(){
     o += vec4(0., 0., 0., sh) * (1. - o.a);
   }
   if (uDim == 1) o *= texture(uZ, vec2(vUv.x, 1. - vUv.y) * uView / uCell / uGrid).r;
+  o *= uOut;
 }`;
 
+/** Where to draw when the GPU picture is shared (FieldGL with a context): its framebuffer, size, blend and opacity. */
+export type FieldInto = { fbo: WebGLFramebuffer; w: number; h: number; add: boolean; alpha: number };
+
 export class FieldGL {
+  /** shared: draw in this context, straight onto its picture (draw's into), not a canvas of its own. */
+  constructor(private shared: WebGL2RenderingContext | null = null) {}
+  private vao: WebGLVertexArrayObject | null = null;
   readonly canvas = document.createElement('canvas');
   private gl: WebGL2RenderingContext | null = null;
   private prog: WebGLProgram | null = null;
@@ -544,7 +556,7 @@ export class FieldGL {
 
   private init() {
     if (this.gl || this.failed) return !!this.gl;
-    const gl = this.canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: false });
+    const gl = this.shared ?? this.canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false, preserveDrawingBuffer: false });
     if (!gl) {
       this.failed = true;
       return false;
@@ -568,12 +580,15 @@ export class FieldGL {
     }
     this.gl = gl;
     this.prog = p;
-    for (const n of ['uRip[0]', 'uNRip', 'uPalT', 'uG', 'uSeeds', 'uFl', 'uNPal', 'uNSeed', 'uK', 'uK2', 'uMid', 'uF', 'uRamp', 'uZ', 'uDim', 'uMode', 'uLampOn', 'uLight', 'uView', 'uGrid', 'uLamp', 'uLampC', 'uCell', 'uT', 'uS', 'uSoft', 'uBass', 'uCaus', 'uMat', 'uSky', 'uRelief', 'uRim', 'uAO', 'uRimC', 'uSkyA', 'uSkyB']) this.u.set(n, gl.getUniformLocation(p, n));
+    for (const n of ['uOut', 'uRip[0]', 'uNRip', 'uPalT', 'uG', 'uSeeds', 'uFl', 'uNPal', 'uNSeed', 'uK', 'uK2', 'uMid', 'uF', 'uRamp', 'uZ', 'uDim', 'uMode', 'uLampOn', 'uLight', 'uView', 'uGrid', 'uLamp', 'uLampC', 'uCell', 'uT', 'uS', 'uSoft', 'uBass', 'uCaus', 'uMat', 'uSky', 'uRelief', 'uRim', 'uAO', 'uRimC', 'uSkyA', 'uSkyB']) this.u.set(n, gl.getUniformLocation(p, n));
+    this.vao = gl.createVertexArray();
+    gl.bindVertexArray(this.vao);
     const b = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0);
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null);
     const mk = () => {
       const t = gl.createTexture()!;
       gl.bindTexture(gl.TEXTURE_2D, t);
@@ -623,30 +638,50 @@ export class FieldGL {
    * its colour 0..1 times that level). Returns the canvas to lay on the
    * picture, w × h CSS px, or null when the GPU can't.
    */
-  draw(style: GpuFieldStyle, data: Float32Array, gw: number, gh: number, cell: number, w: number, h: number, dpr: number, P: FieldGLParams) {
+  draw(style: GpuFieldStyle, data: Float32Array | WebGLTexture, gw: number, gh: number, cell: number, w: number, h: number, dpr: number, P: FieldGLParams, into: FieldInto | null = null): HTMLCanvasElement | true | null {
     if (!this.init()) return null;
     const gl = this.gl!;
-    // Very big screens: shade at up to 2× CSS px, it's sharp enough and keeps the cost sane.
-    const k = Math.min(dpr, 2);
-    const cw = Math.max(1, Math.round(w * k));
-    const ch = Math.max(1, Math.round(h * k));
-    if (this.canvas.width !== cw || this.canvas.height !== ch) {
-      this.canvas.width = cw;
-      this.canvas.height = ch;
+    if (into && !this.shared) into = null;
+    // Shared: the context is the renderer's, so put back what it expects.
+    const fb0 = into ? (gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null) : null;
+    const flip0 = into ? (gl.getParameter(gl.UNPACK_FLIP_Y_WEBGL) as boolean) : false;
+    const pre0 = into ? (gl.getParameter(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL) as boolean) : false;
+    if (into) {
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, into.fbo);
+      gl.viewport(0, 0, into.w, into.h);
+    } else {
+      // Very big screens: shade at up to 2× CSS px, it's sharp enough and keeps the cost sane.
+      const k = Math.min(dpr, 2);
+      const cw = Math.max(1, Math.round(w * k));
+      const ch = Math.max(1, Math.round(h * k));
+      if (this.canvas.width !== cw || this.canvas.height !== ch) {
+        this.canvas.width = cw;
+        this.canvas.height = ch;
+      }
+      gl.viewport(0, 0, cw, ch);
     }
-    gl.viewport(0, 0, cw, ch);
     gl.useProgram(this.prog);
+    gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, this.tex);
-    if (gw !== this.tw || gh !== this.th) {
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gw, gh, 0, gl.RGBA, gl.FLOAT, data.subarray(0, gw * gh * 4));
-      this.tw = gw;
-      this.th = gh;
-    } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gw, gh, gl.RGBA, gl.FLOAT, data.subarray(0, gw * gh * 4));
+    // A grid made on the GPU (FieldSim) is shaded as it is.
+    if (!(data instanceof Float32Array)) gl.bindTexture(gl.TEXTURE_2D, data);
+    else {
+      gl.bindTexture(gl.TEXTURE_2D, this.tex);
+      if (gw !== this.tw || gh !== this.th) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, gw, gh, 0, gl.RGBA, gl.FLOAT, data.subarray(0, gw * gh * 4));
+        this.tw = gw;
+        this.th = gh;
+      } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gw, gh, gl.RGBA, gl.FLOAT, data.subarray(0, gw * gh * 4));
+    }
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.ramp);
     const u = (n: string) => this.u.get(n) ?? null;
-    if (P.dim) {
+    if (P.dimTex) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, P.dimTex);
+    } else if (P.dim) {
       gl.activeTexture(gl.TEXTURE2);
       gl.bindTexture(gl.TEXTURE_2D, this.ztex);
       const zd = P.dim.subarray(0, gw * gh);
@@ -657,7 +692,10 @@ export class FieldGL {
       } else gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gw, gh, gl.RED, gl.FLOAT, zd);
     }
     gl.uniform1i(u('uZ'), 2);
-    if (P.g) {
+    if (P.gTex) {
+      gl.activeTexture(gl.TEXTURE3);
+      gl.bindTexture(gl.TEXTURE_2D, P.gTex);
+    } else if (P.g) {
       gl.activeTexture(gl.TEXTURE3);
       gl.bindTexture(gl.TEXTURE_2D, this.gtex);
       const gd = P.g.subarray(0, gw * gh * 4);
@@ -709,7 +747,7 @@ export class FieldGL {
     gl.uniform1i(u('uNRip'), P.nRip ?? 0);
     if (P.nRip && P.rip) gl.uniform4fv(u('uRip[0]'), P.rip);
     gl.uniform1i(u('uNPal'), np);
-    gl.uniform1i(u('uDim'), P.dim ? 1 : 0);
+    gl.uniform1i(u('uDim'), P.dim || P.dimTex ? 1 : 0);
     gl.uniform1i(u('uF'), 0);
     gl.uniform1i(u('uRamp'), 1);
     gl.uniform1i(u('uMode'), MODE[style]);
@@ -733,10 +771,26 @@ export class FieldGL {
     gl.uniform3f(u('uRimC'), P.rimC[0], P.rimC[1], P.rimC[2]);
     gl.uniform3f(u('uSkyA'), P.skyA[0], P.skyA[1], P.skyA[2]);
     gl.uniform3f(u('uSkyB'), P.skyB[0], P.skyB[1], P.skyB[2]);
+    gl.uniform1f(u('uOut'), into ? into.alpha : 1);
+    if (into) {
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.FUNC_ADD);
+      if (into.add) gl.blendFunc(gl.ONE, gl.ONE);
+      else gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      gl.bindVertexArray(null);
+      gl.useProgram(null);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb0);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flip0);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, pre0);
+      return true;
+    }
     gl.disable(gl.BLEND);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.bindVertexArray(null);
     return this.canvas;
   }
 }

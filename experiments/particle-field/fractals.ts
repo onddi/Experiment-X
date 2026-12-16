@@ -315,6 +315,34 @@ const inTri = (x: number, y: number) => TRI.every(([cx, cy]) => -(x * cx + (y - 
 const inSquare = (x: number, y: number) => Math.abs(x) <= 0.92 + 1e-4 && Math.abs(y) <= 0.92 + 1e-4;
 
 /** A point on a fractal, radius about 1 (y down). */
+/**
+ * For the GPU (gpusim.ts HOMES_FS): a point before the zoom (the fern in fern
+ * units, the Julia set's cloud index in x), the zoom's fixed point, scale per
+ * level, turn per level and reach, and the outline that keeps a point
+ * (1 the triangle, 2 the square, 3 none and the fern's fit, 4 the Julia set).
+ */
+export function fractalBase(type: string, u: number, v: number, count: number): [number, number] {
+  const N = Math.max(1, count);
+  const k = Math.min(N - 1, Math.floor(u * N));
+  if (type === 'fern') {
+    const P = fernCloud(N);
+    return [P[k * 2], P[k * 2 + 1]];
+  }
+  if (type === 'julia') return [k, 0];
+  const s = segsFor(type, F.depth);
+  return onSegs(s, type === 'sierpinski' ? (u + v * 0.001) % 1 : u);
+}
+export function fractalZoomSpec(type: string): { mode: number; p: [number, number]; k: number; turn: number; L: number } {
+  if (type === 'sierpinski') return { mode: 1, p: [0, -0.85], k: 2, turn: 0, L: 1.9 };
+  if (type === 'carpet') return { mode: 2, p: [-0.92, -0.92], k: 3, turn: 0, L: 2.7 };
+  if (type === 'fern') return { mode: 3, p: [FERN_FIX[0], FERN_FIX[1]], k: 1 / FERN_K, turn: -FERN_A, L: 10 };
+  if (type === 'julia') return { mode: 4, p: [0, 0], k: 1, turn: 0, L: 1 };
+  return { mode: 0, p: [0, 0], k: 1, turn: 0, L: 1 };
+}
+/** The Julia set's points for c now (count of them, x and y), as the GPU starts from. */
+export const juliaPoints = (count: number) => juliaCloud(Math.max(1, count));
+/** The depth the curves are drawn to now. */
+export const fractalDepthNow = () => F.depth;
 export function fractalPoint(type: string, u: number, v: number, count: number): [number, number] {
   const N = Math.max(1, count);
   if (type === 'fern') {
