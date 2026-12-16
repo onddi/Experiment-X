@@ -448,8 +448,27 @@ export interface Settings {
   wellRange: number;
   placeWell: PlaceWell;
   showWells: boolean;
-  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'body';
+  obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'you' | 'body' | 'head' | 'figure'; // body, head and figure: older scenes, read as You
+  obsYouShow: 'body' | 'head' | 'face' | 'avatar'; // You (camera): your whole body, your head, just your face's features, or an avatar
+  obsYouAvatar: string; // You (camera), Avatar: a built-in avatar's id, or 'file' (one you loaded)
+  obsYouKind: 'you' | 'avatar'; // You (camera): your layers, or an avatar in your place
+  obsYouLayers: string; // You: which layers show, comma-separated: body, head, face ('' = from Show, for older scenes)
+  obsYouFaceStyle: string; // You: the face's own style, or 'same' (Style)
+  obsYouBodyStyle: string; // You: the body's own style, or 'same' (Style)
+  obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'crystals' | 'metal' | 'thorns' | 'lattice' | 'halo' | 'laurel' | 'circlet' | 'veil' | 'visor' | 'plumes' | 'shards' | 'ribbon' | 'stars' | 'petals' | 'smoke' | 'atom' | 'helm' | 'flowers' | 'phones' | 'thornhalo' | 'jelly' | 'cloud' | 'saturn' | 'cranes' | 'gears' | 'candles' | 'fireflies' | 'word' | 'perk' | 'sun' | 'antennae' | 'hair' | 'mohawk' | 'braids' | 'beard' | 'collar' | 'scarf' | 'ruff' | 'pauldrons' | 'mantle' | 'wings'; // You (camera), Head: the head's outline round your face
+  obsYouHead: 'plain' | 'match' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark'; // You (camera), Head: what the head round your face is made of
+  obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
+  obsYouStyle: 'plain' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'shonen' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush' | 'tribal' | 'venetian' | 'noh' | 'plague' | 'kabuki' | 'aztec' | 'gasmask' | 'calavera' | 'doll' | 'wireskull' | 'domino' | 'masquerade' | 'butterfly' | 'opera' | 'shades' | 'monocle' | 'goggles' | 'bandana' | 'jaw' | 'chains'; // You (camera): how you're drawn
   obsFractal: string;
+  obsFigure: 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush' | 'tribal' | 'venetian' | 'noh' | 'plague' | 'kabuki' | 'aztec' | 'gasmask' | 'calavera' | 'doll' | 'wireskull' | 'domino' | 'masquerade' | 'butterfly' | 'opera' | 'shades' | 'monocle' | 'goggles' | 'bandana' | 'jaw' | 'chains'; // You, styled: body and face in one look
+  obsFigureFx: 'none' | 'reveal' | 'dissolve' | 'echoes' | 'contour' | 'emit' | 'gravity' | 'wake' | 'shadow' | 'voice' | 'gaze' | 'bridge' | 'freeze' | 'breath' | 'magnet' | 'ink' | 'twin' | 'mood' | 'moons' | 'sand' | 'burn' | 'heart' | 'portal' | 'swarm' | 'grab' | 'paint' | 'clap' | 'blink' | 'wink' | 'kiss' | 'tongue' | 'lightning' | 'quake' | 'rain' | 'slowmo' | 'beat' | 'whisper'; // You, styled: how the particles play with you
+  obsBodyFace: boolean; // the silhouette with your face (eyes, brows, nose, lips) in it
+  obsHeadParts: 'head' | 'features' | 'both'; // the whole head, eyes, brows, nose and lips, or the head with the face in it
+  obsFaceStyle: 'drawn' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'demon' | 'shonen' | 'oni' | 'skin'; // how the face's features are drawn
+  obsFaceSkin: 'flat' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush' | 'tribal' | 'venetian' | 'noh' | 'plague' | 'kabuki' | 'aztec' | 'gasmask' | 'calavera' | 'doll' | 'wireskull' | 'domino' | 'masquerade' | 'butterfly' | 'opera' | 'shades' | 'monocle' | 'goggles' | 'bandana' | 'jaw' | 'chains'; // the Skin style's surface
+  obsHead: number; // head obstacle size, × the face outline
+  obsHeadFollow: number; // 0 … 1, how tightly it follows your head
+  obsYouTint: number; // 0 … 1, You's style pulled toward the obstacle Colour
   obsIcon: string;
   obsX: number;
   obsY: number;
@@ -1282,6 +1301,25 @@ export const DEFAULTS: Settings = {
   obsSpin: 0,
   obsDrift: 0,
   obsInside: false,
+  obsBodyFace: false,
+  obsFigure: 'angel',
+  obsFigureFx: 'none',
+  obsHeadParts: 'head',
+  obsFaceStyle: 'drawn',
+  obsFaceSkin: 'shaded',
+  obsHead: 1.2,
+  obsHeadFollow: 0.6,
+  obsYouTint: 0,
+  obsYouShow: 'body',
+  obsYouAvatar: 'olivia',
+  obsYouKind: 'you',
+  obsYouLayers: '',
+  obsYouFaceStyle: 'same',
+  obsYouBodyStyle: 'same',
+  obsYouOpen: false,
+  obsYouHeadShape: 'face',
+  obsYouHead: 'plain',
+  obsYouStyle: 'plain',
   topScene: '',
   topOpacity: 1,
   topBlend: 'normal',
@@ -1564,6 +1602,8 @@ export function upgradeShape<T extends Partial<Settings>>(p: T): T {
   const sw = (p as { sndShow?: unknown }).sndShow;
   if (typeof sw === 'boolean') p = { ...p, sndShow: sw ? 'lines' : 'off' };
   else if (sw === 'glow' || sw === 'score') p = { ...p, sndShow: 'lines' };
+  // You: Show became layers; a scene from before has its layers worked out from Show.
+  if (p.obsYouShow && p.obsYouLayers === undefined) p = { ...p, obsYouLayers: '', obsYouKind: p.obsYouShow === 'avatar' ? 'avatar' : 'you' };
   const sh = p.shape as string | undefined;
   if (sh === 'sunflower' || sh === 'grid') return { ...p, shape: 'pattern', shapePattern: sh };
   if (sh === 'ring') return { ...p, shape: 'geo', shapeGeo: 'circle', shapeSpin: p.shapeSpin ?? 0 };
