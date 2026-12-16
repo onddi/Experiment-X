@@ -3,7 +3,7 @@
 // procedurally, the first time it's used.
 import { FACE_UV } from './facemesh.ts';
 
-export type MaskKind = 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli';
+export type MaskKind = 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark';
 const SIZE = 512;
 const made = new Map<MaskKind, HTMLCanvasElement>();
 
@@ -115,7 +115,7 @@ function paint(kind: MaskKind): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = c.height = SIZE;
   const g = c.getContext('2d')!;
-  const r = rng({ demon: 7, angel: 11, skull: 13, gold: 17, lion: 19, eagle: 23, bull: 29, god: 31, oni: 37, ghibli: 41 }[kind]);
+  const r = rng({ demon: 7, angel: 11, skull: 13, gold: 17, lion: 19, eagle: 23, bull: 29, god: 31, oni: 37, ghibli: 41, monk: 43, light: 47, dark: 53 }[kind]);
   const eyeR = mid(33, 133), eyeL = mid(263, 362);
   const S = SIZE;
   g.lineCap = g.lineJoin = 'round';
@@ -605,6 +605,82 @@ function paint(kind: MaskKind): HTMLCanvasElement {
     glowAt(g, [S * 0.47, S * 0.3], S * 0.12, 'rgba(255,200,180,0.35)', 'rgba(255,160,140,0.12)');
     glowAt(g, P(4), S * 0.06, 'rgba(255,200,180,0.3)', 'rgba(255,160,140,0.1)');
     g.globalCompositeOperation = 'source-over';
+  } else if (kind === 'monk') {
+    // Warm skin, a shaved crown, eyes closed in calm.
+    const base = g.createRadialGradient(S / 2, S * 0.5, S * 0.05, S / 2, S * 0.5, S * 0.62);
+    base.addColorStop(0, '#d9a77c');
+    base.addColorStop(0.7, '#c18a60');
+    base.addColorStop(1, '#8a5a38');
+    g.fillStyle = base;
+    g.fillRect(0, 0, S, S);
+    mottle(g, r, ['#e4b48a', '#a87048', '#d29c70'], 140, [10, 40], 0.3);
+    // Stubble on the crown.
+    const st = g.createLinearGradient(0, 0, 0, S * 0.2);
+    st.addColorStop(0, 'rgba(60,45,35,0.55)');
+    st.addColorStop(1, 'rgba(60,45,35,0)');
+    g.fillStyle = st;
+    g.fillRect(0, 0, S, S * 0.2);
+    g.fillStyle = 'rgba(40,30,22,0.35)';
+    for (let k = 0; k < 900; k++) {
+      const y = Math.pow(r(), 1.6) * S * 0.16;
+      g.fillRect(r() * S, y, 1.2, 1.2);
+    }
+    // Closed eyes: lids the colour of the skin, a soft curve of lashes.
+    for (const [eye, e] of [[EYE_R, eyeR], [EYE_L, eyeL]] as const) {
+      glowAt(g, e, S * 0.07, 'rgba(120,70,45,0.35)', 'rgba(120,70,45,0.15)');
+      g.fillStyle = '#c99368';
+      shape(g, [...eye]);
+      g.fill();
+      g.strokeStyle = '#3a2216';
+      g.lineWidth = 3;
+      g.beginPath();
+      const lo = eye.slice(8).concat(eye[0]);
+      lo.forEach((k, i) => (i ? g.lineTo(...P(k)) : g.moveTo(...P(k))));
+      g.stroke();
+    }
+    g.strokeStyle = 'rgba(70,45,30,0.7)';
+    g.lineWidth = 3.5;
+    for (const brow of [BROW_R, BROW_L]) {
+      g.beginPath();
+      brow.slice(0, 5).forEach((k, i) => (i ? g.lineTo(...P(k)) : g.moveTo(...P(k))));
+      g.stroke();
+    }
+    g.fillStyle = '#a8644c';
+    shape(g, LIPS);
+    g.fill();
+  } else if (kind === 'light' || kind === 'dark') {
+    // Glowing light: a white-gold core. Glowing darkness: a void with violet light at the edges.
+    const L = kind === 'light';
+    const base = g.createRadialGradient(S / 2, S * 0.5, S * 0.02, S / 2, S * 0.5, S * 0.62);
+    base.addColorStop(0, L ? '#ffffff' : '#000000');
+    base.addColorStop(0.55, L ? '#fff6dc' : '#05020a');
+    base.addColorStop(0.85, L ? '#ffd98a' : '#1c0836');
+    base.addColorStop(1, L ? '#f0b040' : '#5a1aa0');
+    g.fillStyle = base;
+    g.fillRect(0, 0, S, S);
+    // Currents of light (or of shadow-light) running over the face.
+    g.globalCompositeOperation = L ? 'source-over' : 'lighter';
+    g.strokeStyle = L ? 'rgba(255,200,90,0.35)' : 'rgba(150,70,255,0.45)';
+    for (let k = 0; k < 10; k++) cracks(g, r, r() * S, r() * S, r() * Math.PI * 2, 120 + r() * 120, 1.5, 2);
+    g.globalCompositeOperation = 'source-over';
+    // Features as faint lines; the eyes burn brightest.
+    g.strokeStyle = L ? 'rgba(220,160,60,0.6)' : 'rgba(140,80,230,0.6)';
+    g.lineWidth = 2.5;
+    for (const brow of [BROW_R, BROW_L]) {
+      g.beginPath();
+      brow.slice(0, 5).forEach((k, i) => (i ? g.lineTo(...P(k)) : g.moveTo(...P(k))));
+      g.stroke();
+    }
+    shape(g, LIPS);
+    g.stroke();
+    for (const [eye, e] of [[EYE_R, eyeR], [EYE_L, eyeL]] as const) {
+      g.fillStyle = L ? '#ffffff' : '#000';
+      shape(g, [...eye]);
+      g.fill();
+      g.globalCompositeOperation = 'lighter';
+      glowAt(g, e, S * 0.07, L ? 'rgba(255,255,255,1)' : 'rgba(200,150,255,0.95)', L ? 'rgba(255,220,140,0.6)' : 'rgba(110,40,220,0.6)');
+      g.globalCompositeOperation = 'source-over';
+    }
   } else if (kind === 'ghibli') {
     // Soft painted skin: warm, light, a little uneven like watercolour.
     const base = g.createRadialGradient(S / 2, S * 0.5, S * 0.05, S / 2, S * 0.5, S * 0.62);
@@ -761,6 +837,27 @@ export function bodyMaterial(kind: MaskKind): HTMLCanvasElement {
     mottle(g, r, ['#d0281c', '#5a0804', '#b81c10'], 200, [10, 50], 0.35);
     g.strokeStyle = 'rgba(230,180,60,0.5)';
     for (let k = 0; k < 6; k++) cracks(g, r, r() * S, r() * S, r() * Math.PI * 2, 100 + r() * 80, 2, 1);
+  } else if (kind === 'monk') {
+    // A saffron robe, in soft folds.
+    fill('#d9741c');
+    mottle(g, r, ['#f0902a', '#b85a10', '#e88420'], 160, [20, 70], 0.35);
+    g.lineWidth = 6;
+    for (let k = 0; k < 22; k++) {
+      const x = r() * S;
+      g.strokeStyle = k % 2 ? 'rgba(150,60,5,0.35)' : 'rgba(255,190,100,0.25)';
+      g.beginPath();
+      g.moveTo(x, 0);
+      g.quadraticCurveTo(x + (r() - 0.5) * 120, S / 2, x + (r() - 0.5) * 80, S);
+      g.stroke();
+    }
+  } else if (kind === 'light' || kind === 'dark') {
+    const L = kind === 'light';
+    fill(L ? '#fff4d8' : '#040108');
+    mottle(g, r, L ? ['#ffffff', '#ffe2a0', '#fff8ea'] : ['#12052a', '#000000', '#2a0c50'], 200, [20, 70], 0.4);
+    g.globalCompositeOperation = L ? 'source-over' : 'lighter';
+    g.strokeStyle = L ? 'rgba(255,190,80,0.35)' : 'rgba(140,60,255,0.4)';
+    for (let k = 0; k < 14; k++) cracks(g, r, r() * S, r() * S, r() * Math.PI * 2, 120 + r() * 100, 1.6, 2);
+    g.globalCompositeOperation = 'source-over';
   } else if (kind === 'ghibli') {
     // A soft, painted tunic.
     fill('#5f7fa0');

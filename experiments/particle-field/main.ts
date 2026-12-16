@@ -3098,7 +3098,7 @@ const headObs = () => settings.obstacles === 'head';
 // The silhouette with your face in it: the face open, its features as obstacles.
 const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs());
 const faceStyleShown = () => (headObs() && settings.obsHeadParts !== 'head') || (bodyFaceOn() && !figureObs());
-const FIGURE_STYLES: [Settings['obsFigure'], string][] = [['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold statue'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime']];
+const FIGURE_STYLES: [Settings['obsFigure'], string][] = [['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold statue'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 const FACE_STYLES: [Settings['obsFaceStyle'], string][] = [['drawn', 'Drawn'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['demon', 'Demon mask'], ['shonen', 'Action anime'], ['oni', 'Oni mask'], ['skin', 'Skin']];
 const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
 // Which keys can turn the camera or a tracker on or off.
@@ -4198,6 +4198,27 @@ function figureImage(colour: string) {
     return c;
   }
   if (wings) wingsAt(false);
+  if (kind === 'light' || kind === 'dark') {
+    // An aura: the silhouette, blurred wide, glowing round you.
+    const L = kind === 'light';
+    g.save();
+    g.filter = `blur(${Math.max(10, (fr?.S ?? 200) * 0.25).toFixed(0)}px)`;
+    const tint = document.createElement('canvas');
+    tint.width = body.width;
+    tint.height = body.height;
+    const tg = tint.getContext('2d')!;
+    tg.drawImage(body, 0, 0);
+    tg.globalCompositeOperation = 'source-in';
+    tg.fillStyle = L ? 'rgba(255,225,150,1)' : 'rgba(120,40,230,1)';
+    tg.fillRect(0, 0, tint.width, tint.height);
+    for (const sc of [1.06, 1.15]) {
+      g.globalAlpha = L ? 0.9 : 0.8;
+      const cxs = fr?.cx ?? w / 2, cys = fr?.cy ?? h / 2;
+      g.setTransform(sc, 0, 0, sc, cxs * (1 - sc), cys * (1 - sc));
+      g.drawImage(tint, 0, 0);
+    }
+    g.restore();
+  }
   // The body in the material, scaled to the face so it matches the mask's grain.
   const mat = bodyMaterial(kind as MaskKind);
   const pat = bg.createPattern(mat, 'repeat')!;
@@ -4211,7 +4232,8 @@ function figureImage(colour: string) {
   rim.width = body.width;
   rim.height = body.height;
   const rg = rim.getContext('2d')!;
-  rg.fillStyle = '#000';
+  // Shadowed edges; light and darkness glow at their edges instead.
+  rg.fillStyle = kind === 'light' ? '#ffc860' : kind === 'dark' ? '#9a40ff' : '#000';
   rg.fillRect(0, 0, rim.width, rim.height);
   rg.globalCompositeOperation = 'destination-out';
   rg.drawImage(body, 0, 0);
@@ -4346,7 +4368,7 @@ const hash = (k: number) => {
   const v = Math.sin(k * 127.1 + 311.7) * 43758.5453;
   return v - Math.floor(v);
 };
-function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle' | 'god' | 'oni' | 'ghibli', layer: 'back' | 'front', at: (q: number, skull: boolean) => [number, number], cx: number, cy: number, ux: number, uy: number, S: number) {
+function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle' | 'god' | 'oni' | 'ghibli' | 'light' | 'dark', layer: 'back' | 'front', at: (q: number, skull: boolean) => [number, number], cx: number, cy: number, ux: number, uy: number, S: number) {
   const rx = -uy, ry = ux;
   const L = ([ox, oy]: [number, number], x: number, y: number): [number, number] => [ox + (rx * x + ux * y) * S, oy + (ry * x + uy * y) * S];
   const grid = obGridPass;
@@ -4400,6 +4422,18 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
         g.stroke();
       }
     }
+  }
+  if ((kind === 'light' || kind === 'dark') && layer === 'back' && !grid) {
+    // A glow round the head (light only; it isn't part of the obstacle).
+    const L = kind === 'light';
+    const gr = g.createRadialGradient(cx, cy, S * 0.35, cx, cy, S * 0.95);
+    gr.addColorStop(0, L ? 'rgba(255,235,170,0.9)' : 'rgba(110,40,220,0.85)');
+    gr.addColorStop(0.5, L ? 'rgba(255,210,120,0.35)' : 'rgba(60,10,140,0.35)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.beginPath();
+    g.arc(cx, cy, S * 0.95, 0, Math.PI * 2);
+    g.fill();
   }
   if (kind === 'oni' && layer === 'front') {
     // Two horns from the brow, gold, curving up.
@@ -4652,7 +4686,7 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
         g.lineTo(...at(c, false));
         g.closePath();
       };
-      const extras = skin === 'lion' || skin === 'bull' || skin === 'eagle' || skin === 'god' || skin === 'oni' || skin === 'ghibli';
+      const extras = skin === 'lion' || skin === 'bull' || skin === 'eagle' || skin === 'god' || skin === 'oni' || skin === 'ghibli' || skin === 'light' || skin === 'dark';
       if (extras) headExtras(g, skin, 'back', at, cx, cy, ux, uy, len * grow);
       if (obGridPass || skin === 'flat' || skin === 'shaded' || (skin === 'camera' && !cam.ready)) {
         // The distance grid only needs the shape; Flat is one colour, Shaded
@@ -4694,7 +4728,7 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
         // your face, then shaded so it takes the face's shape.
         const img = faceMask(skin);
         // Painted, flat-lit styles take less shading.
-        const shadeK = skin === 'ghibli' ? 0.3 : 0.65;
+        const shadeK = skin === 'ghibli' || skin === 'light' ? 0.3 : 0.65;
         const W = img.width;
         for (let t = 0; t < tris.length; t += 3) {
           const a = tris[t], b2 = tris[t + 1], c = tris[t + 2];
@@ -12938,7 +12972,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsFigure', label: 'Style', options: FIGURE_STYLES, show: figureObs },
   { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features'], ['both', 'Head and face']], show: headObs },
   { kind: 'select', key: 'obsFaceStyle', label: 'Face style', options: FACE_STYLES, show: faceStyleShown },
-  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['god', 'Greek god'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
+  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['god', 'Greek god'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: headObs },
   { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => headObs() || bodyFaceOn() },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
