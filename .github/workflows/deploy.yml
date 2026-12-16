@@ -36,7 +36,13 @@ jobs:
           for pr in $(gh pr list --repo "$GITHUB_REPOSITORY" --state open --json number,isCrossRepository --jq '.[] | select(.isCrossRepository | not) | .number'); do
             git fetch -q origin "pull/$pr/head:pr-$pr"
             git worktree add -q "$RUNNER_TEMP/pr-$pr" "pr-$pr"
-            ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/pr-$pr/node_modules"
+            # A pull request that adds or changes packages needs its own install;
+            # otherwise main's packages are shared to save time.
+            if cmp -s package-lock.json "$RUNNER_TEMP/pr-$pr/package-lock.json"; then
+              ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/pr-$pr/node_modules"
+            else
+              (cd "$RUNNER_TEMP/pr-$pr" && npm ci --no-audit --no-fund)
+            fi
             (cd "$RUNNER_TEMP/pr-$pr" && npx vite build --outDir "$GITHUB_WORKSPACE/dist/preview/pr-$pr" --emptyOutDir) \
               || echo "::warning::The preview for pull request #$pr did not build"
           done
