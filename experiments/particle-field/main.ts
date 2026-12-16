@@ -963,6 +963,8 @@ function drawObstacles(fade: number, light: boolean) {
     }
   }
   if (figFx() === 'contour') drawContours(light);
+  if (figFx() === 'shadow') drawLamp(light);
+  if (figFx() === 'gaze') drawBeam(light);
   ctx.restore();
 }
 // Styled obstacles (Look: solid, outline, glow; white, scene colours or dark),
@@ -1696,9 +1698,16 @@ function step(dt: number) {
   const ob = obstacleField();
   // You, styled's effects: through you (Revealed by flow, Dissolve), or rings round you.
   const fxNow = figFx();
-  const obPass = fxNow === 'reveal' || fxNow === 'dissolve';
-  const dsOn = fxNow === 'dissolve';
+  const dsOn = fxNow === 'dissolve' || (fxNow === 'freeze' && (frozen || dsKick > 0));
+  const obPass = fxNow === 'reveal' || dsOn;
   const ctOn = fxNow === 'contour';
+  const gvOn = fxNow === 'gravity';
+  const gvReach = Math.min(w, h) * 0.45;
+  const gvPull = 0.35 * (1 + (headBlend[0]?.jawOpen ?? 0) * 3);
+  const wkOn = fxNow === 'wake' && !!ob;
+  const shOn = fxNow === 'shadow' && !!rvShades;
+  const fxF = fxForces(fxNow);
+  if (wkOn) wakeUpdate(ob!, dt);
   // Dissolve fills you to your deepest point, gathering particles from round you.
   const dsDepth = dsOn && ob ? obDeepest(ob) * 0.95 : 0;
   const dsReach = Math.min(w, h) * 0.3;
@@ -2230,7 +2239,7 @@ function step(dt: number) {
           }
           // Inside you they slow, so they gather and show you.
           if (d < 0 && !(dsOn && dsKick > 0)) {
-            const k = Math.pow(dsOn ? 1 - 0.2 * dsForm : 0.93, dt);
+            const k = Math.pow(dsOn ? 1 - (frozen ? 0.4 : 0.2) * dsForm : 0.93, dt);
             vx[i] *= k;
             vy[i] *= k;
           }
@@ -2267,6 +2276,38 @@ function step(dt: number) {
         }
       }
     }
+    if ((gvOn || wkOn) && ob) {
+      const gx = (px[i] / OB_CELL) | 0;
+      const gy = (py[i] / OB_CELL) | 0;
+      if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
+        const c = gy * ob.W + gx;
+        if (wkOn) {
+          // Wake trails: the current you left behind.
+          vx[i] += wkX[c] * 0.12 * dt;
+          vy[i] += wkY[c] * 0.12 * dt;
+        } else {
+          const d = ob.sd[c];
+          if (d > 0 && d < gvReach) {
+            // Gravity well: drawn in, and round, so they orbit and settle on you.
+            const f = 1 - d / gvReach;
+            const p = gvPull * f * f * dt;
+            const nx = ob.nx[c], ny = ob.ny[c];
+            vx[i] += (-nx - ny * 0.7) * p;
+            vy[i] += (-ny + nx * 0.7) * p;
+          }
+        }
+      }
+    }
+    if (shOn) {
+      // Shadow puppets: in your shadow, slow (and dark, in shadeIndex).
+      const gx = (px[i] / RV) | 0, gy = (py[i] / RV) | 0;
+      if (gx >= 0 && gy >= 0 && gx < rvW && gy < rvH && rvGrid[gy * rvW + gx] >= 0) {
+        const k = Math.pow(0.9, dt);
+        vx[i] *= k;
+        vy[i] *= k;
+      }
+    }
+    if (fxF) fxF(i, dt, ob);
     if (ctOn && ob) {
       // Contour field: each ring rippling out pushes the particles it passes.
       const gx = (px[i] / OB_CELL) | 0;
@@ -3156,7 +3197,7 @@ const macro = { speed: 1, flow: 1, flowMin: 0, jitter: 1, jitterAdd: 0, friction
 let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
-const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || figFx() === 'emit' || linkNeed.face;
+const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze'].includes(figFx()) || linkNeed.face;
 const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands;
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
 const bodyObs = () => settings.obstacles === 'body' || settings.obstacles === 'figure';
@@ -3167,13 +3208,13 @@ const headObs = () => settings.obstacles === 'head';
 const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs());
 const faceStyleShown = () => (headObs() && settings.obsHeadParts !== 'head') || (bodyFaceOn() && !figureObs());
 const FIGURE_STYLES: [Settings['obsFigure'], string][] = [['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold statue'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
-const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters']];
+const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails'], ['shadow', 'Shadow puppets'], ['voice', 'Voice shaping'], ['gaze', 'Gaze beam'], ['bridge', 'Two people'], ['freeze', 'Freeze frame'], ['breath', 'Breathing']];
 // You, styled's effect, when it's on.
 const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.obsFigureFx : 'none');
 // Whether there's a you to play with: a cut-out, or a tracked face for the head.
 const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 // Revealed by flow and Dissolve: you are drawn only by the particles.
-const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve';
+const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
 const FACE_STYLES: [Settings['obsFaceStyle'], string][] = [['drawn', 'Drawn'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['demon', 'Demon mask'], ['shonen', 'Action anime'], ['oni', 'Oni mask'], ['skin', 'Skin']];
 const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyObs() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose);
 // Which keys can turn the camera or a tracker on or off.
@@ -4390,12 +4431,16 @@ let rvKey = '';
 let rvAt = 0;
 const rvCanvas = document.createElement('canvas');
 function revealTick(now: number) {
-  const on = revealOn() && fxHasYou() && cam.ready && cam.on;
+  const shadow = figFx() === 'shadow';
+  const on = (revealOn() || shadow) && fxHasYou() && cam.ready && cam.on;
   if (!on) {
     if (rvShades) (rvShades = null), (rvKey = ''), buildShades();
     return;
   }
+  // Freeze frame keeps the picture it set in.
+  if (frozen && rvShades && rvKey) return;
   if (now - rvAt < 120) return;
+  if (shadow) return shadowTick(now);
   const live = (figureObs() && settings.obsFigure === 'camera') || (!figureObs() && settings.obsFaceSkin === 'camera');
   const key = [settings.obstacles, bodyFrame, headFrame, settings.obsFigure, settings.obsFaceStyle, settings.obsFaceSkin, settings.obsColour, w, h, live ? Math.floor(now / 150) : 0].join('|');
   if (key === rvKey) return;
@@ -4466,8 +4511,11 @@ let dsPrev: Float32Array | null = null;
 let dsBodyFrame = -1;
 let dsBodyMove = 0;
 let dsHead = { x: 0, y: 0, at: 0 };
+let frozen = false;
+let stillSince = 0;
 function dissolveTick(now: number, dt: number) {
-  if (figFx() !== 'dissolve') return (dsKick = 0), (dsForm = 1), void 0;
+  const fx = figFx();
+  if (fx !== 'dissolve' && fx !== 'freeze') return (dsKick = 0), (dsForm = 1), (frozen = false), void 0;
   // Body: the share of the cut-out that changed since the last one.
   const m = cam.body;
   if (m && bodyFrame !== dsBodyFrame) {
@@ -4495,6 +4543,25 @@ function dissolveTick(now: number, dt: number) {
     jaw = headBlend[0]?.jawOpen ?? 0;
   }
   const e = Math.max(dsBodyMove / 0.14, headSpd / 2.2, jaw / 0.5);
+  if (fx === 'freeze') {
+    // Freeze frame: still for two seconds sets you in particles; a move shatters it.
+    if (dsKick > 0 && now > dsKickEnd) dsKick = 0;
+    if (frozen) {
+      if (e > 1) {
+        frozen = false;
+        dsKick = 0.9;
+        dsKickEnd = now + 260;
+        dsForm = 0;
+        stillSince = now;
+      } else dsForm = Math.min(1, dsForm + dt * 1.5);
+    } else if (e > 0.35 || !stillSince) stillSince = now;
+    else if (now - stillSince > 2000 && dsKick === 0) {
+      frozen = true;
+      dsForm = 0;
+      rvKey = '';
+    }
+    return;
+  }
   if (e > 1 && dsKick === 0 && dsForm > 0.35) {
     dsKick = 0.9;
     dsKickEnd = now + 260;
@@ -4540,6 +4607,32 @@ function obDeepest(f: ObField) {
   for (let k = 0; k < f.sd.length; k++) if (f.sd[k] < lo) lo = f.sd[k];
   deepOf = { f, v: -lo };
   return -lo;
+}
+
+// Wake trails: where your outline moves, the field nearby is pushed the way
+// you went, and that current lingers and fades over a few seconds.
+let wkX = new Float32Array(0);
+let wkY = new Float32Array(0);
+let wkPrev: ObField | null = null;
+function wakeUpdate(f: ObField, dt: number) {
+  const N = f.W * f.H;
+  if (wkX.length !== N) (wkX = new Float32Array(N)), (wkY = new Float32Array(N)), (wkPrev = null);
+  const k = Math.pow(0.994, dt);
+  for (let q = 0; q < N; q++) (wkX[q] *= k), (wkY[q] *= k);
+  const prev = wkPrev;
+  if (prev === f) return;
+  wkPrev = f;
+  if (!prev || prev.sd.length !== N) return;
+  for (let q = 0; q < N; q++) {
+    const d = f.sd[q];
+    if (d <= 0 || d > 120) continue;
+    // Closer than before: you came this way (push on); further: you left (drawn after you).
+    const moved = Math.max(-40, Math.min(40, prev.sd[q] - d));
+    if (Math.abs(moved) < 1) continue;
+    const a = moved * 0.12 * (1 - d / 120);
+    wkX[q] = Math.max(-8, Math.min(8, wkX[q] + f.nx[q] * a));
+    wkY[q] = Math.max(-8, Math.min(8, wkY[q] + f.ny[q] * a));
+  }
 }
 
 // Contour field: rings rippling out from your outline, faster with the music.
@@ -4591,14 +4684,7 @@ const blinkWas = [false, false];
 function emitTick(dt: number) {
   const p = headPts[0];
   if (figFx() !== 'emit' || !p || n < 50) return;
-  if (ghost.length < cap) {
-    const g2 = new Float32Array(cap);
-    g2.set(ghost.subarray(0, Math.min(ghost.length, cap)));
-    ghost = g2;
-    const h2 = new Float32Array(cap);
-    h2.set(hot.subarray(0, Math.min(hot.length, cap)));
-    hot = h2;
-  }
+  ensureFxArrays();
   const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
   const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
   const upx = (X(10) - X(152)) / S, upy = (Y(10) - Y(152)) / S;
@@ -4650,6 +4736,243 @@ function emitTick(dt: number) {
   });
 }
 
+// Shadow puppets: a lamp low in the corner; your shadow is you, scaled away
+// from it, on a coarse grid. Particles in it take the dark shade.
+const lampAt = () => [w * 0.06, h * 1.02] as const;
+const shCanvas = document.createElement('canvas');
+const SHADOW_SHADES: Rgb[] = Array.from({ length: 32 }, () => [22, 18, 30] as Rgb);
+function shadowTick(now: number) {
+  const key = ['shadow', settings.obstacles, bodyFrame, headFrame, w, h].join('|');
+  if (key === rvKey) return;
+  rvKey = key;
+  rvAt = now;
+  rvW = Math.max(1, Math.ceil(w / RV));
+  rvH = Math.max(1, Math.ceil(h / RV));
+  shCanvas.width = rvW;
+  shCanvas.height = rvH;
+  const g = shCanvas.getContext('2d', { willReadFrequently: true })!;
+  const look = lookImage();
+  const [lx, ly] = lampAt();
+  for (let q = 0; q <= 14; q++) {
+    const sc = 1 + (q / 14) * 2.6;
+    g.setTransform(sc / RV, 0, 0, sc / RV, (lx * (1 - sc)) / RV, (ly * (1 - sc)) / RV);
+    g.drawImage(look, 0, 0, w, h);
+  }
+  const d = g.getImageData(0, 0, rvW, rvH).data;
+  const N = rvW * rvH;
+  if (rvGrid.length !== N) rvGrid = new Int8Array(N);
+  for (let k = 0; k < N; k++) rvGrid[k] = d[k * 4 + 3] > 100 ? 0 : -1;
+  if (!rvShades || rvShades !== SHADOW_SHADES) {
+    rvShades = SHADOW_SHADES;
+    buildShades();
+  }
+}
+function drawLamp(light: boolean) {
+  const [lx, ly] = lampAt();
+  const R = Math.hypot(w, h) * 0.6;
+  const gr = ctx.createRadialGradient(lx, ly, 0, lx, ly, R);
+  gr.addColorStop(0, light ? 'rgba(255,200,120,0.10)' : 'rgba(255,190,110,0.07)');
+  gr.addColorStop(1, 'rgba(255,190,110,0)');
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  ctx.fillStyle = gr;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+// Voice shaping, Gaze beam, Two people and Breathing: forces worked out once
+// a frame from the face (or faces, or shoulders), applied to each particle.
+let warmK = 0; // smile: how far the colours lean warm
+let warmShown = 0;
+let beam: { x: number; y: number; dx: number; dy: number; k: number; S: number } | null = null;
+let breathB = 0;
+function ensureFxArrays() {
+  if (ghost.length >= cap) return;
+  const g2 = new Float32Array(cap);
+  g2.set(ghost.subarray(0, Math.min(ghost.length, cap)));
+  ghost = g2;
+  const h2 = new Float32Array(cap);
+  h2.set(hot.subarray(0, Math.min(hot.length, cap)));
+  hot = h2;
+}
+function fxForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: ObField | null) => void) | null {
+  const p = headPts[0];
+  if (fx === 'voice' && p) {
+    const bl = headBlend[0] ?? {};
+    const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+    const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+    const mx = (X(13) + X(14)) / 2, my = (Y(13) + Y(14)) / 2;
+    const ooo = Math.max(bl.mouthFunnel ?? 0, bl.mouthPucker ?? 0);
+    const aaa = Math.max(0, (bl.jawOpen ?? 0) - ooo * 0.5);
+    const R = S * 2.6;
+    if (ooo < 0.08 && aaa < 0.08) return null;
+    return (i, dt) => {
+      const dx = px[i] - mx, dy = py[i] - my;
+      const dd = Math.hypot(dx, dy);
+      if (dd > R || dd < 1) return;
+      const f = 1 - dd / R;
+      // "Ooo": round and round in front of you. "Aaa": fanned out wide.
+      const sw = ooo * 1.4 * f * dt;
+      const fan = aaa * 1.1 * f * f * dt;
+      vx[i] += (-dy / dd) * sw + (dx / dd) * fan;
+      vy[i] += (dx / dd) * sw + (dy / dd) * fan;
+    };
+  }
+  if (fx === 'gaze' && beam && beam.k > 0.05) {
+    ensureFxArrays();
+    const b = beam;
+    const L = Math.hypot(w, h);
+    return (i, dt) => {
+      const rx = px[i] - b.x, ry = py[i] - b.y;
+      const along = rx * b.dx + ry * b.dy;
+      if (along < b.S * 0.3 || along > L) return;
+      const off = Math.abs(rx * b.dy - ry * b.dx);
+      const width = b.S * 0.22 + along * 0.08;
+      if (off > width) return;
+      // In the beam: lit, and carried along it.
+      const f = (1 - off / width) * b.k;
+      hot[i] = Math.max(hot[i], HOT * 0.55 * f);
+      vx[i] += b.dx * f * 0.5 * dt;
+      vy[i] += b.dy * f * 0.5 * dt;
+    };
+  }
+  if (fx === 'bridge' && headPts.length >= 2) {
+    ensureFxArrays();
+    const A = headPts[0], B = headPts[1];
+    const ax = A[A.length - 2], ay = A[A.length - 1], bx = B[B.length - 2], by = B[B.length - 1];
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const ux = (bx - ax) / len, uy = (by - ay) / len;
+    const reach = Math.min(w, h) * 0.3;
+    // Closer together, a tighter and stronger stream.
+    const k = Math.max(0.4, Math.min(2.2, (Math.min(w, h) * 0.5) / len));
+    return (i, dt) => {
+      const rx = px[i] - ax, ry = py[i] - ay;
+      const along = rx * ux + ry * uy;
+      if (along < 0 || along > len) return;
+      const off = rx * -uy + ry * ux;
+      if (Math.abs(off) > reach) return;
+      const f = (1 - Math.abs(off) / reach) * k;
+      if (Math.abs(off) < reach * 0.35) hot[i] = Math.max(hot[i], HOT * 0.4);
+      const dir = i & 1 ? 1 : -1; // half each way, so it runs both ways
+      vx[i] += (ux * dir * 0.6 + uy * off * 0.008 * k) * f * dt;
+      vy[i] += (uy * dir * 0.6 - ux * off * 0.008 * k) * f * dt;
+    };
+  }
+  if (fx === 'breath') {
+    const b = breathB;
+    if (Math.abs(b) < 0.02) return null;
+    const R = Math.min(w, h) * 0.7;
+    return (i, dt, ob) => {
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      const c = gy * ob.W + gx;
+      const d = ob.sd[c];
+      if (d <= 0 || d > R) return;
+      // In as you breathe in (shoulders up), out as you breathe out.
+      const f = -b * 0.45 * (1 - d / R) * dt;
+      vx[i] += ob.nx[c] * f;
+      vy[i] += ob.ny[c] * f;
+    };
+  }
+  return null;
+}
+// The beam's origin and direction: from between the eyes, where the head
+// points (its turn from the nose's sideways shift, its tilt up or down too).
+function gazeTick() {
+  const p = headPts[0];
+  if (figFx() !== 'gaze' || !p) return void (beam = null);
+  const bl = headBlend[0] ?? {};
+  const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+  const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+  const upx = (X(10) - X(152)) / S, upy = (Y(10) - Y(152)) / S;
+  // Turn and tilt from the tracker's depths: the farther cheek is the side
+  // you turned from; a farther forehead means you look up.
+  const f = cam.faces[0];
+  const RW = Math.hypot(X(454) - X(234), Y(454) - Y(234)) || 1;
+  const rx = (X(454) - X(234)) / RW, ry = (Y(454) - Y(234)) / RW;
+  let yaw = 0, pitch = 0;
+  if (f && f.z.length > 454) {
+    const fw = Math.hypot(f.x[454] - f.x[234], f.y[454] - f.y[234]) || 0.1;
+    yaw = ((f.z[234] - f.z[454]) / fw) * 2.2;
+    pitch = ((f.z[10] - f.z[152]) / fw) * 2.2 + ((bl.eyeLookUpLeft ?? 0) - (bl.eyeLookDownLeft ?? 0)) * 0.3;
+  }
+  let dx = rx * yaw + upx * pitch, dy = ry * yaw + upy * pitch;
+  const m = Math.hypot(dx, dy);
+  // Looking straight at the camera: a short glow ahead, mostly downward-out.
+  if (m < 0.12) (dx = -upx * 0.12), (dy = -upy * 0.12);
+  const l = Math.hypot(dx, dy);
+  const blink = Math.min(bl.eyeBlinkLeft ?? 0, bl.eyeBlinkRight ?? 0);
+  const k = Math.min(1, 0.35 + m * 2) * (blink > 0.45 ? 0 : 1);
+  beam = { x: X(168), y: Y(168), dx: dx / l, dy: dy / l, k: beam ? beam.k + (k - beam.k) * 0.4 : k, S };
+}
+function drawBeam(light: boolean) {
+  const b = beam;
+  if (!b || b.k < 0.05) return;
+  const L = Math.hypot(w, h);
+  const ex = b.x + b.dx * L, ey = b.y + b.dy * L;
+  const px0 = -b.dy, py0 = b.dx;
+  const w0 = b.S * 0.22, w1 = b.S * 0.22 + L * 0.08;
+  const gr = ctx.createLinearGradient(b.x, b.y, ex, ey);
+  gr.addColorStop(0, `rgba(255,240,200,${(0.16 * b.k).toFixed(3)})`);
+  gr.addColorStop(1, 'rgba(255,240,200,0)');
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  ctx.fillStyle = gr;
+  ctx.beginPath();
+  ctx.moveTo(b.x + px0 * w0, b.y + py0 * w0);
+  ctx.lineTo(ex + px0 * w1, ey + py0 * w1);
+  ctx.lineTo(ex - px0 * w1, ey - py0 * w1);
+  ctx.lineTo(b.x - px0 * w0, b.y - py0 * w0);
+  ctx.fill();
+  ctx.restore();
+}
+// Voice shaping's smile: the colours lean warm.
+function smileTick() {
+  const bl = headBlend[0];
+  const want = figFx() === 'voice' && bl ? Math.min(1, Math.max(0, ((bl.mouthSmileLeft ?? 0) + (bl.mouthSmileRight ?? 0)) / 2 - 0.1) * 1.6) : 0;
+  warmK += (want - warmK) * 0.2;
+  if (Math.abs(warmK - warmShown) > 0.04 || (warmK < 0.01 && warmShown > 0)) {
+    warmShown = warmK < 0.01 ? 0 : warmK;
+    buildShades();
+  }
+}
+// Breathing: the tops of your shoulders in the cut-out, against their slow
+// average; a gentle slow breath when that's too still to read.
+let brAvg = -1;
+let brDev = 0;
+let brFrame = -1;
+let brSig = 0;
+function breathTick(now: number) {
+  const m = cam.body;
+  if (figFx() !== 'breath' || !m) return void (breathB = 0);
+  if (bodyFrame !== brFrame) {
+    brFrame = bodyFrame;
+    let x0 = m.w, x1 = -1;
+    for (let x = 0; x < m.w; x += 2) for (let y = 0; y < m.h; y += 2) if (m.data[y * m.w + x] > 0.5) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); break; }
+    if (x1 > x0) {
+      let sum = 0, cnt = 0;
+      const bw = x1 - x0;
+      for (const [a, b] of [[0.12, 0.3], [0.7, 0.88]])
+        for (let x = Math.round(x0 + bw * a); x < x0 + bw * b; x++)
+          for (let y = 0; y < m.h; y++) if (m.data[y * m.w + x] > 0.5) { sum += y; cnt++; break; }
+      if (cnt) {
+        const top = (sum / cnt) * (camMap.sc * cam.height) / m.h;
+        if (brAvg < 0) brAvg = top;
+        brAvg += (top - brAvg) * 0.03;
+        const dev = brAvg - top;
+        brDev += (Math.abs(dev) - brDev) * 0.05;
+        brSig = dev / Math.max(1.5, brDev * 1.6);
+      }
+    }
+  }
+  const slow = Math.sin((now / 5000) * Math.PI * 2);
+  const live = Math.min(1, brDev / 2);
+  breathB = Math.max(-1.5, Math.min(1.5, brSig * live + slow * (1 - live)));
+}
+
 let figFxAt = 0;
 function figureFxTick(now: number) {
   const dt = figFxAt ? Math.min(0.1, (now - figFxAt) / 1000) : 0;
@@ -4659,6 +4982,9 @@ function figureFxTick(now: number) {
   echoTick(now);
   if (figFx() === 'contour') ctPhase += dt * (reacting() ? 0.4 + audio.levels.level * 2.2 : 0.8);
   emitTick(dt * 60);
+  gazeTick();
+  smileTick();
+  breathTick(now);
 }
 
 // The silhouette (or the whole head) with the face cut out of it and the
@@ -5972,7 +6298,7 @@ function cameraTick(now: number) {
   if (!handsTracked()) cam.hands = [];
   if (!poseTracked()) cam.poses = [];
   updateCamMap();
-  if (headObs() || bodyFaceOn() || figFx() === 'emit') headTick(now);
+  if (headObs() || bodyFaceOn() || ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze'].includes(figFx())) headTick(now);
   else if (headPts.length) (headPts = []), headFrame++;
   if (isCam() && faceMode()) faceHomes();
   if (isCam() && skelMode()) skelHomes();
@@ -7802,6 +8128,12 @@ function buildShades() {
 // Revealed by flow: the scene's shades in the lower half (every other one),
 // your colours in the upper half.
 function revealMix() {
+  // Voice shaping's smile: every shade leans toward a warm orange.
+  if (warmShown > 0) {
+    const k = warmShown * 0.45;
+    shadeRgb = shadeRgb.map(([r, g, b]) => [r + (255 - r) * k, g + (150 - g) * k, b + (60 - b) * k] as Rgb);
+    shades = shadeRgb.map(([r, g, b]) => `rgb(${r.toFixed(0)} ${g.toFixed(0)} ${b.toFixed(0)})`);
+  }
   if (!rvShades) return;
   const half: Rgb[] = [];
   for (let k = 0; k < SHADES; k += 2) half.push(shadeRgb[k]);
