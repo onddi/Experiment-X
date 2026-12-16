@@ -24,6 +24,8 @@ import { GROOVE_CREDIT, closestGroove, dressFor, grooveById, grooveStyles, groov
 import type { SoundStudio, StudioMode, StudioTab } from './soundview.ts';
 import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLES, cycleLabel, type Anim, type Wave as AWave, type Ease } from './animate.ts';
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
+import { FACE_TRIS, FACE_UV } from './facemesh.ts';
+import { faceMask } from './facemasks.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
 
@@ -642,6 +644,8 @@ let obField: ObField | null = null;
 let obKey = '';
 // Bumped when a web font arrives, so the walls and their look are drawn again in it.
 let obFontGen = 0;
+// True while the obstacles are drawn into the distance grid, which only needs their shape.
+let obGridPass = false;
 
 function obCircleList(): { x: number; y: number }[] {
   return settings.obsCircles
@@ -811,7 +815,9 @@ function obstacleField(): ObField | null {
   const g = c.getContext('2d', { willReadFrequently: true })!;
   g.scale(1 / OB_CELL, 1 / OB_CELL);
   g.fillStyle = '#fff';
+  obGridPass = true;
   traceObstacles(g);
+  obGridPass = false;
   const data = g.getImageData(0, 0, W, H).data;
   const N = W * H;
   const inside = new Uint8Array(N);
@@ -4209,22 +4215,6 @@ function headTick(now: number) {
   if (next.length !== headPts.length || moved > 0.75) headFrame++;
   headPts = next;
 }
-// The mesh's triangles (three landmarks each), found once from its edges.
-let meshTriCache: { from: unknown; tris: Uint16Array } = { from: null, tris: new Uint16Array(0) };
-function meshTris(): Uint16Array {
-  if (meshTriCache.from === cam.mesh) return meshTriCache.tris;
-  const nb = new Map<number, Set<number>>();
-  const link = (a: number, b: number) => (nb.get(a) ?? nb.set(a, new Set()).get(a)!).add(b);
-  for (const { start, end } of cam.mesh) link(start, end), link(end, start);
-  const out: number[] = [];
-  for (const [a, as] of nb)
-    for (const b of as) {
-      if (b <= a) continue;
-      for (const c of nb.get(b)!) if (c > b && as.has(c)) out.push(a, b, c);
-    }
-  meshTriCache = { from: cam.mesh, tris: Uint16Array.from(out) };
-  return meshTriCache.tris;
-}
 // One face as obstacle shapes, in the colour g is set to.
 function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' | 'features' | 'face', grow: number, blend?: Record<string, number>, slot = 0) {
   // Up the face: chin (152) to the top of the forehead (10).
@@ -4275,15 +4265,47 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
     const N = Math.min(p.length >> 1, 478);
     if (style === 'skin') {
       // The whole face as filled triangles of the tracker's mesh.
-      const tris = meshTris();
+      const tris = FACE_TRIS;
       const skin = settings.obsFaceSkin;
       const f = cam.faces[slot];
-      if (skin === 'camera' && cam.ready) {
+      // How lit a triangle is (0..1): facing the camera, and a little from above.
+      const litOf = (a: number, b2: number, c: number) => {
+        if (!f || f.z.length <= c) return 1;
+        const x1 = f.x[b2] - f.x[a], y1 = f.y[b2] - f.y[a], z1 = f.z[b2] - f.z[a];
+        const x2 = f.x[c] - f.x[a], y2 = f.y[c] - f.y[a], z2 = f.z[c] - f.z[a];
+        const nx = y1 * z2 - z1 * y2, ny = z1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        return Math.min(1, Math.abs(nz / nl) * 0.8 + Math.max(0, -ny / nl) * 0.25);
+      };
+      const tri = (a: number, b2: number, c: number) => {
+        g.beginPath();
+        g.moveTo(...at(a, false));
+        g.lineTo(...at(b2, false));
+        g.lineTo(...at(c, false));
+        g.closePath();
+      };
+      if (obGridPass || skin === 'flat' || skin === 'shaded' || (skin === 'camera' && !cam.ready)) {
+        // The distance grid only needs the shape; Flat is one colour, Shaded
+        // each triangle lit by how much it faces the camera.
+        const base = g.globalAlpha;
+        g.lineWidth = 0.75;
+        for (let t = 0; t < tris.length; t += 3) {
+          const a = tris[t], b2 = tris[t + 1], c = tris[t + 2];
+          if (!obGridPass && skin === 'shaded') {
+            const lit = litOf(a, b2, c);
+            g.globalAlpha = base * (0.5 + 0.5 * lit * lit);
+          }
+          tri(a, b2, c);
+          g.fill();
+          // A hairline of the same colour closes the seams between triangles.
+          if (obGridPass || skin !== 'shaded') g.stroke();
+        }
+        g.globalAlpha = base;
+      } else if (skin === 'camera') {
         // Your own face from the camera, inside the mesh (grown with Head size).
         g.save();
         g.beginPath();
         for (let t = 0; t < tris.length; t += 3) {
-          if (tris[t + 2] >= N) continue;
           g.moveTo(...at(tris[t], false));
           g.lineTo(...at(tris[t + 1], false));
           g.lineTo(...at(tris[t + 2], false));
@@ -4298,33 +4320,52 @@ function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' |
         g.drawImage(cam.video, 0, 0);
         g.restore();
       } else {
-        // Flat: one colour. Shaded: each triangle lit by how much it faces the camera.
-        const base = g.globalAlpha;
+        // A painted mask, each triangle of it warped onto its triangle of
+        // your face, then shaded so it takes the face's shape.
+        const img = faceMask(skin);
+        const W = img.width;
         for (let t = 0; t < tris.length; t += 3) {
           const a = tris[t], b2 = tris[t + 1], c = tris[t + 2];
-          if (c >= N) continue;
-          if (skin === 'shaded' && f && f.z.length > c) {
-            const x1 = f.x[b2] - f.x[a], y1 = f.y[b2] - f.y[a], z1 = f.z[b2] - f.z[a];
-            const x2 = f.x[c] - f.x[a], y2 = f.y[c] - f.y[a], z2 = f.z[c] - f.z[a];
-            const nx = y1 * z2 - z1 * y2, ny = z1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2;
-            const nl = Math.hypot(nx, ny, nz) || 1;
-            // Lit from the front and a little above.
-            const lit = Math.abs(nz / nl) * 0.8 + Math.max(0, -ny / nl) * 0.2;
-            g.globalAlpha = base * (0.5 + 0.5 * lit * lit);
-          }
+          let [x0, y0] = at(a, false), [x1, y1] = at(b2, false), [x2, y2] = at(c, false);
+          const u0 = FACE_UV[a * 2] * W, v0 = FACE_UV[a * 2 + 1] * W;
+          const u1 = FACE_UV[b2 * 2] * W, v1 = FACE_UV[b2 * 2 + 1] * W;
+          const u2 = FACE_UV[c * 2] * W, v2 = FACE_UV[c * 2 + 1] * W;
+          const d = u0 * (v1 - v2) + u1 * (v2 - v0) + u2 * (v0 - v1);
+          if (!d) continue;
+          // The affine map from the texture's triangle to the face's.
+          const ma = (x0 * (v1 - v2) + x1 * (v2 - v0) + x2 * (v0 - v1)) / d;
+          const mb = (y0 * (v1 - v2) + y1 * (v2 - v0) + y2 * (v0 - v1)) / d;
+          const mc = (x0 * (u2 - u1) + x1 * (u0 - u2) + x2 * (u1 - u0)) / d;
+          const md = (y0 * (u2 - u1) + y1 * (u0 - u2) + y2 * (u1 - u0)) / d;
+          const me = (x0 * (u1 * v2 - u2 * v1) + x1 * (u2 * v0 - u0 * v2) + x2 * (u0 * v1 - u1 * v0)) / d;
+          const mf = (y0 * (u1 * v2 - u2 * v1) + y1 * (u2 * v0 - u0 * v2) + y2 * (u0 * v1 - u1 * v0)) / d;
+          // Clip a hair outside the triangle, so no seams show between them.
+          const gx = (x0 + x1 + x2) / 3, gy = (y0 + y1 + y2) / 3;
+          const grow1 = (x: number, y: number): [number, number] => {
+            const l = Math.hypot(x - gx, y - gy) || 1;
+            return [x + ((x - gx) / l) * 0.6, y + ((y - gy) / l) * 0.6];
+          };
+          [x0, y0] = grow1(x0, y0);
+          [x1, y1] = grow1(x1, y1);
+          [x2, y2] = grow1(x2, y2);
+          g.save();
           g.beginPath();
-          g.moveTo(...at(a, false));
-          g.lineTo(...at(b2, false));
-          g.lineTo(...at(c, false));
+          g.moveTo(x0, y0);
+          g.lineTo(x1, y1);
+          g.lineTo(x2, y2);
           g.closePath();
-          g.fill();
-          // A hairline of the same colour closes the seams between triangles.
-          if (skin !== 'shaded') {
-            g.lineWidth = 0.75;
-            g.stroke();
+          g.clip();
+          g.save();
+          g.transform(ma, mb, mc, md, me, mf);
+          g.drawImage(img, 0, 0);
+          g.restore();
+          const shade = 1 - litOf(a, b2, c);
+          if (shade > 0.02) {
+            g.fillStyle = `rgba(0,0,0,${(shade * 0.65).toFixed(3)})`;
+            g.fill();
           }
+          g.restore();
         }
-        g.globalAlpha = base;
       }
     } else if (style === 'mesh' || style === 'lines') {
       // The tracker's own edges: the whole triangle mesh, or the feature contours.
@@ -12523,7 +12564,7 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)']] },
   { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features'], ['both', 'Head and face']], show: headObs },
   { kind: 'select', key: 'obsFaceStyle', label: 'Face style', options: FACE_STYLES, show: faceStyleShown },
-  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['flat', 'Flat colour'], ['shaded', 'Shaded'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
+  { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: headObs },
   { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => headObs() || bodyFaceOn() },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
