@@ -6,7 +6,9 @@
 // fur, glowing cracks, folds of cloth…). Returns false without WebGL 2.
 import { STYLE_GLSL, STYLE_IDS, styleUniforms, type StyleInputs } from './facestyles.ts';
 
-export type BodyFrame = { cx: number; cy: number; S: number; ux: number; uy: number }; // the face's centre, length and up, in output pixels
+// The face's centre, length and up, in output pixels; bones: the body's
+// limbs and torso from body tracking, as capsules (x1, y1, x2, y2, radius).
+export type BodyFrame = { cx: number; cy: number; S: number; ux: number; uy: number; bones?: number[][] };
 
 export const BODY_MODES: Record<string, number> = {
   shaded: 0, mesh: 1, lines: 2, dots: 3, cartoon: 4, anime: 5, shonen: 6,
@@ -18,7 +20,8 @@ export const BODY_MOVING = ['demon', 'light', 'dark'];
 
 const VS = `attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }`;
 const FS = `precision highp float;
-uniform sampler2D uSm, uBg, uTex;
+uniform sampler2D uSm, uBg, uTex, uSk;
+uniform int uHasSk;
 uniform vec2 uRes, uC, uUp;
 uniform float uS, uK;
 uniform int uMode, uHasTex;
@@ -36,7 +39,14 @@ float cells(vec2 p){
   return d2 - d1;
 }
 float A(vec2 uv){ return texture2D(uSm, uv).a; }
-float H(vec2 uv){ return 0.55 * texture2D(uBg, uv).a + 0.45 * texture2D(uSm, uv).a; }
+// The body's height: from the silhouette's edge in, or, with body tracking,
+// round over each limb and the torso (kept inside the silhouette).
+float H(vec2 uv){
+  float sil = 0.55 * texture2D(uBg, uv).a + 0.45 * texture2D(uSm, uv).a;
+  if (uHasSk == 0) return sil;
+  float sk = texture2D(uSk, uv).r * smoothstep(0.25, 0.6, texture2D(uSm, uv).a);
+  return max(sil * 0.35, sk * 0.95 + sil * 0.1);
+}
 
 void main(){
   vec2 p = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
@@ -252,6 +262,7 @@ const tx: WebGLTexture[] = [];
 let texFor: unknown = null;
 const sm = document.createElement('canvas');
 const bgc = document.createElement('canvas');
+const skc = document.createElement('canvas');
 
 function init(): boolean {
   if (gl !== undefined) return !!gl;
@@ -277,14 +288,14 @@ function init(): boolean {
     return false;
   }
   gl.useProgram(prog);
-  for (const k of ['uSm', 'uBg', 'uTex', 'uRes', 'uC', 'uUp', 'uS', 'uK', 'uMode', 'uHasTex']) U[k] = gl.getUniformLocation(prog, k);
+  for (const k of ['uSm', 'uBg', 'uTex', 'uRes', 'uC', 'uUp', 'uS', 'uK', 'uMode', 'uHasTex', 'uSk', 'uHasSk']) U[k] = gl.getUniformLocation(prog, k);
   const b = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, b);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
   const a = gl.getAttribLocation(prog, 'a');
   gl.enableVertexAttribArray(a);
   gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 4; k++) {
     const t = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, t);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -334,6 +345,41 @@ export function renderBody(out: HTMLCanvasElement, mask: HTMLCanvasElement, W: n
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, tex);
     texFor = tex;
   }
+  // The bones as rounded capsules: rings of rising height, the highest kept.
+  const bones = fr.bones;
+  if (bones && bones.length) {
+    const q = 0.5;
+    skc.width = Math.max(1, Math.round(RW * q));
+    skc.height = Math.max(1, Math.round(RH * q));
+    const g = skc.getContext('2d')!;
+    g.fillStyle = '#000';
+    g.fillRect(0, 0, skc.width, skc.height);
+    g.globalCompositeOperation = 'lighten';
+    g.lineCap = 'round';
+    const LV = 18;
+    for (let i = 1; i <= LV; i++) {
+      const hgt = i / LV;
+      const f = Math.sqrt(1 - (hgt - 0.5 / LV) ** 2);
+      const v = Math.round(hgt * 255);
+      g.strokeStyle = `rgb(${v},${v},${v})`;
+      for (const [x1, y1, x2, y2, r] of bones) {
+        g.lineWidth = Math.max(1, 2 * r * k * q * f);
+        g.beginPath();
+        g.moveTo(x1 * k * q, y1 * k * q);
+        g.lineTo(x2 * k * q + 0.01, y2 * k * q);
+        g.stroke();
+      }
+    }
+    g.globalCompositeOperation = 'source-over';
+    g.filter = `blur(${Math.max(1.5, S * q * 0.08).toFixed(1)}px)`;
+    g.drawImage(skc, 0, 0);
+    g.filter = 'none';
+    gl.activeTexture(gl.TEXTURE6);
+    gl.bindTexture(gl.TEXTURE_2D, tx[3]);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, skc);
+  }
+  gl.uniform1i(U.uSk, 6);
+  gl.uniform1i(U.uHasSk, bones && bones.length ? 1 : 0);
   gl.uniform1i(U.uSm, 0);
   gl.uniform1i(U.uBg, 1);
   gl.uniform1i(U.uTex, 2);

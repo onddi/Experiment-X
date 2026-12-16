@@ -4750,7 +4750,8 @@ let linkNeed = linkNeeds([]);
 let linkFlash = 0;
 const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || FACE_FX.includes(figFx()) || linkNeed.face || lightFace();
 const handsTracked = () => figFx() === 'magnet' || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
-const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
+// A styled whole body uses your skeleton for its form.
+const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose || (youOn() && settings.obsYouShow === 'body' && settings.obsYouStyle !== 'plain');
 // You (camera): which of the three ways it's drawn (the silhouette, the
 // head, or the styled figure), worked out from Show and Style by youSync.
 let youAs: 'body' | 'head' | 'figure' | null = null;
@@ -6029,7 +6030,7 @@ function styledBody(colour: string): HTMLCanvasElement | null {
   const m = cam.body;
   if (!mode || !m || obGridPass) return null;
   const moving = BODY_MOVING.includes(mode);
-  const key = [bodyFrame, headFrame, mode, colour, w, h, moving ? Math.floor(performance.now() / 50) : 0, styleTick()].join('|');
+  const key = [bodyFrame, headFrame, cam.poseAt, mode, colour, w, h, moving ? Math.floor(performance.now() / 50) : 0, styleTick()].join('|');
   if (styledCache.key === key) return styledCache.ok ? styledCache.c : null;
   styledCache.key = key;
   bodyMaskScreen.width = Math.max(1, Math.round(w));
@@ -6047,8 +6048,46 @@ function styledBody(colour: string): HTMLCanvasElement | null {
     fr = { cx: (p[20] + p[304]) / 2, cy: (p[21] + p[305]) / 2, S, ux: (p[20] - p[304]) / S, uy: (p[21] - p[305]) / S };
   }
   const tex = BODY_MODES[mode] >= 10 && BODY_MODES[mode] < 30 ? bodyMaterial(mode as MaskKind) : undefined;
+  const bones = bodyBones();
+  if (bones) Object.assign(fr, { bones });
   styledCache.ok = renderBody(styledCache.c, bodyMaskScreen, w, h, mode, styleInputs(colour), fr, tex);
   return styledCache.ok ? styledCache.c : null;
+}
+
+// The body's limbs and torso from body tracking, on screen, as capsules
+// (x1, y1, x2, y2, radius), sized from the shoulders' width.
+function bodyBones(): number[][] | undefined {
+  const P = cam.poses[0];
+  if (!P || P.x.length < 29) return undefined;
+  const pt = (i: number): [number, number] => [toSx(P.x[i]), toSy(P.y[i])];
+  const ok = (i: number) => P.v[i] > 0.4;
+  if (!ok(11) || !ok(12)) return undefined;
+  const [ax, ay] = pt(11), [bx, by] = pt(12);
+  const SW = Math.hypot(ax - bx, ay - by);
+  if (SW < 8) return undefined;
+  const out: number[][] = [];
+  const seg = (i: number, j: number, r: number) => ok(i) && ok(j) && out.push([...pt(i), ...pt(j), r * SW]);
+  const mx = (ax + bx) / 2, my = (ay + by) / 2;
+  // Down the body: away from the face, across the shoulders.
+  let dx = -(by - ay), dy = bx - ax;
+  if (ok(0) && (dx * (pt(0)[0] - mx) + dy * (pt(0)[1] - my)) > 0) (dx = -dx), (dy = -dy);
+  const dl = Math.hypot(dx, dy) || 1;
+  let hx = mx + (dx / dl) * SW * 1.3, hy = my + (dy / dl) * SW * 1.3;
+  if (ok(23) && ok(24)) [hx, hy] = [(pt(23)[0] + pt(24)[0]) / 2, (pt(23)[1] + pt(24)[1]) / 2];
+  // The torso: a broad chest narrowing to the waist, and the shoulders' line.
+  out.push([mx + ((dx / dl) * SW) * 0.25, my + ((dy / dl) * SW) * 0.25, hx, hy, SW * 0.56]);
+  out.push([ax, ay, bx, by, SW * 0.17]);
+  seg(23, 24, 0.22);
+  if (ok(0)) out.push([mx, my, mx + (pt(0)[0] - mx) * 0.45, my + (pt(0)[1] - my) * 0.45, SW * 0.14]);
+  seg(11, 13, 0.14);
+  seg(13, 15, 0.11);
+  seg(12, 14, 0.14);
+  seg(14, 16, 0.11);
+  seg(23, 25, 0.18);
+  seg(25, 27, 0.13);
+  seg(24, 26, 0.18);
+  seg(26, 28, 0.13);
+  return out;
 }
 
 // You, styled: the silhouette in a mask's material, shaded round its edges so
