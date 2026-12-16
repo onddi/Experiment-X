@@ -446,6 +446,7 @@ export interface Settings {
   obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'body' | 'head';
   obsBodyFace: boolean; // the silhouette with your face (eyes, brows, nose, lips) in it
   obsHeadParts: 'head' | 'features' | 'both'; // the whole head, eyes, brows, nose and lips, or the head with the face in it
+  obsFaceStyle: 'drawn' | 'lines' | 'mesh' | 'dots' | 'cartoon'; // how the face's features are drawn
   obsHead: number; // head obstacle size, × the face outline
   obsHeadFollow: number; // 0 … 1, how tightly it follows your head
   obsIcon: string;
@@ -1249,6 +1250,7 @@ export const DEFAULTS: Settings = {
   obsInside: false,
   obsBodyFace: false,
   obsHeadParts: 'head',
+  obsFaceStyle: 'drawn',
   obsHead: 1.2,
   obsHeadFollow: 0.6,
   topScene: '',
