@@ -1731,12 +1731,13 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
   traceObstacles(mg, id);
   // You (camera) in a material (Monk, Gold, Your camera…) keeps its own
   // colours; a picked Colour tints it.
-  if (id === 1 && youOn() && tint) {
+  const tintAs = tint ?? (colour === 'scene' ? col : null);
+  if (id === 1 && youOn() && tintAs) {
     const t = mk();
     const tg = t.getContext('2d')!;
     tg.drawImage(m, 0, 0);
     tg.globalCompositeOperation = 'source-in';
-    tg.fillStyle = tint;
+    tg.fillStyle = tintAs;
     tg.fillRect(0, 0, t.width, t.height);
     mg.save();
     mg.globalCompositeOperation = 'color';
