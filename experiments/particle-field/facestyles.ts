@@ -1,4 +1,4 @@
-// Sixteen procedural styles for You (camera), drawn on the GPU: on the face
+// Procedural styles and masks for You (camera), drawn on the GPU: on the face
 // (the tracker's 3D mesh, so they follow its shape and your expressions) and
 // on the whole body (body3d.ts), from one shared shader function.
 import { FACE_UV, FACE_TRIS } from './facemesh.ts';
@@ -6,11 +6,14 @@ import { FACE_UV, FACE_TRIS } from './facemesh.ts';
 export const STYLE_IDS: Record<string, number> = {
   kintsugi: 1, glass: 2, engrave: 3, wood: 4, stitch: 5, mosaic: 6, holo: 7, glitch: 8,
   type: 9, moire: 10, circuit: 11, mirror: 12, biolum: 13, xray: 14, ink: 15, brush: 16,
+  tribal: 17, venetian: 18, noh: 19, plague: 20, kabuki: 21, aztec: 22, gasmask: 23, calavera: 24, doll: 25, wireskull: 26,
 };
+const MASK_EYES = ['tribal', 'venetian', 'noh', 'plague', 'kabuki', 'aztec', 'gasmask', 'calavera', 'doll'];
 // Styles that move on their own (or show the live camera), so they redraw as time passes.
-export const STYLE_MOVING = ['holo', 'glitch', 'circuit', 'mirror', 'biolum', 'ink'];
+// The masks show your own eyes through them, so they redraw too.
+export const STYLE_MOVING = ['holo', 'glitch', 'circuit', 'mirror', 'biolum', 'ink', 'wireskull', ...MASK_EYES];
 // Styles that read the camera picture.
-export const STYLE_VIDEO = ['glitch', 'mirror'];
+export const STYLE_VIDEO = ['glitch', 'mirror', ...MASK_EYES];
 
 // The shared GLSL (ES 1.00): uniforms, helpers and look(), which returns a
 // premultiplied colour for a point of you. uv: face coordinates (0..1 across
@@ -42,12 +45,253 @@ vec3 cellsId(vec2 p){
   return vec3(d2 - d1, id);
 }
 vec3 vid(vec2 P){ return texture2D(uVid, (P - uVidMap.xy) / uVidMap.zw / uVidSize).rgb; }
+// --- Masks (17..26), painted on your face; on the body, just their material. ---
+// F: face coordinates folded at the middle (x from the centre line), y down.
+float ell(vec2 p, vec2 c, vec2 r){ return length((p - c) / r); }
+float bnd(float d, float w, float aa){ return 1.0 - smoothstep(w - aa, w + aa, abs(d)); }
+const vec2 EYE = vec2(0.19, 0.405);
+// Raised parts, for the masks that aren't flat: 0 is the face, more stands out.
+float maskH(int id, vec2 uv){
+  vec2 F = vec2(abs(uv.x - 0.5), uv.y);
+  if (id == 17) {
+    // Tribal: a heavy brow, a long nose ridge.
+    float brow = max(0.0, 1.0 - abs(F.y - 0.33 + 0.25 * F.x) / 0.05) * step(F.x, 0.36);
+    float nose = max(0.0, 1.0 - F.x / 0.05) * smoothstep(0.25, 0.4, F.y) * smoothstep(0.64, 0.56, F.y);
+    return 0.25 * brow + 0.3 * nose;
+  }
+  if (id == 18) {
+    // Venetian: the half mask stands off the skin.
+    float top = 0.22 - 0.9 * F.x * F.x, bot = 0.5 + 0.12 * F.x;
+    return 0.12 * smoothstep(top - 0.02, top + 0.02, F.y) * smoothstep(bot + 0.02, bot - 0.02, F.y);
+  }
+  if (id == 20) {
+    // Plague doctor: the beak, from the brow to past the chin, and the goggles' rims.
+    float t = clamp((F.y - 0.44) / 0.5, 0.0, 1.0);
+    float w = mix(0.13, 0.025, t);
+    float beak = F.y > 0.44 ? max(0.0, 1.0 - (F.x / w) * (F.x / w)) * (1.0 - 0.5 * t) * smoothstep(0.44, 0.5, F.y) : 0.0;
+    float rim = max(0.0, 1.0 - abs(ell(F, EYE, vec2(0.1, 0.085)) - 1.0) * 7.0);
+    return 0.6 * sqrt(beak) + 0.18 * rim;
+  }
+  if (id == 23) {
+    // Gas mask: a snout, a round filter on it, rims round the lenses.
+    float sn = max(0.0, 1.0 - ell(uv, vec2(0.5, 0.74), vec2(0.27, 0.25)));
+    float fl = ell(uv, vec2(0.5, 0.78), vec2(0.13, 0.11));
+    float can = fl < 1.0 ? 0.25 + 0.03 * cos(fl * 28.0) : 0.0;
+    float rim = max(0.0, 1.0 - abs(ell(F, EYE, vec2(0.11, 0.095)) - 1.0) * 6.0);
+    return 0.35 * sqrt(sn) + can + 0.15 * rim;
+  }
+  return 0.0;
+}
+vec3 bump(int id, vec2 uv, vec3 n, float k){
+  float e = 0.004, h0 = maskH(id, uv);
+  vec2 g = vec2(maskH(id, uv + vec2(e, 0.0)) - h0, maskH(id, uv + vec2(0.0, e)) - h0) / e;
+  return normalize(n + vec3(-g.x, -g.y, 0.0) * k);
+}
+vec4 mask(int id, vec2 uv, float dep, vec3 n0, vec2 P, vec3 c, vec3 L){
+  vec2 F = vec2(abs(uv.x - 0.5), uv.y);
+  float fc = uIsFace == 1 ? 1.0 : 0.0; // features only on the face
+  vec3 n = bump(id, uv, n0, 0.9 * fc);
+  float diff = max(dot(n, L), 0.0);
+  float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 30.0);
+  float eye = ell(F, EYE, vec2(0.085, 0.042)); // under 1: your eye
+  vec3 cam = fc > 0.5 ? vid(P) : vec3(0.0);
+  float inEye = fc * (1.0 - smoothstep(0.9, 1.0, eye));
+  if (id == 17) {
+    // Tribal mask: dark carved wood, painted bands, almond eye slits.
+    vec3 wood = mix(vec3(0.26, 0.14, 0.07), c * 0.45, 0.25) * (0.75 + 0.25 * noise(uv * vec2(4.0, 40.0)));
+    vec3 col = wood * (0.3 + 0.9 * diff) + spec * 0.15;
+    float chev = bnd(fract((F.y + F.x * 0.8) * 14.0) - 0.5, 0.16, 0.04) * step(0.06, F.y) * step(F.y, 0.27);
+    float zig = bnd(F.x - 0.27 - 0.06 * abs(fract(F.y * 10.0) - 0.5), 0.012, 0.004) * step(0.52, F.y) * step(F.y, 0.88);
+    float dots = (1.0 - smoothstep(0.25, 0.33, length(vec2(fract(F.x * 26.0) - 0.5, (F.y - 0.51) * 26.0)))) * step(0.07, F.x) * step(F.x, 0.3);
+    float white = max(max(chev, zig), max(dots, bnd(eye - 1.3, 0.13, 0.05))) * fc;
+    float red = max(bnd(F.x, 0.014, 0.004) * step(0.08, F.y) * step(F.y, 0.3), bnd(F.y - 0.3 - 0.5 * F.x * F.x, 0.012, 0.004) * step(F.x, 0.38)) * fc;
+    red = max(red, bnd(F.y - 0.9 + 0.4 * F.x * F.x, 0.014, 0.004) * fc);
+    col = mix(col, vec3(0.93, 0.9, 0.82) * (0.45 + 0.6 * diff), white);
+    col = mix(col, mix(vec3(0.72, 0.18, 0.08), c, 0.3) * (0.45 + 0.6 * diff), red);
+    return vec4(mix(col, cam * 0.7, inEye), 1.0);
+  }
+  if (id == 18) {
+    // Venetian mask: a lacquered half mask with gilt filigree over your eyes; your own face below.
+    float top = 0.22 - 0.9 * F.x * F.x, bot = 0.5 + 0.12 * F.x;
+    float m = smoothstep(top - 0.006, top + 0.006, F.y) * smoothstep(bot + 0.006, bot - 0.006, F.y);
+    if (fc < 0.5) m = 1.0;
+    vec3 lac = mix(c, vec3(0.05), 0.35) * (0.35 + 0.8 * diff) + spec * 0.7;
+    vec2 q = F - vec2(0.3, 0.34);
+    float sw = sin(atan(q.y, q.x) * 3.0 + length(q) * 55.0);
+    float fil = bnd(sw, 0.12, 0.08) * step(0.12, length(q));
+    vec3 gold = vec3(1.0, 0.8, 0.38) * (0.45 + 0.7 * diff) + spec;
+    vec3 col = mix(lac, gold, fil * 0.85);
+    float edge = max(bnd(F.y - top, 0.008, 0.004), bnd(F.y - bot, 0.008, 0.004)) * fc;
+    float rim = bnd(ell(F, EYE, vec2(0.1, 0.055)) - 1.0, 0.12, 0.05) * fc;
+    col = mix(col, gold, max(edge, rim));
+    float gem = (1.0 - smoothstep(0.016, 0.02, length(F - vec2(0.36, 0.28)))) * fc;
+    col = mix(col, mix(c, vec3(1.0), 0.4) + spec, gem);
+    float hole = fc * (1.0 - smoothstep(0.9, 1.0, ell(F, EYE, vec2(0.1, 0.055))));
+    col = mix(col, cam, hole);
+    return vec4(mix(cam, col, m), 1.0);
+  }
+  if (id == 19) {
+    // Noh: smooth ivory, high painted brows, narrow eyes, small red lips, a parted hairline.
+    vec3 iv = mix(vec3(0.96, 0.93, 0.86), c, 0.1);
+    vec3 col = iv * (0.5 + 0.55 * diff) + spec * 0.25;
+    float brow = (1.0 - smoothstep(0.6, 1.0, ell(F, vec2(0.14, 0.17), vec2(0.05, 0.022)))) * fc;
+    col = mix(col, vec3(0.12, 0.1, 0.1), brow * 0.85);
+    float hair = smoothstep(0.075 + 0.12 * F.x + 0.01, 0.075 + 0.12 * F.x - 0.01, F.y) * smoothstep(0.004, 0.02, F.x) * fc;
+    col = mix(col, vec3(0.03) + 0.05 * noise(uv * vec2(140.0, 6.0)), hair);
+    float lips = (1.0 - smoothstep(0.75, 1.0, ell(uv, vec2(0.5, 0.715), vec2(0.075, 0.03)))) * fc;
+    col = mix(col, mix(vec3(0.75, 0.08, 0.1), c, 0.2) * (0.5 + 0.5 * diff), lips);
+    float slit = fc * (1.0 - smoothstep(0.85, 1.0, ell(F, EYE + vec2(0.0, 0.004), vec2(0.075, 0.022))));
+    return vec4(mix(col, cam * 0.55, slit), 1.0);
+  }
+  if (id == 20) {
+    // Plague doctor: stitched leather, a long beak, round brass goggles.
+    vec3 lea = mix(vec3(0.22, 0.15, 0.1), c * 0.5, 0.25) * (0.85 + 0.15 * noise(uv * 60.0));
+    float beakZone = fc * step(0.44, F.y) * step(F.x, mix(0.13, 0.025, clamp((F.y - 0.44) / 0.5, 0.0, 1.0)));
+    float bw = mix(0.13, 0.025, clamp((F.y - 0.44) / 0.5, 0.0, 1.0));
+    lea = mix(lea, mix(vec3(0.62, 0.5, 0.36), c, 0.25) * (0.9 + 0.1 * noise(uv * 80.0)), beakZone);
+    vec3 col = lea * (0.25 + 0.95 * diff) + spec * 0.35;
+    // The beak's edge, in shadow, and its centre ridge catching the light.
+    col *= 1.0 - 0.7 * fc * step(0.44, F.y) * bnd(F.x - bw, 0.012, 0.006);
+    col += fc * beakZone * bnd(F.x, 0.006, 0.004) * 0.35;
+    float seam = bnd(F.x, 0.003, 0.002) * step(fract(F.y * 40.0), 0.5) * fc;
+    col = mix(col, vec3(0.75, 0.68, 0.55) * (0.4 + 0.6 * diff), seam);
+    float g = ell(F, EYE, vec2(0.1, 0.085));
+    float rim = bnd(g - 1.0, 0.13, 0.04) * fc;
+    vec3 brass = vec3(0.8, 0.6, 0.3) * (0.4 + 0.7 * diff) + spec;
+    float lens = fc * (1.0 - smoothstep(0.85, 0.9, g));
+    vec3 glass = cam * mix(vec3(1.0, 0.75, 0.4), c, 0.3) * 0.7 + vec3(1.0) * smoothstep(0.92, 1.0, sin((F.x - F.y) * 60.0)) * 0.25 * step(F.y, EYE.y);
+    col = mix(col, glass, lens);
+    return vec4(mix(col, brass, rim), 1.0);
+  }
+  if (id == 21) {
+    // Kabuki paint: white face, bold red sweeps rising from brows, eyes and cheeks.
+    vec3 col = mix(vec3(0.98, 0.97, 0.95), c, 0.05) * (0.6 + 0.45 * diff) + spec * 0.2;
+    float w = 1.0 + 0.6 * uBrow;
+    float brow = bnd(F.y - (0.32 - 1.1 * (F.x - 0.06)), 0.02 * w * (1.0 - F.x), 0.005) * step(0.06, F.x) * step(F.x, 0.37);
+    float flick = bnd(F.y - (0.4 - 1.5 * (F.x - 0.26)), 0.012 * w, 0.004) * step(0.26, F.x) * step(F.x, 0.38);
+    float cheek = bnd(F.y - (0.6 - 0.45 * (F.x - 0.1) - 0.9 * (F.x - 0.1) * (F.x - 0.1)), 0.016 * w, 0.005) * step(0.1, F.x) * step(F.x, 0.4);
+    float chin = bnd(F.y - (0.9 - 0.6 * F.x * F.x), 0.012, 0.004) * step(F.x, 0.2);
+    float red = max(max(brow, flick), max(cheek, chin)) * fc;
+    col = mix(col, mix(vec3(0.82, 0.05, 0.06), c, 0.25) * (0.6 + 0.45 * diff), red);
+    float liner = bnd(eye - 1.15, 0.15, 0.05) * fc;
+    col = mix(col, vec3(0.05), liner);
+    float lips = (1.0 - smoothstep(0.75, 1.0, ell(uv, vec2(0.5, 0.715), vec2(0.1, 0.035)))) * fc;
+    col = mix(col, vec3(0.6, 0.03, 0.05), lips);
+    return vec4(mix(col, cam, inEye), 1.0);
+  }
+  if (id == 22) {
+    // Aztec mosaic: turquoise tiles, a jet band across the eyes, shell round them, a red brow band.
+    vec3 ce = cellsId(uv * 30.0);
+    float h = hash(ce.yz);
+    vec2 tc = (ce.yz + 0.5) / 30.0;
+    vec2 TF = vec2(abs(tc.x - 0.5), tc.y);
+    vec3 t = mix(vec3(0.1, 0.6, 0.58), c, 0.3) * (0.7 + 0.5 * h);
+    if (fc > 0.5) {
+      float te = ell(TF, EYE, vec2(0.085, 0.042));
+      if (TF.y > 0.33 && TF.y < 0.48) t = vec3(0.06, 0.06, 0.07) + 0.08 * h;
+      if (te < 1.6) t = vec3(0.95, 0.92, 0.84) * (0.85 + 0.15 * h);
+      if (TF.y > 0.13 && TF.y < 0.19) t = vec3(0.75, 0.25, 0.1) * (0.8 + 0.3 * h);
+      if (TF.x < 0.12 && TF.y > 0.66 && TF.y < 0.79) t = vec3(0.95, 0.92, 0.84) * (0.85 + 0.15 * h);
+    }
+    vec3 tn = normalize(n + vec3(hash(ce.yz + 1.0) - 0.5, hash(ce.yz + 2.0) - 0.5, 0.0) * 0.5);
+    float td = max(dot(tn, L), 0.0);
+    float ts = pow(max(dot(reflect(-L, tn), vec3(0.0, 0.0, 1.0)), 0.0), 40.0);
+    vec3 col = t * (0.35 + 0.8 * td) + ts * 0.5;
+    col = mix(vec3(0.1, 0.09, 0.08), col, smoothstep(0.03, 0.07, ce.x));
+    return vec4(mix(col, cam, inEye), 1.0);
+  }
+  if (id == 23) {
+    // Gas mask: matte rubber, round glass lenses, a filter on the snout, straps at the sides.
+    vec3 rub = mix(vec3(0.07, 0.075, 0.07), c * 0.35, 0.3);
+    vec3 col = rub * (0.4 + 1.1 * diff) + spec * 0.12;
+    float fl = ell(uv, vec2(0.5, 0.78), vec2(0.13, 0.11)) / fc;
+    if (fl < 1.0) {
+      vec3 met = mix(vec3(0.42, 0.44, 0.38), c, 0.25) * (0.35 + 0.8 * diff) + spec * 0.6;
+      vec2 hq = fract((uv - vec2(0.5, 0.78)) * vec2(60.0, 70.0)) - 0.5;
+      float holes = (1.0 - smoothstep(0.18, 0.26, length(hq))) * step(fl, 0.62);
+      col = mix(met, vec3(0.02), holes);
+    }
+    float g = ell(F, EYE, vec2(0.11, 0.095));
+    float lens = fc * (1.0 - smoothstep(0.86, 0.9, g));
+    vec3 glass = cam * 0.45 + vec3(0.8) * pow(max(0.0, sin((uv.x - uv.y) * 22.0)), 20.0) * 0.4 + spec;
+    col = mix(col, glass, lens);
+    col = mix(col, vec3(0.5, 0.5, 0.48) * (0.4 + 0.6 * diff) + spec, bnd(g - 1.0, 0.1, 0.03) * fc);
+    float strap = smoothstep(0.42, 0.44, F.x) * bnd(F.y - 0.42, 0.06, 0.01) * fc;
+    col = mix(col, rub * 0.6 * (0.5 + 0.6 * diff), strap);
+    return vec4(col, 1.0);
+  }
+  if (id == 24) {
+    // Day of the Dead: white face, black sockets ringed with marigold petals, a stitched smile.
+    vec3 col = vec3(0.96, 0.96, 0.98) * (0.55 + 0.5 * diff) + spec * 0.2;
+    if (fc > 0.5) {
+      vec2 q = (F - vec2(0.19, 0.41)) / vec2(0.12, 0.1);
+      float r = length(q), an = atan(q.y, q.x);
+      float petal = r - (1.0 + 0.35 * abs(cos(an * 5.0)));
+      vec3 mari = mix(vec3(1.0, 0.55, 0.05), c, 0.35) * (0.55 + 0.5 * diff);
+      col = mix(col, mari, 1.0 - smoothstep(-0.03, 0.03, petal));
+      col = mix(col, vec3(0.03), 1.0 - smoothstep(0.93, 1.0, r));
+      float nose = step(0.52, F.y) * step(F.y, 0.62) * step(F.x, 0.055 * (F.y - 0.52) / 0.1 + 0.01);
+      col = mix(col, vec3(0.03), nose);
+      float st = bnd(F.y - 0.72 - 0.25 * F.x * F.x, 0.004, 0.002) * step(F.x, 0.3);
+      st = max(st, bnd(fract(F.x * 34.0) - 0.5, 0.06, 0.03) * bnd(F.y - 0.72 - 0.25 * F.x * F.x, 0.028, 0.004) * step(F.x, 0.3));
+      col = mix(col, vec3(0.04), st);
+      vec2 fq = uv - vec2(0.5, 0.17);
+      float fl = length(fq) - (0.035 + 0.02 * abs(cos(atan(fq.y, fq.x) * 2.5)));
+      col = mix(col, mix(c, vec3(0.9, 0.1, 0.4), 0.4) * (0.6 + 0.5 * diff), 1.0 - smoothstep(-0.004, 0.004, fl));
+      col = mix(col, vec3(1.0, 0.8, 0.1), 1.0 - smoothstep(0.008, 0.012, length(fq)));
+      float chd = (1.0 - smoothstep(0.2, 0.3, length(vec2(fract(F.x * 20.0) - 0.5, (F.y - 0.88) * 20.0)))) * step(F.x, 0.22);
+      col = mix(col, mix(vec3(0.1, 0.5, 0.9), c, 0.3), chd);
+      col = mix(col, cam * 0.8, inEye);
+    } else {
+      float d = 1.0 - smoothstep(0.2, 0.3, length(fract(uv * 9.0) - 0.5));
+      col = mix(col, mix(vec3(1.0, 0.55, 0.05), c, 0.35) * (0.55 + 0.5 * diff), d);
+    }
+    return vec4(col, 1.0);
+  }
+  if (id == 25) {
+    // Porcelain doll: glazed and glossy, rosy cheeks, painted lashes and lips, one hairline crack.
+    vec3 por = mix(vec3(0.98, 0.95, 0.93), c, 0.08);
+    vec3 col = por * (0.55 + 0.5 * diff) + spec * 0.9 + pow(1.0 - clamp(n.z, 0.0, 1.0), 3.0) * 0.15;
+    float cheek = (1.0 - smoothstep(0.0, 1.0, ell(F, vec2(0.27, 0.6), vec2(0.09, 0.07)))) * fc;
+    col = mix(col, mix(vec3(0.95, 0.45, 0.5), c, 0.2), cheek * 0.55);
+    vec2 q = (F - EYE) / vec2(0.09, 0.05);
+    float lash = step(q.y, -0.6) * step(-1.6, q.y) * step(abs(q.x), 1.1) * bnd(fract(atan(q.y + 0.2, q.x) * 3.2) - 0.5, 0.12, 0.05) * fc;
+    col = mix(col, vec3(0.08, 0.05, 0.05), lash * step(length(q), 1.7));
+    float lips = (1.0 - smoothstep(0.7, 1.0, ell(vec2(F.x * (1.0 + 2.0 * step(uv.y, 0.715) * (0.02 - F.x) / 0.02), uv.y), vec2(0.0, 0.715), vec2(0.055, 0.028)))) * fc;
+    col = mix(col, mix(vec3(0.8, 0.12, 0.2), c, 0.2) * (0.6 + 0.5 * diff) + spec, lips);
+    float crack = bnd(uv.x - 0.63 - 0.04 * sin(uv.y * 23.0) - 0.03 * noise(uv * 25.0), 0.0016, 0.001) * step(uv.y, 0.3) * step(0.03, uv.y);
+    col = mix(col, vec3(0.3, 0.27, 0.25), crack);
+    return vec4(mix(col, cam, inEye), 1.0);
+  }
+  if (id == 26) {
+    // Wireframe skull: a skull traced in glowing lines over a faint grid, a scan running down it.
+    float line = 0.0;
+    if (fc > 0.5) {
+      line = max(line, bnd(ell(F, vec2(0.19, 0.41), vec2(0.12, 0.1)) - 1.0, 0.05, 0.02));
+      line = max(line, bnd(ell(F, vec2(0.19, 0.41), vec2(0.12, 0.1)) - 0.6, 0.04, 0.02) * 0.5);
+      line = max(line, bnd(F.x - 0.06 * (F.y - 0.5) / 0.1, 0.004, 0.002) * step(0.5, F.y) * step(F.y, 0.62));
+      line = max(line, bnd(F.y - 0.62, 0.003, 0.002) * step(F.x, 0.07));
+      line = max(line, bnd(ell(F, vec2(0.12, 0.56), vec2(0.3, 0.1)) - 1.0, 0.03, 0.015) * step(F.y, 0.56) * step(0.15, F.x));
+      float tr = step(0.66, F.y) * step(F.y, 0.8) * step(F.x, 0.2);
+      line = max(line, tr * max(bnd(fract(uv.x * 28.0) - 0.5, 0.05, 0.03) * 0.8, bnd(F.y - 0.73, 0.003, 0.002)));
+      line = max(line, bnd(F.y - 0.66, 0.003, 0.002) * step(F.x, 0.2));
+      line = max(line, bnd(F.y - 0.8, 0.003, 0.002) * step(F.x, 0.2));
+    }
+    float grid = max(bnd(fract(uv.y * 14.0) - 0.5, 0.03, 0.02), bnd(fract((uv.x - 0.5) * 12.0 * (1.2 - 0.4 * dep)) - 0.5, 0.03, 0.02)) * 0.3;
+    float scan = smoothstep(0.04, 0.0, abs(uv.y - fract(uTime * 0.35) * 1.2 + 0.1));
+    float a = clamp(max(line, grid) * (0.8 + 0.6 * scan) + scan * 0.12, 0.0, 1.0);
+    vec3 col = mix(c, vec3(1.0), 0.35 * line + 0.4 * scan);
+    return vec4(col * a, a);
+  }
+  return vec4(c * (0.3 + 0.8 * diff), 1.0);
+}
 vec4 look(int id, vec2 uv, float dep, vec3 n, vec2 P, float S){
   vec3 L = normalize(vec3(-0.5, -0.6, 0.65));
   float diff = max(dot(n, L), 0.0);
   float spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 30.0);
   float fres = pow(1.0 - clamp(n.z, 0.0, 1.0), 2.0);
   vec3 c = uCol;
+  if (id >= 17) return mask(id, uv, dep, n, P, c, L);
   if (id == 1) {
     // Kintsugi: porcelain, cracked, the cracks mended in gold; they widen with expression.
     vec3 por = vec3(0.95, 0.94, 0.92) * (0.45 + 0.65 * diff) + spec * 0.6;
