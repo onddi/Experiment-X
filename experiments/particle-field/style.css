@@ -3390,3 +3390,9 @@ html:has(body.see-through) { color-scheme: normal; }
 .knob-menu button.with-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .knob-menu button.with-strip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .knob-menu button.with-strip .pal-strip { flex: 0 0 64px; }
+
+/* Stage: hold the Deck button for this scene's knobs as sliders. */
+.knob-sheet .ss-head .ks-pick { width: auto; padding: 0 12px; font-size: 13px; color: var(--label); }
+.knob-sheet .ks-list { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; min-height: 0; }
+.knob-sheet .ks-list .rack-knob { height: 40px; }
+.u-seg button[data-v="deck"] { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
