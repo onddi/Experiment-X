@@ -1406,6 +1406,15 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
     onePiece(g, { kind: S.obstacles, icon: S.obsIcon, text: S.obsText, font: S.obsFont, size: S.obsSize, angle: S.obsAngle, x: S.obsX, y: S.obsY, spin: S.obsSpin, drift: S.obsDrift }, 0);
   }
   // Echoes: earlier copies of you, fading, and solid in the flow too.
+  // Mirror twin: you, a beat ago, mirrored across the screen (solid too).
+  if (figFx() === 'twin' && !noEchoes && twinShot) {
+    g.save();
+    if (!obGridPass) g.globalAlpha *= 0.85;
+    g.translate(twinX, 0);
+    g.scale(-1, 1);
+    g.drawImage(twinShot, 0, 0, w, h);
+    g.restore();
+  }
   if (figFx() === 'echoes' && !noEchoes)
     echoes.forEach((e, k) => {
       g.save();
@@ -1468,7 +1477,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -1594,6 +1603,8 @@ function drawObstacles(fade: number, light: boolean) {
   if (figFx() === 'contour') drawContours(light);
   if (figFx() === 'shadow') drawLamp(light);
   if (figFx() === 'gaze') drawBeam(light);
+  if (figFx() === 'burn') drawBurn(light);
+  if (figFx() === 'magnet') drawPoles(light);
   ctx.restore();
 }
 // Styled obstacles (Look: solid, outline, glow; white, scene colours or dark),
@@ -4610,8 +4621,8 @@ const macro = { speed: 1, flow: 1, flowMin: 0, jitter: 1, jitterAdd: 0, friction
 let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
-const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze'].includes(figFx()) || linkNeed.face || lightFace();
-const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
+const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || FACE_FX.includes(figFx()) || linkNeed.face || lightFace();
+const handsTracked = () => figFx() === 'magnet' || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
 // You (camera): which of the three ways it's drawn (the silhouette, the
 // head, or the styled figure), worked out from Show and Style by youSync.
@@ -4628,7 +4639,7 @@ const figureObs = () => youAs === 'figure';
 const headObs = () => youAs === 'head';
 // The silhouette with your face in it: the face open, its features as obstacles.
 const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs());
-const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails'], ['shadow', 'Shadow puppets'], ['voice', 'Voice shaping'], ['gaze', 'Gaze beam'], ['bridge', 'Two people'], ['freeze', 'Freeze frame'], ['breath', 'Breathing']];
+const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails'], ['shadow', 'Shadow puppets'], ['voice', 'Voice shaping'], ['gaze', 'Gaze beam'], ['bridge', 'Two people'], ['freeze', 'Freeze frame'], ['breath', 'Breathing'], ['magnet', 'Magnet hands'], ['ink', 'Ink trail'], ['twin', 'Mirror twin'], ['mood', 'Mood weather'], ['moons', 'Orbiting moons'], ['sand', 'Sand sculpture'], ['burn', 'Afterimage burn'], ['heart', 'Heartbeat'], ['portal', 'Portal'], ['swarm', 'Swarm follows gaze']];
 // You, styled's effect, when it's on.
 const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.obsFigureFx : 'none');
 // Whether there's a you to play with: a cut-out, or a tracked face for the head.
@@ -4639,6 +4650,8 @@ const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as con
 const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
 const YOU_SHOW: [Settings['obsYouShow'], string][] = [['body', 'Whole body'], ['head', 'Head'], ['face', 'Face only']];
 const youOn = () => settings.obstacles === 'you';
+// Effects that need your face tracked, whatever Show is.
+const FACE_FX: Settings['obsFigureFx'][] = ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze', 'mood', 'moons', 'portal', 'swarm', 'heart', 'sand'];
 // "you, head, demon": what Show and Style are, for the section's line.
 const youSummary = (cap = false) => {
   const st = settings.obsYouStyle === 'plain' ? '' : `, ${label(YOU_STYLES, settings.obsYouStyle).toLowerCase()}`;
@@ -4699,7 +4712,7 @@ function youSync() {
 }
 const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyCut() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose || lightHand() || lightFace());
 // Which keys can turn the camera or a tracker on or off.
-const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
+const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'obsYouShow', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
 
 function grabCamera() {
   if (!cam.ready) return;
@@ -5929,7 +5942,7 @@ let rvAt = 0;
 const rvCanvas = document.createElement('canvas');
 function revealTick(now: number) {
   const shadow = figFx() === 'shadow';
-  const on = (revealOn() || shadow) && fxHasYou() && cam.ready && cam.on;
+  const on = (revealOn() || shadow || figFx() === 'ink') && fxHasYou() && cam.ready && cam.on;
   if (!on) {
     if (rvShades) (rvShades = null), (rvKey = ''), buildShades();
     return;
@@ -6010,9 +6023,11 @@ let dsBodyMove = 0;
 let dsHead = { x: 0, y: 0, at: 0 };
 let frozen = false;
 let stillSince = 0;
+// How hard you're moving (1 = a fast move), for Sand, Burn and Moons too.
+let youE = 0;
 function dissolveTick(now: number, dt: number) {
   const fx = figFx();
-  if (fx !== 'dissolve' && fx !== 'freeze') return (dsKick = 0), (dsForm = 1), (frozen = false), void 0;
+  if (fx !== 'dissolve' && fx !== 'freeze' && fx !== 'sand' && fx !== 'burn' && fx !== 'moons') return (dsKick = 0), (dsForm = 1), (frozen = false), void 0;
   // Body: the share of the cut-out that changed since the last one.
   const m = cam.body;
   if (m && bodyFrame !== dsBodyFrame) {
@@ -6040,6 +6055,8 @@ function dissolveTick(now: number, dt: number) {
     jaw = headBlend[0]?.jawOpen ?? 0;
   }
   const e = Math.max(dsBodyMove / 0.14, headSpd / 2.2, jaw / 0.5);
+  youE = Math.max(dsBodyMove / 0.14, headSpd / 2.2);
+  if (fx !== 'dissolve' && fx !== 'freeze') return;
   if (fx === 'freeze') {
     // Freeze frame: still for two seconds sets you in particles; a move shatters it.
     if (dsKick > 0 && now > dsKickEnd) dsKick = 0;
@@ -6373,13 +6390,13 @@ function fxForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: ObF
       vy[i] += ob.ny[c] * f;
     };
   }
-  return null;
+  return moreForces(fx);
 }
 // The beam's origin and direction: from between the eyes, where the head
 // points (its turn from the nose's sideways shift, its tilt up or down too).
 function gazeTick() {
   const p = headPts[0];
-  if (figFx() !== 'gaze' || !p) return void (beam = null);
+  if ((figFx() !== 'gaze' && figFx() !== 'swarm') || !p) return void (beam = null);
   const bl = headBlend[0] ?? {};
   const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
   const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
@@ -6429,10 +6446,12 @@ function drawBeam(light: boolean) {
 // Voice shaping's smile: the colours lean warm.
 function smileTick() {
   const bl = headBlend[0];
-  const want = figFx() === 'voice' && bl ? Math.min(1, Math.max(0, ((bl.mouthSmileLeft ?? 0) + (bl.mouthSmileRight ?? 0)) / 2 - 0.1) * 1.6) : 0;
+  const smile = bl ? Math.min(1, Math.max(0, ((bl.mouthSmileLeft ?? 0) + (bl.mouthSmileRight ?? 0)) / 2 - 0.1) * 1.6) : 0;
+  // Mood weather: a frown turns the colours cold (below 0).
+  const want = figFx() === 'voice' ? smile : figFx() === 'mood' ? smile - moodStorm : 0;
   warmK += (want - warmK) * 0.2;
-  if (Math.abs(warmK - warmShown) > 0.04 || (warmK < 0.01 && warmShown > 0)) {
-    warmShown = warmK < 0.01 ? 0 : warmK;
+  if (Math.abs(warmK - warmShown) > 0.04 || (Math.abs(warmK) < 0.01 && warmShown !== 0)) {
+    warmShown = Math.abs(warmK) < 0.01 ? 0 : warmK;
     buildShades();
   }
 }
@@ -6470,6 +6489,406 @@ function breathTick(now: number) {
   breathB = Math.max(-1.5, Math.min(1.5, brSig * live + slow * (1 - live)));
 }
 
+// --- You (camera): the third batch of effects ---------------------------------------
+// Per-particle state for them, grown with the particle arrays.
+let ink = new Int8Array(0); // Ink trail: the colour picked up (index into your 32), or -1
+let inkT = new Float32Array(0); // frames it keeps it
+let sandOn = new Uint8Array(0); // Sand sculpture: resting on you
+let sandX = new Float32Array(0);
+let sandY = new Float32Array(0);
+let inkOn = false;
+function ensureMore() {
+  if (ink.length >= cap) return;
+  const grow = <T extends Int8Array | Float32Array | Uint8Array>(a: T, make: (n: number) => T, fill = 0) => {
+    const b = make(cap);
+    if (fill) b.fill(fill);
+    b.set(a.subarray(0, Math.min(a.length, cap)) as never);
+    return b;
+  };
+  ink = grow(ink, (n) => new Int8Array(n), -1);
+  inkT = grow(inkT, (n) => new Float32Array(n));
+  sandOn = grow(sandOn, (n) => new Uint8Array(n));
+  sandX = grow(sandX, (n) => new Float32Array(n));
+  sandY = grow(sandY, (n) => new Float32Array(n));
+}
+
+// Magnet hands: each raised hand's palm is a pole; the first pulls, the
+// second pushes, and a closed fist flips its pole.
+let poles: { x: number; y: number; sign: number }[] = [];
+function poleTick() {
+  poles = [];
+  if (figFx() !== 'magnet') return;
+  cam.hands.forEach((hd, k) => {
+    const fist = hd.gesture === 'Closed_Fist';
+    poles.push({ x: toSx(hd.x[9]), y: toSy(hd.y[9]), sign: (k === 0 ? -1 : 1) * (fist ? -1 : 1) });
+  });
+}
+function drawPoles(light: boolean) {
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  const R = Math.min(w, h) * 0.06;
+  for (const p of poles) {
+    const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
+    gr.addColorStop(0, p.sign < 0 ? 'rgba(255,110,90,0.5)' : 'rgba(90,170,255,0.5)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(p.x - R, p.y - R, R * 2, R * 2);
+  }
+  ctx.restore();
+}
+
+// Mirror twin: snapshots of you, a twin shown from half a second ago,
+// mirrored, on the side of the screen you're not on.
+const twinShots: { c: HTMLCanvasElement; at: number }[] = [];
+let twinShot: HTMLCanvasElement | null = null;
+let twinX = 0;
+let twinGen = 0;
+let twinAt = 0;
+function twinTick(now: number) {
+  if (figFx() !== 'twin' || !fxHasYou()) {
+    if (twinShot) (twinShot = null), twinGen++;
+    return;
+  }
+  if (now - twinAt < 100) return;
+  twinAt = now;
+  const c = twinShots.length >= 8 ? twinShots.shift()!.c : document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w / 2));
+  c.height = Math.max(1, Math.round(h / 2));
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(lookImage(), 0, 0, c.width, c.height);
+  twinShots.push({ c, at: now });
+  const old = twinShots.find((t) => now - t.at >= 450) ?? twinShots[0];
+  twinShot = old.c;
+  // Mirrored about your own middle, then moved to the far side.
+  const p = headPts[0];
+  const cx = p ? p[p.length - 2] : w / 2;
+  const across = cx < w / 2 ? Math.max(w * 0.42, w - 2 * cx) : -Math.max(w * 0.42, 2 * cx - w);
+  twinX = 2 * cx + across;
+  twinGen++;
+}
+
+// Mood weather: a smile calms and warms; a frown or furrowed brow stirs a
+// cold storm; surprise (brows up, eyes wide) sends out a burst.
+let moodStorm = 0;
+let moodCalm = 0;
+let moodBurst = 0;
+let surprised = false;
+function moodTick(dt: number) {
+  const bl = headBlend[0];
+  if (figFx() !== 'mood' || !bl) return void (moodStorm = moodCalm = moodBurst = 0);
+  const smile = ((bl.mouthSmileLeft ?? 0) + (bl.mouthSmileRight ?? 0)) / 2;
+  const frown = Math.max(((bl.browDownLeft ?? 0) + (bl.browDownRight ?? 0)) / 2, ((bl.mouthFrownLeft ?? 0) + (bl.mouthFrownRight ?? 0)) / 2);
+  const wow = Math.min(bl.browInnerUp ?? 0, ((bl.eyeWideLeft ?? 0) + (bl.eyeWideRight ?? 0)) / 2 + 0.2);
+  const k = 1 - Math.pow(0.1, dt);
+  moodCalm += (Math.min(1, Math.max(0, smile - 0.15) * 2) - moodCalm) * k;
+  moodStorm += (Math.min(1, Math.max(0, frown - 0.2) * 2.5) - moodStorm) * k;
+  if (wow > 0.45 && !surprised) moodBurst = 1;
+  surprised = wow > 0.45 || (surprised && wow > 0.3);
+  moodBurst *= Math.pow(0.02, dt);
+}
+
+// Afterimage burn: holding a pose burns your outline into the field; it
+// fades over about ten seconds.
+const burnCanvas = document.createElement('canvas');
+let burnShotAt = 0;
+function burnTick(now: number, dt: number) {
+  if (figFx() !== 'burn' || !fxHasYou()) {
+    if (burnCanvas.width > 1) burnCanvas.width = burnCanvas.height = 1;
+    return;
+  }
+  const W = Math.max(1, Math.round(w / 2)), H = Math.max(1, Math.round(h / 2));
+  if (burnCanvas.width !== W || burnCanvas.height !== H) (burnCanvas.width = W), (burnCanvas.height = H);
+  const g = burnCanvas.getContext('2d')!;
+  // Fading: about a tenth left after ten seconds.
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = `rgba(0,0,0,${Math.min(1, 1 - Math.pow(0.8, dt)).toFixed(4)})`;
+  g.fillRect(0, 0, W, H);
+  if (now - burnShotAt < 150 || youE > 0.35) return;
+  burnShotAt = now;
+  // Still: your outline, as a glowing edge, burns in a little more.
+  const look = lookImage();
+  const edge = document.createElement('canvas');
+  edge.width = W;
+  edge.height = H;
+  const eg = edge.getContext('2d')!;
+  eg.filter = 'blur(4px)';
+  eg.drawImage(look, 0, 0, W, H);
+  eg.filter = 'none';
+  eg.globalCompositeOperation = 'destination-out';
+  eg.drawImage(look, 0, 0, W, H);
+  eg.globalCompositeOperation = 'source-in';
+  eg.fillStyle = 'rgb(255,130,50)';
+  eg.fillRect(0, 0, W, H);
+  g.globalCompositeOperation = 'lighter';
+  g.globalAlpha = 0.25;
+  g.drawImage(edge, 0, 0);
+  g.globalAlpha = 1;
+}
+function drawBurn(light: boolean) {
+  if (burnCanvas.width <= 1) return;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  ctx.drawImage(burnCanvas, 0, 0, w, h);
+  ctx.restore();
+}
+
+// Heartbeat: a pulse out from your chest, lub-dub once a second, or on the
+// music's beat when it's playing.
+let heartAt = 0;
+let heartDub = 0;
+function heartTick(now: number) {
+  if (figFx() !== 'heart' || !fxHasYou()) return;
+  const p = headPts[0];
+  let x = w / 2, y = h * 0.75;
+  if (p) {
+    const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+    const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+    const ux = (X(10) - X(152)) / S, uy = (Y(10) - Y(152)) / S;
+    x = X(152) - ux * S * 1.3;
+    y = Math.min(h - 10, Y(152) - uy * S * 1.3);
+  }
+  const R = Math.min(w, h);
+  if (heartDub && now >= heartDub) {
+    heartDub = 0;
+    addWave('ripple', x, y, { force: 0.5, width: R * 0.05, speed: 1.4 });
+  }
+  const beat = reacting() ? audio.levels.beat && now - heartAt > 280 : now - heartAt > 1000;
+  if (!beat) return;
+  heartAt = now;
+  heartDub = now + 230;
+  addWave('ripple', x, y, { force: 1, width: R * 0.07, speed: 1.4 });
+}
+
+// Sand sculpture: the top of you, column by column, and how much sand is
+// piled on each; a shake sends it all sliding off.
+const SAND_COL = 4;
+let sandTop = new Float32Array(0);
+let sandPile = new Float32Array(0);
+let sandFor: ObField | null = null;
+function sandTick() {
+  if (figFx() !== 'sand') return;
+  ensureMore();
+  const f = obField;
+  if (f && f !== sandFor) {
+    sandFor = f;
+    const N = Math.ceil(w / SAND_COL);
+    if (sandTop.length !== N) (sandTop = new Float32Array(N)), (sandPile = new Float32Array(N));
+    for (let c = 0; c < N; c++) {
+      const gx = Math.min(f.W - 1, ((c * SAND_COL) / OB_CELL) | 0);
+      let top = -1;
+      for (let gy = 0; gy < f.H; gy++) if (f.sd[gy * f.W + gx] < 0) { top = gy * OB_CELL; break; }
+      sandTop[c] = top;
+    }
+  }
+  // Shaken (or moved fast): everything slides off.
+  if (youE > 1) {
+    sandPile.fill(0);
+    for (let i = 0; i < Math.min(n, sandOn.length); i++)
+      if (sandOn[i]) {
+        sandOn[i] = 0;
+        vx[i] = (Math.random() - 0.5) * 4;
+        vy[i] = -Math.random() * 2;
+      }
+  }
+}
+
+// The per-particle forces of this batch.
+function moreForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: ObField | null) => void) | null {
+  inkOn = fx === 'ink' && !!rvShades;
+  if (fx === 'magnet') {
+    poleTick();
+    if (!poles.length) return null;
+    const R = Math.min(w, h) * 0.4;
+    return (i, dt) => {
+      for (const p of poles) {
+        const dx = px[i] - p.x, dy = py[i] - p.y;
+        const d = Math.hypot(dx, dy);
+        if (d > R || d < 2) continue;
+        const f = 0.7 * (1 - d / R) * Math.min(1, d / 20) * p.sign * dt;
+        // Pulled in a little round, so it swirls into the pole rather than piling.
+        vx[i] += (dx / d) * f + (p.sign < 0 ? (-dy / d) * f * -0.3 : 0);
+        vy[i] += (dy / d) * f + (p.sign < 0 ? (dx / d) * f * -0.3 : 0);
+      }
+    };
+  }
+  if (fx === 'ink' && rvShades) {
+    ensureMore();
+    return (i, dt, ob) => {
+      if (inkT[i] > 0) inkT[i] -= dt;
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      const c = gy * ob.W + gx;
+      const d = ob.sd[c];
+      if (d > 8) return;
+      // Touching you: your colour just inside the edge here.
+      const ix = px[i] - ob.nx[c] * (d + 10), iy = py[i] - ob.ny[c] * (d + 10);
+      const rx = (ix / RV) | 0, ry = (iy / RV) | 0;
+      if (rx < 0 || ry < 0 || rx >= rvW || ry >= rvH) return;
+      const r = rvGrid[ry * rvW + rx];
+      if (r < 0) return;
+      ink[i] = r;
+      inkT[i] = 600;
+    };
+  }
+  if (fx === 'mood' && (moodStorm > 0.02 || moodCalm > 0.02 || moodBurst > 0.02)) {
+    const st = moodStorm, calm = moodCalm, burst = moodBurst;
+    const T = performance.now() / 1000;
+    const R = Math.min(w, h) * 0.5;
+    return (i, dt, ob) => {
+      if (calm > 0) {
+        const k = Math.pow(1 - 0.04 * calm, dt);
+        vx[i] *= k;
+        vy[i] *= k;
+      }
+      if (st > 0) {
+        // Gusts: a swirling, shifting push, plus a shiver.
+        const a = Math.sin(px[i] * 0.011 + T * 1.7) + Math.cos(py[i] * 0.013 - T * 1.3);
+        vx[i] += (Math.cos(a * 2) * 0.5 + (Math.random() - 0.5) * 0.6) * st * dt;
+        vy[i] += (Math.sin(a * 2) * 0.5 + (Math.random() - 0.5) * 0.6) * st * dt;
+      }
+      if (burst > 0.02 && ob) {
+        const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+        if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+        const c = gy * ob.W + gx;
+        const d = ob.sd[c];
+        if (d > 0 && d < R) {
+          const f = burst * 2.2 * (1 - d / R) * dt;
+          vx[i] += ob.nx[c] * f;
+          vy[i] += ob.ny[c] * f;
+        }
+      }
+    };
+  }
+  if (fx === 'moons' && headPts[0]) {
+    ensureFxArrays();
+    const p = headPts[0];
+    const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+    const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+    const cx = p[p.length - 2], cy = p[p.length - 1];
+    const jaw = headBlend[0]?.jawOpen ?? 0;
+    moonA += (0.012 + Math.min(1.5, youE) * 0.05) * 1;
+    const r = S * (1.05 + jaw * 1.3);
+    const moons = [0, 1, 2, 3].map((k) => {
+      const a = moonA * (k % 2 ? -1.3 : 1) + (k * Math.PI) / 2;
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.8] as const;
+    });
+    const R = S * 0.6;
+    return (i, dt) => {
+      // Only some particles are moon dust, so the field still flows.
+      if (i % 5) return;
+      const m = moons[(i / 5) & 3];
+      const dx = m[0] - px[i], dy = m[1] - py[i];
+      const d = Math.hypot(dx, dy) || 1;
+      const f = Math.min(1, d / R);
+      vx[i] += ((dx / d) * 1.2 * f - vx[i] * 0.08 - (dy / d) * 0.4) * dt;
+      vy[i] += ((dy / d) * 1.2 * f - vy[i] * 0.08 + (dx / d) * 0.4) * dt;
+      if (d < R) {
+        hot[i] = Math.max(hot[i], HOT * 0.5);
+        ghost[i] = Math.max(ghost[i], 2);
+      }
+    };
+  }
+  if (fx === 'sand' && sandTop.length) {
+    ensureMore();
+    return (i, dt) => {
+      if (sandOn[i]) {
+        // Resting: stays put on you.
+        px[i] = ox[i] = sandX[i];
+        py[i] = oy[i] = sandY[i];
+        vx[i] = vy[i] = 0;
+        return;
+      }
+      vy[i] += 0.22 * dt;
+      const c = (px[i] / SAND_COL) | 0;
+      if (c < 0 || c >= sandTop.length || sandTop[c] < 0 || vy[i] <= 0) return;
+      const surf = sandTop[c] - sandPile[c];
+      if (py[i] < surf - 3 || py[i] > sandTop[c] + 6) return;
+      // Too steep a heap: rolls to the lower side.
+      const lo = c > 0 ? sandTop[c - 1] - sandPile[c - 1] : -1e9;
+      const ro = c < sandTop.length - 1 ? sandTop[c + 1] - sandPile[c + 1] : -1e9;
+      if (Math.max(lo, ro) - surf > 3) {
+        vx[i] += (ro > lo ? 1 : -1) * 0.8;
+        return;
+      }
+      if (sandPile[c] > Math.min(w, h) * 0.12) return;
+      sandOn[i] = 1;
+      sandX[i] = px[i];
+      sandY[i] = surf;
+      sandPile[c] += 0.8;
+    };
+  }
+  if (fx === 'portal' && headPts[0]) {
+    ensureFxArrays();
+    const p = headPts[0];
+    const bl = headBlend[0] ?? {};
+    const jaw = bl.jawOpen ?? 0;
+    if (jaw < 0.12) return null;
+    const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+    const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+    const mx = (X(13) + X(14)) / 2, my = (Y(13) + Y(14)) / 2;
+    const eyes = FACE_EYES.map((ring) => {
+      let ex = 0, ey = 0;
+      for (const q of ring) (ex += X(q)), (ey += Y(q));
+      return [ex / ring.length, ey / ring.length] as const;
+    });
+    const cx = p[p.length - 2], cy = p[p.length - 1];
+    const R = S * (1.5 + jaw * 2.5);
+    const core = S * 0.12;
+    return (i, dt) => {
+      const dx = mx - px[i], dy = my - py[i];
+      const d = Math.hypot(dx, dy) || 1;
+      if (d > R) return;
+      if (d < core) {
+        // Through: out of an eye, flung away from your face.
+        const e = eyes[i & 1];
+        const ox2 = e[0] - cx, oy2 = e[1] - cy;
+        const ol = Math.hypot(ox2, oy2) || 1;
+        px[i] = ox[i] = e[0];
+        py[i] = oy[i] = e[1];
+        const v = S * 0.06 * (0.6 + Math.random() * 0.8);
+        vx[i] = (ox2 / ol) * v + (Math.random() - 0.5) * v * 0.5;
+        vy[i] = (oy2 / ol) * v + (Math.random() - 0.5) * v * 0.5;
+        ghost[i] = 60;
+        hot[i] = HOT;
+        return;
+      }
+      ghost[i] = Math.max(ghost[i], 3);
+      const f = jaw * 1.6 * (1 - d / R) * dt;
+      vx[i] += (dx / d) * f - (dy / d) * f * 0.35;
+      vy[i] += (dy / d) * f + (dx / d) * f * 0.35;
+    };
+  }
+  if (fx === 'swarm' && beam) {
+    ensureFxArrays();
+    const b = beam;
+    const tx = b.x + b.dx * b.S * 3.2, ty = b.y + b.dy * b.S * 3.2;
+    const blink = b.k < 0.1;
+    return (i, dt) => {
+      if (i % 4) return;
+      const dx = tx - px[i], dy = ty - py[i];
+      const d = Math.hypot(dx, dy) || 1;
+      if (blink) {
+        // Blink: scattered.
+        if (d < b.S * 2) {
+          vx[i] -= (dx / d) * 1.5 * dt;
+          vy[i] -= (dy / d) * 1.5 * dt;
+        }
+        return;
+      }
+      const f = Math.min(1, d / (b.S * 0.8));
+      vx[i] += ((dx / d) * 0.9 * f - (dy / d) * 0.3 - vx[i] * 0.05) * dt;
+      vy[i] += ((dy / d) * 0.9 * f + (dx / d) * 0.3 - vy[i] * 0.05) * dt;
+      if (d < b.S) hot[i] = Math.max(hot[i], HOT * 0.35);
+    };
+  }
+  return null;
+}
+let moonA = 0;
+
 let figFxAt = 0;
 function figureFxTick(now: number) {
   const dt = figFxAt ? Math.min(0.1, (now - figFxAt) / 1000) : 0;
@@ -6482,6 +6901,11 @@ function figureFxTick(now: number) {
   gazeTick();
   smileTick();
   breathTick(now);
+  moodTick(dt);
+  twinTick(now);
+  burnTick(now, dt);
+  heartTick(now);
+  sandTick();
 }
 
 // The silhouette (or the whole head) with the face cut out of it and the
@@ -7798,7 +8222,7 @@ function cameraTick(now: number) {
   if (!handsTracked()) cam.hands = [];
   if (!poseTracked()) cam.poses = [];
   updateCamMap();
-  if (headObs() || bodyFaceOn() || ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze'].includes(figFx())) headTick(now);
+  if (headObs() || bodyFaceOn() || FACE_FX.includes(figFx())) headTick(now);
   else if (headPts.length) (headPts = []), headFrame++;
   if (isCam() && faceMode()) faceHomes();
   if (isCam() && skelMode()) skelHomes();
@@ -9919,9 +10343,10 @@ function buildShades() {
 // your colours in the upper half.
 function revealMix() {
   // Voice shaping's smile: every shade leans toward a warm orange.
-  if (warmShown > 0) {
-    const k = warmShown * 0.45;
-    shadeRgb = shadeRgb.map(([r, g, b]) => [r + (255 - r) * k, g + (150 - g) * k, b + (60 - b) * k] as Rgb);
+  if (warmShown !== 0) {
+    const k = Math.abs(warmShown) * 0.45;
+    const [tr, tg, tb] = warmShown > 0 ? [255, 150, 60] : [90, 160, 255];
+    shadeRgb = shadeRgb.map(([r, g, b]) => [r + (tr - r) * k, g + (tg - g) * k, b + (tb - b) * k] as Rgb);
     shades = shadeRgb.map(([r, g, b]) => `rgb(${r.toFixed(0)} ${g.toFixed(0)} ${b.toFixed(0)})`);
   }
   if (!rvShades) return;
@@ -10032,8 +10457,9 @@ function shadeIndex(i: number) {
   const k = Math.max(0, Math.min(SHADES - 1, (u * SHADES) | 0));
   if (rvShades) {
     // Revealed by flow: inside you, your colour there; elsewhere the scene's.
+    // Ink trail: the colour each particle picked up from you.
     const gx = (px[i] / RV) | 0, gy = (py[i] / RV) | 0;
-    const r = gx >= 0 && gy >= 0 && gx < rvW && gy < rvH ? rvGrid[gy * rvW + gx] : -1;
+    const r = inkOn ? (i < ink.length && inkT[i] > 0 ? ink[i] : -1) : gx >= 0 && gy >= 0 && gx < rvW && gy < rvH ? rvGrid[gy * rvW + gx] : -1;
     return r >= 0 ? (SHADES >> 1) + r : k >> 1;
   }
   return k;
