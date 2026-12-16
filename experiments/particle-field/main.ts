@@ -6956,8 +6956,8 @@ function moodTick(dt: number) {
   moodBurst *= Math.pow(0.02, dt);
 }
 
-// Afterimage burn: holding a pose burns your outline into the field; it
-// fades over about ten seconds.
+// Afterimage burn: holding a pose burns you into the field (your style's
+// detail, in ember colours, and a glowing outline); it fades over about ten seconds.
 const burnCanvas = document.createElement('canvas');
 let burnShotAt = 0;
 function burnTick(now: number, dt: number) {
@@ -6988,9 +6988,24 @@ function burnTick(now: number, dt: number) {
   eg.globalCompositeOperation = 'source-in';
   eg.fillStyle = 'rgb(255,130,50)';
   eg.fillRect(0, 0, W, H);
+  // The picture itself, its light and shade kept, recoloured as embers.
+  const inner = document.createElement('canvas');
+  inner.width = W;
+  inner.height = H;
+  const ig = inner.getContext('2d')!;
+  ig.drawImage(look, 0, 0, W, H);
+  ig.globalCompositeOperation = 'color';
+  ig.fillStyle = 'rgb(255,110,30)';
+  ig.fillRect(0, 0, W, H);
+  ig.globalCompositeOperation = 'destination-in';
+  ig.drawImage(look, 0, 0, W, H);
   g.globalCompositeOperation = 'lighter';
   g.globalAlpha = 0.25;
   g.drawImage(edge, 0, 0);
+  // Lighten, not add: holding still builds it up to the picture, no brighter.
+  g.globalCompositeOperation = 'lighten';
+  g.globalAlpha = 0.3;
+  g.drawImage(inner, 0, 0);
   g.globalAlpha = 1;
 }
 function drawBurn(light: boolean) {
