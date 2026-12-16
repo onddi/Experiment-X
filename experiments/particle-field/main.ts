@@ -8149,7 +8149,9 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
   const f = cam.faces[slot];
   if (!f || f.z.length <= 454 || !HEAD_3D_SHAPES.includes(headShape())) return null;
   const look = headLook();
-  const geo = [headFrame, headShape(), grow, w, h, headTick3d(), HEAD_3D_SHOULDERS.includes(headShape()) ? bodyFrame : 0, headShape() === 'word' ? settings.obsText : ''].join('|');
+  // Same as style, with a shared style (Kintsugi, the masks…): the shape is painted in it.
+  const sty = youLayer('head') && settings.obsYouHead === 'match' ? STYLE_IDS[youFaceStyle()] ?? 0 : 0;
+  const geo = [headFrame, headShape(), grow, w, h, headTick3d(), sty ? `s${sty}:${styleTick()}` : '', HEAD_3D_SHOULDERS.includes(headShape()) ? bodyFrame : 0, headShape() === 'word' ? settings.obsText : ''].join('|');
   const key = [geo, colour, look, look === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = head3dCache.get(slot);
   if (e && (e.key === key || (obGridPass && e.geo === geo))) return e;
@@ -8161,6 +8163,7 @@ function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
   const paint: HeadPaint = { col: rgbOf(colour), fill: 'colour', glow: look === 'light' ? 1 : look === 'dark' ? 2 : 0, word: settings.obsText };
   if (look === 'camera') Object.assign(paint, { fill: 'camera', video: cam.video, vid: [toSx(0), toSy(0), sc * mir, sc] });
   else if (look !== 'plain') Object.assign(paint, { fill: 'texture', tex: bodyMaterial(look as MaskKind), texKey: look });
+  if (sty) paint.style = { id: sty, inp: styleInputs(colour, slot) };
   if (!e) head3dCache.set(slot, (e = { geo: '', key: '', c: document.createElement('canvas'), cf: document.createElement('canvas'), split: false, at: { x: 0, y: 0, s: 0 } }));
   e.split = HEAD_WRAP.includes(headShape());
   const at = renderHead3D(e.c, headShape(), pose, paint, e.split ? e.cf : undefined);
