@@ -14,6 +14,9 @@ export type HeadPose = {
   move?: number; // how fast the head moves, 0..1
   still?: number; // seconds held still
   voice?: number; // how open the mouth is, 0..1
+  smile?: number; // 0..1
+  brow?: number; // brows raised, 0..1
+  sh?: [number, number][]; // your shoulders on screen, when the pose is tracked
 };
 export type HeadPaint = {
   col: [number, number, number]; // 0..1
@@ -23,10 +26,15 @@ export type HeadPaint = {
   video?: HTMLVideoElement;
   vid?: [number, number, number, number]; // screen → video pixels: (P - [0,1]) / [2,3]
   glow: 0 | 1 | 2; // none, glowing light, glowing darkness
+  word?: string; // for the orbiting word
 };
-export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'horns', 'ears', 'crown', 'spikes', 'shatter', 'melt', 'antlers', 'orbits', 'sliced', 'crystals', 'metal', 'thorns', 'lattice', 'halo', 'laurel', 'circlet', 'veil', 'visor', 'plumes', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom'];
+export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'horns', 'ears', 'crown', 'spikes', 'shatter', 'melt', 'antlers', 'orbits', 'sliced', 'crystals', 'metal', 'thorns', 'lattice', 'halo', 'laurel', 'circlet', 'veil', 'visor', 'plumes', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom', 'helm', 'flowers', 'phones', 'thornhalo', 'jelly', 'cloud', 'saturn', 'cranes', 'gears', 'candles', 'fireflies', 'word', 'perk', 'sun', 'antennae', 'hair', 'mohawk', 'braids', 'beard', 'collar', 'scarf', 'ruff', 'pauldrons', 'mantle', 'wings'];
 // Shapes that move on their own, so they redraw as time passes.
-export const HEAD_3D_MOVING = ['shatter', 'melt', 'orbits', 'metal', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom'];
+export const HEAD_3D_MOVING = ['shatter', 'melt', 'orbits', 'metal', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom', 'phones', 'jelly', 'cloud', 'saturn', 'cranes', 'gears', 'candles', 'fireflies', 'word', 'sun', 'antennae', 'hair', 'mohawk', 'braids', 'scarf', 'wings'];
+// Shapes framed lower and wider: they reach your neck and shoulders.
+export const HEAD_3D_LOW = ['hair', 'braids', 'collar', 'scarf', 'ruff', 'pauldrons', 'mantle', 'wings'];
+// Shapes placed by your shoulders (pose tracking).
+export const HEAD_3D_SHOULDERS = ['pauldrons', 'mantle', 'wings'];
 // Each shape's number in the shader, by name.
 const DEFS = HEAD_3D_SHAPES.map((s, i) => `#define S_${s.toUpperCase()} ${i + 1}\n`).join('');
 
@@ -36,7 +44,8 @@ uniform vec2 uOrig; uniform float uSide; uniform vec2 uRes;
 uniform vec3 uR, uU, uF; uniform vec2 uC; uniform float uL;
 uniform int uShape; uniform vec3 uCol; uniform int uFill; uniform int uGlow;
 uniform sampler2D uTex; uniform vec4 uVid; uniform vec2 uVidSize;
-uniform float uTime, uMove, uStill, uVoice, uFan;
+uniform float uTime, uMove, uStill, uVoice, uFan, uSmile, uBrow;
+uniform vec3 uShL, uShR; uniform sampler2D uWord;
 uniform int uLayer; // -1 all, 0 what's behind your face, 1 what's in front of it
 const vec3 HC = vec3(0.0, 0.1, -0.4);
 float hash(float n){ return fract(sin(n * 127.1) * 43758.5453); }
@@ -362,6 +371,439 @@ float atom(vec3 p){
   }
   return d;
 }
+// ---- Worn and round the head, second set ----
+// Gravity in the head's frame (screen down), and a sway that grows as you move.
+vec3 grav(){ return normalize(vec3(uR.y, uU.y, uF.y) + vec3(0.0, -0.001, 0.0)); }
+vec3 swayV(float k){ return vec3(sin(uTime * 1.7 + k), 0.0, cos(uTime * 1.3 + k * 1.3)) * (0.025 + 0.12 * uMove); }
+// A strand from a hanging the way gravity pulls, bent through its middle.
+float strand(vec3 p, vec3 a, vec3 ov, float len, float r0, float r1, float k){
+  vec3 G = grav();
+  vec3 m = a + ov * len * 0.25 + G * len * 0.45 + swayV(k) * 0.5;
+  vec3 b = m + ov * len * 0.05 + G * len * 0.5 + swayV(k + 0.7);
+  float rm = mix(r0, r1, 0.5);
+  return min(sdRCone(p, a, m, r0, rm), sdRCone(p, m, b, rm, r1));
+}
+// Horned helm: a dome down to the brow, a nose guard, and two swept horns.
+float helm(vec3 p){
+  vec3 e = p - vec3(0.0, 0.12, -0.4);
+  float dome = max(abs(sdEll(e, vec3(0.56, 0.72, 0.66))) - 0.025, 0.22 - p.y);
+  float rim = max(abs(sdEll(e, vec3(0.585, 0.74, 0.685))) - 0.012, abs(p.y - 0.26) - 0.035);
+  float nose = sdRBox(p - vec3(0.0, 0.1, 0.25), vec3(0.03, 0.16, 0.018), 0.01);
+  vec3 q = vec3(abs(p.x), p.yz);
+  vec3 a0 = vec3(0.46, 0.42, -0.38), a1 = vec3(0.8, 0.52, -0.34), a2 = vec3(0.98, 0.82, -0.26), a3 = vec3(0.92, 1.12, -0.12);
+  float h = min(min(sdRCone(q, a0, a1, 0.1, 0.075), sdRCone(q, a1, a2, 0.075, 0.045)), sdRCone(q, a2, a3, 0.045, 0.008));
+  return min(min(dome, rim), min(nose, h));
+}
+// Flower crown: a ring of small five-petalled blossoms over the brow.
+float flowers(vec3 p){
+  vec3 q = p - vec3(0.0, 0.47, -0.38);
+  q.yz = rot(q.yz, -0.12);
+  float an = atan(q.z, q.x);
+  float d = length(vec2(length(q.xz) - 0.5, q.y)) - 0.012;
+  float seg = 6.2831853 / 14.0;
+  float id = floor(an / seg + 0.5);
+  float ac = id * seg;
+  vec3 o = vec3(cos(ac), 0.0, sin(ac)), tg = vec3(-o.z, 0.0, o.x);
+  vec3 l = q - o * 0.5;
+  vec3 b = vec3(dot(l, tg), l.y, dot(l, o));
+  float sz = 0.8 + 0.4 * hash(id + 9.0);
+  b /= sz;
+  b.xy = rot(b.xy, id * 1.3);
+  float ph = atan(b.y, b.x);
+  float pr = mod(ph + 0.6283, 1.2566) - 0.6283;
+  float rr = length(b.xy);
+  vec3 pe = vec3(rr * cos(pr) - 0.05, rr * sin(pr), b.z - 0.012 * rr * 10.0 * rr);
+  float pet = sdEll(pe, vec3(0.05, 0.032, 0.01)) * 0.6;
+  float mid = length(b - vec3(0.0, 0.0, 0.012)) - 0.024;
+  return min(d, min(pet, mid) * sz);
+}
+// Headphones: a band over the top and cups that swell as you talk.
+float phones(vec3 p){
+  vec3 q = p - vec3(0.0, 0.08, -0.4);
+  float band = max(max(abs(length(q.xy / vec2(1.0, 1.15)) - 0.64) - 0.022, abs(q.z) - 0.06), -q.y - 0.02);
+  vec3 c = vec3(abs(q.x) - 0.62, q.y + 0.08, q.z);
+  float r = 0.19 + 0.035 * uVoice;
+  float cup = max(length(c.yz) - r, abs(c.x) - 0.065) - 0.02;
+  float pad = length(vec2(length(c.yz) - r * 0.8, c.x + 0.07)) - 0.045;
+  return min(band, min(cup, pad));
+}
+// Thorn halo: a dark ring of thorns behind your head.
+float thornhalo(vec3 p){
+  vec3 c = p - vec3(0.0, 0.45, -0.88);
+  c.yz = rot(c.yz, 0.25);
+  float an = atan(c.y, c.x);
+  float d = length(vec2(length(c.xy) - 0.52, c.z)) - 0.03 - 0.01 * sin(an * 30.0);
+  float seg = 6.2831853 / 18.0;
+  float id = floor(an / seg + 0.5);
+  vec2 cc = rot(c.xy, -id * seg);
+  bool inw = mod(id, 3.0) == 1.0;
+  float len = 0.1 + 0.14 * hash(id);
+  vec3 s = vec3(cc, c.z);
+  d = min(d, inw ? sdRCone(s, vec3(0.5, 0.0, 0.0), vec3(0.5 - len * 0.6, 0.02, 0.0), 0.028, 0.003) : sdRCone(s, vec3(0.53, 0.0, 0.0), vec3(0.53 + len, 0.03 * sin(id), 0.0), 0.03, 0.003));
+  return d;
+}
+// Jellyfish: a sheer bell over your head, tendrils trailing down past your face.
+float jellyBell(vec3 p){
+  vec3 q = p - vec3(0.0, 0.5, -0.4) - swayV(0.0) * 0.3;
+  float an = atan(q.z, q.x);
+  float b = abs(sdEll(q - vec3(0.0, 0.04 * sin(uTime * 1.6), 0.0), vec3(0.64, 0.5, 0.64))) - 0.014;
+  return max(b, -(q.y + 0.02 - 0.04 * sin(an * 8.0)));
+}
+float jelly(vec3 p){
+  float d = jellyBell(p);
+  for (int i = 0; i < 8; i++) {
+    float fi = float(i);
+    float a = fi / 8.0 * 6.2831853 + 0.4;
+    vec3 base = vec3(0.0, 0.5, -0.4) + vec3(cos(a) * 0.58, -0.02, sin(a) * 0.58);
+    vec3 ov = vec3(cos(a), 0.0, sin(a)) * 0.15;
+    vec3 w = vec3(sin(uTime * 1.4 + fi * 1.7), 0.0, cos(uTime * 1.1 + fi)) * 0.07;
+    d = min(d, strand(p, base, ov + w, 1.25 + 0.25 * hash(fi), 0.016, 0.004, fi));
+  }
+  return d;
+}
+// Rain cloud: a small cloud over your head, raining past you.
+float cloudPuff(vec3 p){
+  vec3 q = p - vec3(0.0, 0.98, -0.4);
+  q.x += 0.03 * sin(uTime * 0.5);
+  float d = sdEll(q, vec3(0.5, 0.14, 0.32));
+  d = smin(d, length(q - vec3(-0.2, 0.08, 0.0)) - 0.17, 0.1);
+  d = smin(d, length(q - vec3(0.06, 0.14, 0.02)) - 0.2, 0.1);
+  d = smin(d, length(q - vec3(0.27, 0.06, -0.03)) - 0.14, 0.1);
+  return d + 0.01 * sin(q.x * 30.0 + uTime) * sin(q.z * 25.0);
+}
+float cloud(vec3 p){
+  float d = cloudPuff(p);
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i);
+    float fall = fract(hash(fi) + uTime * (0.55 + 0.2 * hash(fi + 1.0)));
+    vec3 c = vec3((hash(fi + 2.0) - 0.5) * 0.85, 0.95 - fall * 2.3, -0.4 + (hash(fi + 3.0) - 0.5) * 0.6);
+    d = min(d, sdEll(p - c, vec3(0.012, 0.035, 0.012)));
+  }
+  return d;
+}
+// Saturn rings: two tilted rings round your head, turning.
+float saturn(vec3 p){
+  vec3 q = p - HC;
+  float d = 1e9;
+  for (int i = 0; i < 2; i++) {
+    float fi = float(i);
+    vec3 l = q;
+    l.xy = rot(l.xy, fi == 0.0 ? 0.35 : -0.5);
+    l.yz = rot(l.yz, fi == 0.0 ? 0.25 : -0.3);
+    float an = atan(l.z, l.x) + uTime * (fi == 0.0 ? 0.6 : -0.45);
+    float r = length(l.xz);
+    float R = fi == 0.0 ? 0.82 : 0.98, wd = (fi == 0.0 ? 0.11 : 0.05) * (0.85 + 0.15 * sin(an * 5.0));
+    float ring = max(abs(r - R) - wd, abs(l.y) - 0.006) + 0.003 * sin(r * 140.0);
+    d = min(d, ring * 0.8);
+  }
+  return d;
+}
+// Paper cranes: folded birds circling your head, flapping.
+float crane(vec3 l, float flap){
+  float body = sdEll(l, vec3(0.07, 0.018, 0.022));
+  float neck = sdRCone(l, vec3(0.05, 0.0, 0.0), vec3(0.13, 0.07, 0.0), 0.012, 0.004);
+  float head = sdRCone(l, vec3(0.13, 0.07, 0.0), vec3(0.16, 0.05, 0.0), 0.006, 0.002);
+  float tail = sdRCone(l, vec3(-0.05, 0.0, 0.0), vec3(-0.13, 0.07, 0.0), 0.012, 0.003);
+  vec3 w = vec3(l.x, l.y, abs(l.z));
+  w.yz = rot(w.yz, -flap);
+  float wing = max(abs(w.y) - 0.003, max(-w.z, max(abs(w.x) * 1.2 + w.z * 0.55 - 0.085, w.z - 0.15)));
+  return min(min(body, wing), min(min(neck, head), tail));
+}
+float cranes(vec3 p){
+  float d = 1e9;
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float th = fi / 6.0 * 6.2831853 + uTime * 0.35;
+    float R = 0.78 + 0.08 * hash(fi);
+    vec3 c = HC + vec3(R * cos(th), (hash(fi + 1.0) - 0.5) * 0.9 + 0.06 * sin(uTime * 1.3 + fi), R * sin(th));
+    vec3 l = p - c;
+    // Flying along the circle: forward is the tangent.
+    vec3 fw = vec3(-sin(th), 0.0, cos(th)), up = vec3(0.0, 1.0, 0.0), sd = cross(fw, up);
+    l = vec3(dot(l, fw), dot(l, up), dot(l, sd));
+    d = min(d, crane(l, 0.5 * sin(uTime * 6.0 + fi * 1.9)));
+  }
+  return d;
+}
+// Clockwork: meshing gears turning at your temples.
+float gear(vec3 l, float R, float a){
+  float r = length(l.yz);
+  float an = atan(l.z, l.y) + a;
+  float n = floor(R * 80.0);
+  float ro = R + 0.02 * smoothstep(-0.3, 0.3, sin(an * n));
+  float g = max(r - ro, -(r - R * 0.32));
+  float spokes = max(abs(r - R * 0.62) - R * 0.22, -abs(sin(an * 3.0)) + 0.35) ;
+  g = max(g, -spokes);
+  return max(g * 0.7, abs(l.x) - 0.022);
+}
+float gears(vec3 p){
+  vec3 q = vec3(abs(p.x), p.yz);
+  // Turned toward the front, so you see their faces.
+  q -= vec3(0.56, 0.3, -0.36);
+  q.xz = rot(q.xz, 0.85);
+  q += vec3(0.56, 0.3, -0.36);
+  float t = uTime * 0.8;
+  float d = gear(q - vec3(0.56, 0.3, -0.36), 0.16, t);
+  d = min(d, gear(q - vec3(0.6, 0.13, -0.18), 0.09, -t * 0.16 / 0.09 + 0.3));
+  d = min(d, gear(q - vec3(0.58, 0.47, -0.51), 0.07, -t * 0.16 / 0.07 + 0.2));
+  return d;
+}
+// Candle crown: a ring of candles, each with a flickering flame.
+float candleFlame(vec3 p){
+  vec3 q = p - vec3(0.0, 0.58, -0.4);
+  float an = atan(q.z, q.x);
+  float seg = 6.2831853 / 7.0;
+  float id = floor(an / seg + 0.5);
+  float ac = id * seg;
+  float h = 0.12 + 0.07 * hash(id);
+  vec3 c = vec3(cos(ac) * 0.42, h + 0.065, sin(ac) * 0.42);
+  vec3 f = q - c;
+  float fl = sin(uTime * 13.0 + id * 2.1) * 0.5 + sin(uTime * 23.0 + id) * 0.5;
+  f.x -= 0.012 * fl * (f.y + 0.03) * 10.0;
+  f.y *= 1.0 + 0.6 * smoothstep(0.0, 0.05, f.y);
+  return length(f) - 0.03 - 0.004 * fl;
+}
+float candles(vec3 p){
+  vec3 q = p - vec3(0.0, 0.58, -0.4);
+  float an = atan(q.z, q.x);
+  float ring = max(abs(length(q.xz) - 0.42) - 0.03, abs(q.y) - 0.035);
+  float seg = 6.2831853 / 7.0;
+  float id = floor(an / seg + 0.5);
+  float ac = id * seg;
+  float h = 0.12 + 0.07 * hash(id);
+  vec3 c = q - vec3(cos(ac) * 0.42, 0.0, sin(ac) * 0.42);
+  float wax = max(length(c.xz) - 0.032, max(-c.y, c.y - h)) - 0.004;
+  wax = min(wax, length(c - vec3(0.0, h + 0.02, 0.0)) - 0.005);
+  return min(min(ring, wax), candleFlame(p));
+}
+// Fireflies: drift in close while you hold still, scatter when you move.
+vec3 flyAt(float i){
+  float R = mix(1.05, 0.62, smoothstep(0.5, 3.0, uStill)) + 0.45 * uMove;
+  float th = i * 2.399 + uTime * (0.25 + 0.2 * hash(i));
+  float y = (hash(i + 1.0) - 0.5) * 1.3 + 0.08 * sin(uTime * 1.2 + i);
+  return HC + vec3(R * cos(th), y, R * sin(th)) * (0.85 + 0.3 * hash(i + 2.0));
+}
+float fireflies(vec3 p){
+  float d = 1e9;
+  for (int i = 0; i < 16; i++) d = min(d, length(p - flyAt(float(i))) - 0.016 - 0.008 * hash(float(i) + 5.0));
+  return d;
+}
+// Orbiting word: a band of letters circling your head.
+float wordBand(vec3 p){
+  vec3 q = p - vec3(0.0, 0.5, -0.4);
+  q.yz = rot(q.yz, 0.18);
+  return max(abs(length(q.xz) - 0.74) - 0.003, abs(q.y) - 0.075);
+}
+float wordInk(vec3 p){
+  vec3 q = p - vec3(0.0, 0.5, -0.4);
+  q.yz = rot(q.yz, 0.18);
+  if (q.z < -0.05) return 0.0; // only the near side: the far side would read backwards
+  float u = fract(-(atan(q.z, q.x) / 6.2831853) + uTime * 0.05);
+  return texture2D(uWord, vec2(u, 0.5 - q.y / 0.15)).a;
+}
+// ---- Shapes that react to you ----
+// Perky ears: droop when you're neutral, prick up when you smile.
+float perk(vec3 p){
+  vec3 q = vec3(abs(p.x), p.yz);
+  vec3 b = vec3(0.3, 0.62, -0.4);
+  float s = smoothstep(0.05, 0.5, uSmile);
+  vec3 dir = normalize(mix(vec3(0.95, -0.25, 0.25), vec3(0.3, 1.0, 0.05), s) + vec3(0.0, 0.25 * uBrow, 0.0));
+  vec3 sd = normalize(cross(dir, vec3(0.0, 0.0, 1.0)));
+  vec3 nz = cross(sd, dir);
+  vec3 l = q - b;
+  l = vec3(dot(l, sd), dot(l, dir), dot(l, nz) * 2.6);
+  float ear = sdRCone(l, vec3(0.0), vec3(0.0, 0.34, 0.0), 0.13, 0.02) / 2.6;
+  float inner = sdRCone(l - vec3(0.0, 0.0, 0.1), vec3(0.0, 0.05, 0.0), vec3(0.0, 0.3, 0.0), 0.085, 0.01) / 2.6;
+  return max(ear, -inner);
+}
+// Sunburst: a disc of rays behind your head that flare as you open your mouth.
+float sun(vec3 p){
+  vec3 c = p - vec3(0.0, 0.15, -0.95);
+  float an = atan(c.y, c.x);
+  float r = length(c.xy);
+  float ring = max(abs(r - 0.62) - 0.04, abs(c.z) - 0.02);
+  float seg = 6.2831853 / 16.0;
+  float id = floor(an / seg + 0.5);
+  vec2 cc = rot(c.xy, -id * seg);
+  float len = 0.14 + 0.08 * mod(id, 2.0) + 0.5 * uVoice + 0.03 * sin(uTime * 3.0 + id);
+  float ray = max(max(abs(cc.y) - 0.045 * (1.0 - (cc.x - 0.66) / len), 0.66 - cc.x), max(cc.x - 0.66 - len, abs(c.z) - 0.012));
+  return min(ring, ray * 0.8);
+}
+// Antennae: two stalks that bob as you move, their tips lighting up when you smile.
+vec3 antTip(float s){
+  vec3 G = grav();
+  return vec3(s * 0.34, 1.12, -0.28) + G * 0.06 + swayV(s) * 1.5 + vec3(0.0, 0.03 * sin(uTime * 3.0 + s), 0.0) * (1.0 + 3.0 * uMove);
+}
+float antennae(vec3 p){
+  float d = 1e9;
+  for (int i = 0; i < 2; i++) {
+    float s = float(i) * 2.0 - 1.0;
+    vec3 a = vec3(s * 0.14, 0.68, -0.36), t = antTip(s);
+    vec3 m = mix(a, t, 0.5) + vec3(s * 0.08, -0.02, 0.0);
+    d = min(d, min(sdRCone(p, a, m, 0.016, 0.011), sdRCone(p, m, t, 0.011, 0.008)));
+    d = min(d, length(p - t) - 0.06 * (1.0 + 0.35 * uSmile));
+  }
+  return d;
+}
+// ---- Hair ----
+// Long hair: a cap over the crown, a fringe, and strands that hang the way gravity pulls.
+float hairCap(vec3 p){
+  float e = sdEll(p - vec3(0.0, 0.13, -0.43), vec3(0.55, 0.72, 0.64));
+  return max(e, min(0.36 - p.y + 0.12 * p.x * p.x, p.z + 0.2));
+}
+float hair(vec3 p){
+  float d = hairCap(p);
+  for (int i = 0; i < 12; i++) {
+    float fi = float(i);
+    float a = mix(-0.25, 3.39, fi / 11.0);
+    vec3 o = vec3(cos(a), 0.0, -sin(a) * 0.9);
+    vec3 base = vec3(0.0, 0.32, -0.45) + vec3(o.x * 0.5, 0.0, o.z * 0.55);
+    d = smin(d, strand(p, base, o * 0.35, 1.25 + 0.15 * hash(fi), 0.11, 0.05, fi), 0.09);
+  }
+  return d + 0.004 * sin(atan(p.z + 0.4, p.x) * 90.0);
+}
+// Mohawk: a crest of tufts from brow to nape, flopping with your movement.
+float mohawk(vec3 p){
+  float d = 1e9;
+  vec3 G = grav();
+  for (int i = 0; i < 11; i++) {
+    float fi = float(i);
+    float ph = 0.9 + fi * 0.24;
+    vec3 n = vec3(0.0, sin(ph), cos(ph));
+    vec3 b = HC + vec3(0.0, n.y * 0.62, n.z * 0.56);
+    float len = 0.26 + 0.14 * sin(ph * 0.95);
+    vec3 t = b + n * len + G * len * 0.25 + swayV(fi * 0.3) * 0.8;
+    vec3 l = p;
+    l.x *= 2.4;
+    d = min(d, sdRCone(l, vec3(b.x * 2.4, b.yz), vec3(t.x * 2.4, t.yz), 0.15, 0.01) / 2.4);
+  }
+  return d;
+}
+// Topknot and braids: a bun on top and two braids swinging behind your ears.
+float braids(vec3 p){
+  float d = length(p - vec3(0.0, 0.86, -0.48)) - 0.16;
+  d = min(d, length(vec2(length((p - vec3(0.0, 0.74, -0.47)).xz) - 0.1, p.y - 0.74)) - 0.025);
+  d = min(d, hairCap(p) + 0.01);
+  vec3 G = grav();
+  for (int s = 0; s < 2; s++) {
+    float sg = float(s) * 2.0 - 1.0;
+    vec3 a = vec3(sg * 0.42, 0.05, -0.6);
+    for (int k = 0; k < 8; k++) {
+      float fk = float(k);
+      float u = fk / 7.0;
+      vec3 c = a + G * (0.13 * fk) + swayV(sg) * u * u * 2.0 + vec3(sg * 0.04 * u, 0.0, -0.03 * u);
+      c.x += 0.022 * (mod(fk, 2.0) * 2.0 - 1.0);
+      d = smin(d, sdEll(p - c, vec3(0.058, 0.075, 0.058) * (1.0 - 0.25 * u)), 0.03);
+    }
+  }
+  return d;
+}
+// ---- Lower face and neck ----
+// Beard: full round the jaw, a moustache, the mouth left open; it drops as your jaw does.
+float beard(vec3 p){
+  vec3 q = p;
+  q.y += uVoice * 0.12 * smoothstep(-0.32, -0.55, p.y);
+  float b = sdEll(q - vec3(0.0, -0.5, -0.14), vec3(0.42, 0.33, 0.37));
+  b = max(b, q.y + 0.18 - 0.5 * q.x * q.x - 0.2 * smoothstep(0.25, 0.4, abs(q.x)));
+  vec2 m = (p.xy - vec2(0.0, -0.3 - uVoice * 0.05)) / vec2(0.15, 0.05 + 0.1 * uVoice);
+  b = max(b, -(length(m) - 1.0) * 0.05);
+  vec3 mo = vec3(abs(p.x), p.yz) - vec3(0.08, -0.23, 0.13);
+  mo.xy = rot(mo.xy, -0.3);
+  float must = sdEll(mo, vec3(0.1, 0.03, 0.04));
+  return min(b, must) + 0.006 * sin(p.x * 80.0 + p.y * 30.0) * sin(p.y * 90.0);
+}
+// High collar: a stiff stand-up collar round the back of your neck, open at the front.
+float collar(vec3 p){
+  vec3 q = p - vec3(0.0, -0.85, -0.42);
+  float an = atan(q.x, q.z);
+  float fa = abs(an);
+  float r = 0.36 + 0.28 * smoothstep(-0.3, 0.55, q.y);
+  float shell = abs(length(q.xz / vec2(1.0, 0.85)) - r) - 0.014;
+  float top = 0.55 - 0.35 * smoothstep(2.2, 0.7, fa);
+  return max(shell, max(max(q.y - top, -q.y - 0.3), 0.55 - fa)) * 0.8;
+}
+// Scarf: two loops round your neck, its end hanging down your front.
+float scarf(vec3 p){
+  vec3 q = p - vec3(0.0, -0.86, -0.4);
+  float d = 1e9;
+  for (int i = 0; i < 2; i++) {
+    float fi = float(i);
+    vec3 l = q - vec3(0.0, -fi * 0.13, 0.0);
+    l.xy = rot(l.xy, 0.12 - fi * 0.22);
+    float an = atan(l.z, l.x);
+    d = smin(d, length(vec2(length(l.xz / vec2(1.0, 0.88)) - 0.42, l.y)) - 0.1 - 0.01 * sin(an * 26.0) * sin(l.y * 60.0), 0.04);
+  }
+  vec3 a = vec3(0.18, -0.95, 0.0), G = grav();
+  vec3 b = a + G * 0.62 + swayV(2.0) * 1.2 + vec3(0.0, 0.0, 0.06);
+  vec3 ba = b - a;
+  float bl = length(ba);
+  float hu = dot(p - a, ba) / (bl * bl);
+  vec3 c = p - a - ba * clamp(hu, 0.0, 1.0);
+  vec3 wv = normalize(cross(ba, vec3(0.0, 0.0, 1.0)));
+  vec3 tv = normalize(cross(wv, ba));
+  float tail = max(max(abs(dot(c, wv)) - 0.09, abs(dot(c, tv)) - 0.025), (abs(hu - 0.5) - 0.5) * bl) - 0.006;
+  return min(d, tail);
+}
+// Ruff: a pleated collar round your neck.
+float ruff(vec3 p){
+  vec3 q = p - vec3(0.0, -0.8, -0.4);
+  q.yz = rot(q.yz, -0.12);
+  float an = atan(q.z, q.x);
+  float r = length(q.xz / vec2(1.0, 0.9));
+  float y = q.y - 0.065 * sin(an * 26.0) * smoothstep(0.3, 0.62, r);
+  return max(abs(y) - 0.03, max(r - 0.7, 0.3 - r)) * 0.55;
+}
+// ---- Shoulders (where your shoulders are, from pose tracking) ----
+float pauldrons(vec3 p){
+  float d = 1e9;
+  float sw = length(uShR - uShL);
+  for (int i = 0; i < 2; i++) {
+    vec3 sh = i == 0 ? uShL : uShR;
+    float sg = i == 0 ? -1.0 : 1.0;
+    float k = sw * 0.24;
+    for (int j = 0; j < 3; j++) {
+      float fj = float(j);
+      vec3 c = sh + vec3(sg * k * 0.22 * fj, k * (0.25 - 0.38 * fj), 0.0);
+      vec3 e = (p - c) / k;
+      e.xy = rot(e.xy, -sg * 0.35);
+      float plate = max(abs(sdEll(e, vec3(1.0 - 0.1 * fj, 0.62, 0.9 - 0.08 * fj))) - 0.07, -e.y - 0.1);
+      d = min(d, plate * k);
+    }
+  }
+  return d;
+}
+float mantle(vec3 p){
+  vec3 m = (uShL + uShR) * 0.5;
+  float hw = length(uShR - uShL) * 0.5;
+  vec3 q = p - m - vec3(0.0, 0.08, 0.0);
+  float an = atan(q.x, q.z);
+  float shell = abs(sdEll(q, vec3(hw * 1.18, hw * 0.62, hw * 0.75))) - 0.022 - 0.012 * sin(an * 14.0);
+  float neck = length((p - vec3(0.0, 0.0, -0.4)).xz) - 0.3;
+  float cut = max(-q.y - hw * 0.32 + 0.03 * sin(an * 9.0), -neck);
+  return max(shell * 0.8, cut);
+}
+float wings(vec3 p){
+  float d = 1e9;
+  for (int i = 0; i < 2; i++) {
+    vec3 sh = i == 0 ? uShL : uShR;
+    float sg = i == 0 ? -1.0 : 1.0;
+    vec3 q = p - sh - vec3(-sg * 0.12, 0.18, -0.42);
+    q.x *= sg;
+    q.xy = rot(q.xy, -(0.2 + 0.25 * sin(uTime * 2.4) * (0.4 + uMove)));
+    for (int k = 0; k < 5; k++) {
+      float fk = float(k);
+      float a = 0.25 + fk * 0.26;
+      vec3 dir = normalize(vec3(sin(a), cos(a), -0.15));
+      vec3 sd = normalize(cross(vec3(0.0, 0.0, 1.0), dir));
+      vec3 l = vec3(dot(q, sd), dot(q, dir), dot(q, cross(dir, sd)));
+      float len = 0.62 - 0.08 * fk;
+      l.z -= 0.1 * l.y * l.y;
+      float blade = sdEll(l - vec3(0.0, len * 0.55, 0.0), vec3(0.08, len * 0.46, 0.01)) * 0.5;
+      d = min(d, blade);
+    }
+    d = min(d, length(q) - 0.06);
+  }
+  return d;
+}
 float map(vec3 p){
   if (uShape == S_SHATTER) return shatter(p);
   if (uShape == S_MELT) return melt(p);
@@ -384,6 +826,31 @@ float map(vec3 p){
   if (uShape == S_PETALS) return petals(p);
   if (uShape == S_SMOKE) return smoke(p);
   if (uShape == S_ATOM) return atom(p);
+  if (uShape == S_HELM) return helm(p);
+  if (uShape == S_FLOWERS) return flowers(p);
+  if (uShape == S_PHONES) return phones(p);
+  if (uShape == S_THORNHALO) return thornhalo(p);
+  if (uShape == S_JELLY) return jelly(p);
+  if (uShape == S_CLOUD) return cloud(p);
+  if (uShape == S_SATURN) return saturn(p);
+  if (uShape == S_CRANES) return cranes(p);
+  if (uShape == S_GEARS) return gears(p);
+  if (uShape == S_CANDLES) return candles(p);
+  if (uShape == S_FIREFLIES) return fireflies(p);
+  if (uShape == S_PERK) return perk(p);
+  if (uShape == S_SUN) return sun(p);
+  if (uShape == S_ANTENNAE) return antennae(p);
+  if (uShape == S_HAIR) return hair(p);
+  if (uShape == S_MOHAWK) return mohawk(p);
+  if (uShape == S_BRAIDS) return braids(p);
+  if (uShape == S_BEARD) return beard(p);
+  if (uShape == S_COLLAR) return collar(p);
+  if (uShape == S_SCARF) return scarf(p);
+  if (uShape == S_RUFF) return ruff(p);
+  if (uShape == S_PAULDRONS) return pauldrons(p);
+  if (uShape == S_MANTLE) return mantle(p);
+  if (uShape == S_WINGS) return wings(p);
+  if (uShape == S_WORD) return wordBand(p);
   vec3 q = vec3(abs(p.x), p.yz);
   // Bubble: a glass sphere round the whole head.
   if (uShape == 1) return abs(length(p - vec3(0.0, 0.04, -0.3)) - 0.7) - 0.01;
@@ -461,14 +928,17 @@ void main(){
   for (int i = 0; i < 90; i++) {
     float d = map(ro + rd * t);
     dm = min(dm, d);
-    if (d < 0.0015) { hit = true; break; }
+    if (d < 0.0015) {
+      if (uShape == S_WORD && wordInk(ro + rd * t) < 0.5) { t += 0.012; continue; }
+      hit = true; break;
+    }
     t += d;
     if (t > 9.0) break;
   }
   float px = uSide / uRes.x / uL;
   if (!hit) {
     if (uLayer == 1) { gl_FragColor = vec4(0.0); return; }
-    float a = 1.0 - smoothstep(0.0, px, dm); gl_FragColor = vec4(uCol * 0.15 * a, a); return;
+    float a = uShape == S_WORD ? 0.0 : 1.0 - smoothstep(0.0, px, dm); gl_FragColor = vec4(uCol * 0.15 * a, a); return;
   }
   vec3 p = ro + rd * t;
   if (uLayer >= 0) {
@@ -492,7 +962,7 @@ void main(){
   float ao = 0.55 + 0.45 * clamp(map(p + n * 0.08) / 0.08, 0.0, 1.0);
   vec3 base = uCol;
   float shine = 0.35;
-  if (uShape == S_CRYSTALS || uShape == S_METAL || uShape == S_CIRCLET || uShape == S_SHARDS) shine = 0.9;
+  if (uShape == S_CRYSTALS || uShape == S_METAL || uShape == S_CIRCLET || uShape == S_SHARDS || uShape == S_GEARS || uShape == S_HELM || uShape == S_PAULDRONS || uShape == S_PHONES) shine = 0.9;
   if (uFill == 1) base = tri(p, n);
   if (uFill == 2) base = texture2D(uTex, (P - uVid.xy) / uVid.zw / uVidSize).rgb;
   vec3 col = base * (0.22 + 0.9 * diff) * ao + vec3(spec * shine) + base * fres * 0.25;
@@ -510,6 +980,16 @@ void main(){
     float tw = uShape == S_STARS ? 0.75 + 0.25 * sin(uTime * 3.0 + dot(p, vec3(40.0, 31.0, 23.0))) : 1.0;
     col = (mix(uCol, vec3(1.0), 0.55) * (0.8 + 0.35 * diff) + vec3(1.0) * fres * 0.5) * tw;
   }
+  // Lights of the second set: fireflies, candle flames, the sunburst as you
+  // open your mouth, the antennae's tips as you smile.
+  if (uShape == S_FIREFLIES || (uShape == S_CANDLES && candleFlame(p) < 0.01)) {
+    vec3 hot = uShape == S_CANDLES ? vec3(1.0, 0.72, 0.3) : mix(uCol, vec3(1.0, 1.0, 0.7), 0.6);
+    col = mix(hot, vec3(1.0), 0.45 * (1.0 - fres)) * (1.1 + 0.2 * sin(uTime * 9.0 + p.x * 40.0));
+  }
+  if (uShape == S_SUN) col = mix(col, mix(uCol, vec3(1.0, 0.95, 0.75), 0.6) * 1.2, 0.3 + 0.7 * uVoice);
+  if (uShape == S_ANTENNAE && min(length(p - antTip(-1.0)), length(p - antTip(1.0))) < 0.1) col = mix(col, mix(uCol, vec3(1.0), 0.6) * 1.3, smoothstep(0.05, 0.5, uSmile) * 0.9 + 0.1);
+  if (uShape == S_THORNHALO) col *= 0.45;
+  if (uShape == S_CLOUD && cloudPuff(p) < 0.01) col = mix(uCol, vec3(0.92), 0.65) * (0.55 + 0.5 * diff) + vec3(0.1) * fres;
   if (uFill == 0 && uShape == S_PETALS) col = mix(uCol, vec3(1.0), 0.2) * (0.6 + 0.55 * diff) + vec3(spec * 0.3);
   if (uShape == S_ROUND && uFill == 0) {
     // Glass: clear face-on, bright at the rim, with the light's highlight.
@@ -538,11 +1018,45 @@ void main(){
     sheer = 0.75 * (1.0 - 0.75 * fres);
     col = mix(uCol, vec3(0.85), 0.55) * (0.5 + 0.6 * diff);
   }
+  if (uShape == S_JELLY) {
+    sheer = 0.35 + 0.45 * fres + 0.3 * spec;
+    col = mix(uCol, vec3(1.0), 0.35 + 0.3 * fres) * (0.6 + 0.5 * diff) + vec3(spec) + uCol * 0.3 * (0.5 + 0.5 * sin(uTime * 2.0 - p.y * 8.0));
+  }
   if (sheer < 1.0) { gl_FragColor = vec4(col * sheer, sheer); return; }
   gl_FragColor = vec4(col, 1.0);
 }`;
 
 let gl: WebGL2RenderingContext | null | undefined;
+// The orbiting word, repeated round a strip, on texture unit 1.
+let wTex: WebGLTexture | null = null;
+let wFor: string | null = null;
+function wordTex(word: string) {
+  if (!gl) return;
+  gl.activeTexture(gl.TEXTURE1);
+  if (!wTex) wTex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, wTex);
+  gl.uniform1i(U.uWord, 1);
+  const w = (word.trim() || 'PARTICLES').toUpperCase();
+  if (wFor !== w) {
+    wFor = w;
+    const c = document.createElement('canvas');
+    c.width = 2048;
+    c.height = 128;
+    const g = c.getContext('2d')!;
+    g.font = '700 96px system-ui, sans-serif';
+    g.textBaseline = 'middle';
+    const unit = `${w}  ·  `;
+    const uw = g.measureText(unit).width;
+    const n = Math.max(1, Math.round(2048 / uw));
+    g.setTransform(2048 / (uw * n), 0, 0, 1, 0, 0);
+    for (let k = 0; k < n; k++) g.fillText(unit, k * uw, 66);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  }
+  gl.activeTexture(gl.TEXTURE0);
+}
 let glc: HTMLCanvasElement;
 let prog: WebGLProgram;
 const U: Record<string, WebGLUniformLocation | null> = {};
@@ -573,7 +1087,7 @@ function init(): boolean {
     return false;
   }
   gl.useProgram(prog);
-  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uVid', 'uVidSize', 'uTime', 'uMove', 'uStill', 'uVoice', 'uFan', 'uLayer']) U[k] = gl.getUniformLocation(prog, k);
+  for (const k of ['uOrig', 'uSide', 'uRes', 'uR', 'uU', 'uF', 'uC', 'uL', 'uShape', 'uCol', 'uFill', 'uGlow', 'uTex', 'uVid', 'uVidSize', 'uTime', 'uMove', 'uStill', 'uVoice', 'uFan', 'uLayer', 'uSmile', 'uBrow', 'uShL', 'uShR', 'uWord']) U[k] = gl.getUniformLocation(prog, k);
   const b = gl.createBuffer();
   gl.bindBuffer(gl.ARRAY_BUFFER, b);
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -593,11 +1107,14 @@ export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPo
   if (!init() || !gl) return null;
   const id = HEAD_3D_SHAPES.indexOf(shape) + 1;
   if (id < 1) return null;
-  const side = pose.L * 3;
+  const low = HEAD_3D_LOW.includes(shape);
+  const side = pose.L * (low ? 4.4 : 3);
   // Centred a little above the face: the skull, horns and crown rise over it.
-  const ox = pose.cx - pose.U[0] * pose.L * 0.2 - side / 2;
-  const oy = pose.cy - pose.U[1] * pose.L * 0.2 - side / 2;
-  const N = Math.max(64, Math.min(420, Math.round(side)));
+  // Hair, collars and shoulders reach down, so those are framed lower.
+  const up = low ? -0.45 : 0.2;
+  const ox = pose.cx - pose.U[0] * pose.L * up - side / 2;
+  const oy = pose.cy - pose.U[1] * pose.L * up - side / 2;
+  const N = Math.max(64, Math.min(low ? 560 : 420, Math.round(side)));
   if (glc.width !== N) (glc.width = N), (glc.height = N);
   gl.viewport(0, 0, N, N);
   gl.useProgram(prog);
@@ -614,6 +1131,21 @@ export function renderHead3D(out: HTMLCanvasElement, shape: string, pose: HeadPo
   gl.uniform1f(U.uMove, pose.move ?? 0);
   gl.uniform1f(U.uStill, pose.still ?? 0);
   gl.uniform1f(U.uVoice, pose.voice ?? 0);
+  gl.uniform1f(U.uSmile, pose.smile ?? 0);
+  gl.uniform1f(U.uBrow, pose.brow ?? 0);
+  // Your shoulders in the head's frame (a guess below the jaw when untracked).
+  let shL: number[] = [-1.0, -1.35, -0.45], shR: number[] = [1.0, -1.35, -0.45];
+  if (pose.sh) {
+    const loc = ([x, y]: [number, number]) => {
+      const r = [x - pose.cx, y - pose.cy, 0];
+      return [(r[0] * pose.R[0] + r[1] * pose.R[1]) / pose.L, (r[0] * pose.U[0] + r[1] * pose.U[1]) / pose.L, -0.45];
+    };
+    const a = loc(pose.sh[0]), b = loc(pose.sh[1]);
+    [shL, shR] = a[0] < b[0] ? [a, b] : [b, a];
+  }
+  gl.uniform3fv(U.uShL, shL);
+  gl.uniform3fv(U.uShR, shR);
+  wordTex(paint.word ?? '');
   // Sliced fans out as you turn away from the camera.
   gl.uniform1f(U.uFan, 0.1 + Math.min(0.6, Math.abs(pose.F[0]) * 1.5));
   gl.uniform3fv(U.uCol, paint.col);
