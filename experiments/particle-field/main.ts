@@ -1446,7 +1446,7 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
       if (headPts.length) g.drawImage(withFace(String(g.fillStyle), 'head'), 0, 0, w, h);
     } else if (obGridPass) {
       const parts = settings.obsHeadParts;
-      headPts.forEach((p, k) => traceHead(g, p, parts, settings.obsHead, headBlend[k], k));
+      headPts.forEach((p, k) => traceHead(g, p, parts, parts === 'head' ? headGrow() : settings.obsHead, headBlend[k], k));
     } else if (headPts.length) g.drawImage(headLayer(String(g.fillStyle)), 0, 0, w, h);
   }
 }
@@ -1469,7 +1469,7 @@ function headLayer(colour: string) {
   const g = c.getContext('2d')!;
   g.fillStyle = colour;
   const parts = S.obsHeadParts === 'both' ? 'features' : S.obsHeadParts;
-  headPts.forEach((p, k) => traceHead(g, p, parts, S.obsHead, headBlend[k], k));
+  headPts.forEach((p, k) => traceHead(g, p, parts, parts === 'head' ? headGrow() : S.obsHead, headBlend[k], k));
   if (parts === 'head') paintHead(g);
   return c;
 }
@@ -1482,6 +1482,11 @@ function headLook(): string {
   if (h !== 'match') return h;
   const st = settings.obsYouStyle;
   return st === 'camera' || HEAD_MATS.includes(st) ? st : 'plain';
+}
+// A styled head is drawn a little larger than a plain one (the face keeps its
+// size), so there is a band of it round the face to see.
+function headGrow(): number {
+  return settings.obsHead + (headLook() === 'plain' ? 0 : 0.25);
 }
 // Paints the head already drawn on g (one colour) in the head style, shaded
 // darker at its edges so it reads as round.
@@ -1520,8 +1525,8 @@ function paintHead(g: CanvasRenderingContext2D) {
   rg.fillRect(0, 0, rim.width, rim.height);
   rg.globalCompositeOperation = 'destination-out';
   rg.drawImage(shape, 0, 0);
-  g.filter = `blur(${Math.max(5, S * 0.1).toFixed(0)}px)`;
-  g.globalAlpha = 0.8;
+  g.filter = `blur(${Math.max(3, S * 0.035).toFixed(0)}px)`;
+  g.globalAlpha = 0.45;
   g.drawImage(rim, 0, 0);
   g.restore();
 }
@@ -1530,7 +1535,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : youAs === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${S.obsHeadParts}:${headGrow()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -7016,7 +7021,7 @@ function withFace(colour: string, base: 'body' | 'head') {
     g.drawImage(bodyMask(colour), 0, 0);
     g.restore();
   } else {
-    for (const p of headPts) traceHead(g, p, 'head', grow);
+    for (const p of headPts) traceHead(g, p, 'head', headGrow());
     paintHead(g);
   }
   // The face a little inside its outline, so a rim stays round it.
