@@ -1,4 +1,5 @@
 import { rocketPoints, type ModelAnim } from './media.ts';
+import { FRACTAL_GEOS, FRACTAL_ICONS, isFractalGeo, fractalPoint, drawFractalIcon } from './fractals.ts';
 // Ready-made shapes for the particles: icons drawn on a canvas (then traced
 // like text), and curves and 3D solids worked out as points, so they can
 // turn and breathe while the particles hold them.
@@ -10,6 +11,7 @@ export const ICON_SHAPES: [string, string][] = [
   ['crown', 'Crown'], ['snowflake', 'Snowflake'], ['tree', 'Pine tree'], ['fish', 'Fish'], ['rocket', 'Rocket'], ['butterfly', 'Butterfly'],
   ['flame', 'Flame'], ['cat', 'Cat'], ['yinyang', 'Yin yang'], ['anchor', 'Anchor'], ['key', 'Key'], ['house', 'House'], ['shades', 'Sunglasses'], ['pixelshades', 'Pixel shades'],
   ['ankh', 'Ankh'], ['radiation', 'Radiation'], ['triskele', 'Triskele'], ['compass', 'Compass star'], ['lotus', 'Lotus'],
+  ...FRACTAL_ICONS,
 ];
 export const isIcon = (id: string) => ICON_SHAPES.some(([k]) => k === id);
 
@@ -43,6 +45,7 @@ export function drawIcon(g: CanvasRenderingContext2D, id: string, cx: number, cy
   g.strokeStyle = '#fff';
   g.lineCap = 'round';
   g.lineJoin = 'round';
+  if (drawFractalIcon(g, id, cx, cy, s)) return true;
   switch (id) {
     case 'heart': {
       g.beginPath();
@@ -442,6 +445,7 @@ export const GEO_SHAPES: [string, string][] = [
   ['octagon', 'Octagon'], ['rhombus', 'Rhombus'], ['star8', 'Eight-point star'], ['cross', 'Cross'], ['cardioid', 'Cardioid'], ['astroid', 'Astroid'],
   ['bfly', 'Butterfly curve'], ['lemniscate', 'Infinity loop'], ['flowerlife', 'Flower of life'], ['honeycomb', 'Honeycomb'], ['sierpinski', 'Sierpiński triangle'], ['trefoil', 'Trefoil'],
   ['phyllo', 'Sunflower seeds'],
+  ...FRACTAL_GEOS,
 ];
 
 function along(pts: number[][], u: number) {
@@ -479,27 +483,11 @@ function pick(u: number, n: number): [number, number] {
 }
 const HEX_CENTRES = [[0, 0], ...ngon(6).map(([x, y]) => [x * 0.62, y * 0.62])];
 const hexAt = ngon(6).map(([x, y]) => [y, x]); // flat-topped
-function sierpinski(u: number, v: number): [number, number] {
-  // A point on one of the 27 small triangles' edges (three levels deep).
-  let k = Math.floor(u * 27);
-  const f = u * 27 - k;
-  let [ox, oy, sc] = [0, 0, 1];
-  const corners = ngon(3);
-  for (let d = 0; d < 3; d++) {
-    const c = corners[k % 3];
-    k = Math.floor(k / 3);
-    sc /= 2;
-    ox += c[0] * sc;
-    oy += c[1] * sc;
-  }
-  const [x, y] = along(corners, (f + v * 0.001) % 1);
-  return [ox + x * sc, oy + y * sc + 0.15];
-}
-
 /** A point on a curve, radius about 1. u runs along it; v (0–1) gives the line some width. */
 export function geoPoint(type: string, u: number, v: number, time: number, aspect: number, count = 1400): [number, number] {
   const wob = (v - 0.5) * 0.05;
   const TAU = Math.PI * 2;
+  if (isFractalGeo(type)) return fractalPoint(type, u, v, count);
   if (POLYS[type]) {
     const [x, y] = along(POLYS[type], u);
     return [x * (1 + wob), y * (1 + wob)];
@@ -580,8 +568,6 @@ export function geoPoint(type: string, u: number, v: number, time: number, aspec
       const [x, y] = along(hexAt, f);
       return [ox + x * (0.36 + wob), oy + y * (0.36 + wob)];
     }
-    case 'sierpinski':
-      return sierpinski(u, v);
     case 'trefoil': {
       const t = u * TAU;
       return [(Math.sin(t) + 2 * Math.sin(2 * t)) / 3 * (1 + wob), (Math.cos(t) - 2 * Math.cos(2 * t)) / 3 * (1 + wob)];
