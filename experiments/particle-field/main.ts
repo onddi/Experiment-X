@@ -775,19 +775,20 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
   } else if (S.obstacles === 'text' || S.obstacles === 'wall' || S.obstacles === 'ring' || S.obstacles === 'icon') {
     // One piece, placed (Position, or dragged on the field) and turned.
     onePiece(g, { kind: S.obstacles, icon: S.obsIcon, text: S.obsText, font: S.obsFont, size: S.obsSize, angle: S.obsAngle, x: S.obsX, y: S.obsY, spin: S.obsSpin, drift: S.obsDrift }, 0);
-  } else if (S.obstacles === 'body' || S.obstacles === 'figure') {
+  }
+  // Echoes: earlier copies of you, fading, and solid in the flow too.
+  if (figFx() === 'echoes' && !noEchoes)
+    echoes.forEach((e, k) => {
+      g.save();
+      if (!obGridPass) g.globalAlpha *= 0.1 + (0.45 * (k + 1)) / echoes.length;
+      g.drawImage(e.c, 0, 0, w, h);
+      g.restore();
+    });
+  if (S.obstacles === 'body' || S.obstacles === 'figure') {
     // Your silhouette from the camera, where the camera shows you on screen.
     const m = cam.body;
     if (!m || !cam.ready) return;
     if (S.obstacles === 'figure') {
-      // Echoes: earlier copies of you, fading, and solid in the flow too.
-      if (figFx() === 'echoes')
-        echoes.forEach((e, k) => {
-          g.save();
-          if (!obGridPass) g.globalAlpha *= 0.1 + (0.45 * (k + 1)) / echoes.length;
-          g.drawImage(e.c, 0, 0, w, h);
-          g.restore();
-        });
       g.drawImage(figureImage(String(g.fillStyle)), 0, 0, w, h);
       return;
     }
@@ -838,7 +839,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none') return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${echoGen}` : S.obstacles === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : S.obstacles === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen].join('|');
+  const key = [S.obstacles, S.obsIcon, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}` : S.obstacles === 'body' ? `${bodyFrame}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : S.obstacles === 'head' ? `${headFrame}:${S.obsHeadParts}:${S.obsHead}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -3155,7 +3156,7 @@ const macro = { speed: 1, flow: 1, flowMin: 0, jitter: 1, jitterAdd: 0, friction
 let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
-const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || linkNeed.face;
+const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || figFx() === 'emit' || linkNeed.face;
 const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands;
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
 const bodyObs = () => settings.obstacles === 'body' || settings.obstacles === 'figure';
@@ -3168,7 +3169,9 @@ const faceStyleShown = () => (headObs() && settings.obsHeadParts !== 'head') || 
 const FIGURE_STYLES: [Settings['obsFigure'], string][] = [['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold statue'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal']];
 const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters']];
 // You, styled's effect, when it's on.
-const figFx = (): Settings['obsFigureFx'] => (figureObs() ? settings.obsFigureFx : 'none');
+const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.obsFigureFx : 'none');
+// Whether there's a you to play with: a cut-out, or a tracked face for the head.
+const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
 // Revealed by flow and Dissolve: you are drawn only by the particles.
 const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve';
 const FACE_STYLES: [Settings['obsFaceStyle'], string][] = [['drawn', 'Drawn'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['demon', 'Demon mask'], ['shonen', 'Action anime'], ['oni', 'Oni mask'], ['skin', 'Skin']];
@@ -4224,7 +4227,6 @@ function figureImage(colour: string) {
     figureCache.set(ck, (e = { key: '', c: document.createElement('canvas') }));
   }
   const c = e.c;
-  if (!obGridPass) figShown = c;
   if (e.key === key) return c;
   e.key = key;
   c.width = Math.max(1, Math.round(w));
@@ -4364,7 +4366,19 @@ function heatRgb(u: number): Rgb {
 
 // --- You, styled: effects ---------------------------------------------------------
 // The last look of you drawn (for Echoes).
-let figShown: HTMLCanvasElement | null = null;
+// You as drawn (any of the camera kinds), without echoes, in the obstacle's colour.
+let noEchoes = false;
+const lookCanvas = document.createElement('canvas');
+function lookImage() {
+  lookCanvas.width = Math.max(1, Math.round(w));
+  lookCanvas.height = Math.max(1, Math.round(h));
+  const g = lookCanvas.getContext('2d')!;
+  g.fillStyle = OB_TINTS[settings.obsColour] ?? '#fff';
+  noEchoes = true;
+  traceObstacles(g, 1);
+  noEchoes = false;
+  return lookCanvas;
+}
 // Revealed by flow and Dissolve: your look reduced to 32 colours on a coarse
 // grid; a particle inside you takes the colour where it is (shadeIndex).
 const RV = 8;
@@ -4376,13 +4390,14 @@ let rvKey = '';
 let rvAt = 0;
 const rvCanvas = document.createElement('canvas');
 function revealTick(now: number) {
-  const on = revealOn() && !!cam.body && cam.ready && cam.on;
+  const on = revealOn() && fxHasYou() && cam.ready && cam.on;
   if (!on) {
     if (rvShades) (rvShades = null), (rvKey = ''), buildShades();
     return;
   }
   if (now - rvAt < 120) return;
-  const key = [bodyFrame, headFrame, settings.obsFigure, w, h, settings.obsFigure === 'camera' ? Math.floor(now / 150) : 0].join('|');
+  const live = (figureObs() && settings.obsFigure === 'camera') || (!figureObs() && settings.obsFaceSkin === 'camera');
+  const key = [settings.obstacles, bodyFrame, headFrame, settings.obsFigure, settings.obsFaceStyle, settings.obsFaceSkin, settings.obsColour, w, h, live ? Math.floor(now / 150) : 0].join('|');
   if (key === rvKey) return;
   rvKey = key;
   rvAt = now;
@@ -4391,7 +4406,7 @@ function revealTick(now: number) {
   rvCanvas.width = rvW;
   rvCanvas.height = rvH;
   const g = rvCanvas.getContext('2d', { willReadFrequently: true })!;
-  g.drawImage(figureImage('#fff'), 0, 0, rvW, rvH);
+  g.drawImage(lookImage(), 0, 0, rvW, rvH);
   const d = g.getImageData(0, 0, rvW, rvH).data;
   const N = rvW * rvH;
   const inside: number[] = [];
@@ -4496,14 +4511,14 @@ let echoGen = 0;
 let echoAt = 0;
 let echoFrame = '';
 function echoTick(now: number) {
-  if (figFx() !== 'echoes' || !cam.body) {
+  if (figFx() !== 'echoes' || !fxHasYou()) {
     if (echoes.length) (echoes = []), echoGen++;
     return;
   }
   if (now - echoAt < 140) return;
   echoAt = now;
   const fk = `${bodyFrame}:${headFrame}`;
-  if (fk === echoFrame || !figShown) {
+  if (fk === echoFrame) {
     // Holding still: the trail catches up with you.
     if (echoes.length && now - echoes[echoes.length - 1].at > 500) echoes.shift(), echoGen++;
     return;
@@ -4512,7 +4527,7 @@ function echoTick(now: number) {
   const c = echoes.length >= 6 ? echoes.shift()!.c : document.createElement('canvas');
   c.width = Math.max(1, Math.round(w / 2));
   c.height = Math.max(1, Math.round(h / 2));
-  c.getContext('2d')!.drawImage(figShown, 0, 0, c.width, c.height);
+  c.getContext('2d')!.drawImage(lookImage(), 0, 0, c.width, c.height);
   echoes.push({ c, at: now });
   echoGen++;
 }
@@ -5957,7 +5972,7 @@ function cameraTick(now: number) {
   if (!handsTracked()) cam.hands = [];
   if (!poseTracked()) cam.poses = [];
   updateCamMap();
-  if (headObs() || bodyFaceOn()) headTick(now);
+  if (headObs() || bodyFaceOn() || figFx() === 'emit') headTick(now);
   else if (headPts.length) (headPts = []), headFrame++;
   if (isCam() && faceMode()) faceHomes();
   if (isCam() && skelMode()) skelHomes();
@@ -13406,7 +13421,7 @@ const CONTROLS: Control[] = [
     summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : settings.obstacles === 'figure' ? `you as ${label(FIGURE_STYLES, settings.obsFigure).toLowerCase()}` : settings.obstacles === 'head' ? (settings.obsHeadParts === 'head' ? 'your head' : 'your face') : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)'], ['head', 'Your head (camera)'], ['figure', 'You, styled (camera)']] },
   { kind: 'select', key: 'obsFigure', label: 'Style', options: FIGURE_STYLES, show: figureObs },
-  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: figureObs },
+  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: () => bodyObs() || headObs() },
   { kind: 'select', key: 'obsHeadParts', label: 'Shape', options: [['head', 'Whole head'], ['features', 'Face features'], ['both', 'Head and face']], show: headObs },
   { kind: 'select', key: 'obsFaceStyle', label: 'Face style', options: FACE_STYLES, show: faceStyleShown },
   { kind: 'select', key: 'obsFaceSkin', label: 'Skin', options: [['shaded', 'Shaded'], ['flat', 'Flat colour'], ['demon', 'Demon'], ['angel', 'Angel'], ['skull', 'Skull'], ['gold', 'Gold mask'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['god', 'Greek god'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal'], ['camera', 'Your camera']], show: () => faceStyleShown() && settings.obsFaceStyle === 'skin' },
@@ -13907,7 +13922,7 @@ const CONTROLS: Control[] = [
   { kind: 'buttons', buttons: [['Particles flow round your head', () => set('obstacles', settings.obstacles === 'head' ? 'none' : 'head')]], active: () => settings.obstacles === 'head' },
   { kind: 'buttons', buttons: [['Particles flow round you, styled', () => set('obstacles', settings.obstacles === 'figure' ? 'none' : 'figure')]], active: () => settings.obstacles === 'figure' },
   { kind: 'select', key: 'obsFigure', label: 'Style', options: FIGURE_STYLES, show: figureObs },
-  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: figureObs },
+  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: () => bodyObs() || headObs() },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
   { kind: 'note', text: 'The silhouette and head are obstacles: Push, Follow and how often the silhouette updates are in Obstacles on the Motion tab.' },
 
