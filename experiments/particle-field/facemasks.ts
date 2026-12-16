@@ -3,7 +3,7 @@
 // procedurally, the first time it's used.
 import { FACE_UV } from './facemesh.ts';
 
-export type MaskKind = 'demon' | 'angel' | 'skull' | 'gold';
+export type MaskKind = 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god';
 const SIZE = 512;
 const made = new Map<MaskKind, HTMLCanvasElement>();
 
@@ -79,11 +79,43 @@ function glowAt(g: CanvasRenderingContext2D, [x, y]: [number, number], r: number
   g.fillRect(x - r, y - r, r * 2, r * 2);
 }
 
+
+// Short strokes of fur or hair, each leaning the way dir() says at its spot.
+function fur(g: CanvasRenderingContext2D, r: () => number, n: number, cols: string[], len: number, w: number, dir: (x: number, y: number) => number) {
+  g.lineWidth = w;
+  for (let k = 0; k < n; k++) {
+    const x = r() * SIZE, y = r() * SIZE;
+    const a = dir(x, y) + (r() - 0.5) * 0.5;
+    const l = len * (0.5 + r());
+    g.strokeStyle = cols[Math.floor(r() * cols.length)];
+    g.beginPath();
+    g.moveTo(x, y);
+    g.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + (r() - 0.5) * 3, y + Math.sin(a) * l * 0.5, x + Math.cos(a) * l, y + Math.sin(a) * l);
+    g.stroke();
+  }
+}
+// Away from the face's centre line and down: the way fur lies.
+const furDir = (x: number) => Math.atan2(0.9, (x - SIZE / 2) / SIZE * 2.2);
+// Feathers: rows of small scalloped arcs, overlapping downwards.
+function feathers(g: CanvasRenderingContext2D, r: () => number, cols: string[], sz: number) {
+  for (let y = 0; y < SIZE + sz; y += sz * 0.55)
+    for (let x = ((y / (sz * 0.55)) % 2) * sz * 0.5 - sz; x < SIZE + sz; x += sz) {
+      g.fillStyle = cols[Math.floor(r() * cols.length)];
+      g.strokeStyle = 'rgba(0,0,0,0.12)';
+      g.lineWidth = 1;
+      g.beginPath();
+      g.arc(x, y, sz * 0.55, 0.15 * Math.PI, 0.85 * Math.PI);
+      g.closePath();
+      g.fill();
+      g.stroke();
+    }
+}
+
 function paint(kind: MaskKind): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = c.height = SIZE;
   const g = c.getContext('2d')!;
-  const r = rng({ demon: 7, angel: 11, skull: 13, gold: 17 }[kind]);
+  const r = rng({ demon: 7, angel: 11, skull: 13, gold: 17, lion: 19, eagle: 23, bull: 29, god: 31 }[kind]);
   const eyeR = mid(33, 133), eyeL = mid(263, 362);
   const S = SIZE;
   g.lineCap = g.lineJoin = 'round';
@@ -270,6 +302,206 @@ function paint(kind: MaskKind): HTMLCanvasElement {
       g.roundRect(x0 + 1, ly + 1, x1 - x0 - 2, by - ly + 1, 3);
       g.fill();
     }
+  } else if (kind === 'lion') {
+    // Tawny fur, darker at the edges, lying out and down from the nose.
+    const base = g.createRadialGradient(S / 2, S * 0.55, S * 0.05, S / 2, S * 0.5, S * 0.6);
+    base.addColorStop(0, '#e2b56a');
+    base.addColorStop(0.65, '#c08a3e');
+    base.addColorStop(1, '#6e4518');
+    g.fillStyle = base;
+    g.fillRect(0, 0, S, S);
+    fur(g, r, 2600, ['rgba(120,75,25,0.5)', 'rgba(245,205,140,0.45)', 'rgba(90,55,15,0.4)'], 12, 1.4, furDir);
+    // A pale muzzle and chin.
+    for (const k of [205, 425, 18]) glowAt(g, P(k), S * 0.12, 'rgba(250,235,205,0.95)', 'rgba(245,225,190,0.6)');
+    fur(g, r, 500, ['rgba(255,245,225,0.5)', 'rgba(200,170,120,0.35)'], 7, 1, furDir);
+    // Whisker spots.
+    g.fillStyle = 'rgba(60,35,15,0.8)';
+    for (const k of [205, 425])
+      for (let i = 0; i < 9; i++) {
+        const [x, y] = P(k);
+        g.beginPath();
+        g.arc(x + (r() - 0.5) * 40, y + (r() - 0.3) * 26, 1.8, 0, Math.PI * 2);
+        g.fill();
+      }
+    // Dark tear lines from the inner corners of the eyes.
+    g.strokeStyle = 'rgba(70,40,15,0.75)';
+    g.lineWidth = 5;
+    for (const [e, n] of [[133, 98], [362, 327]] as const) {
+      const [x1, y1] = P(e), [x2, y2] = P(n);
+      g.beginPath();
+      g.moveTo(x1, y1);
+      g.quadraticCurveTo(x1 + (x2 - x1) * 0.2, (y1 + y2) / 2, x2, y2 - 6);
+      g.stroke();
+    }
+    // A broad feline nose and a black lip line.
+    const [nx, ny] = P(4);
+    g.fillStyle = '#2a1a12';
+    g.beginPath();
+    g.moveTo(nx - 30, ny - 8);
+    g.quadraticCurveTo(nx, ny - 18, nx + 30, ny - 8);
+    g.quadraticCurveTo(nx + 24, ny + 14, nx, ny + 22);
+    g.quadraticCurveTo(nx - 24, ny + 14, nx - 30, ny - 8);
+    g.fill();
+    g.strokeStyle = '#2a1a12';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(nx, ny + 22);
+    g.lineTo(...P(0));
+    g.stroke();
+    shape(g, LIPS);
+    g.fillStyle = '#3a2416';
+    g.fill();
+    // Amber eyes in dark rims, brows as raised fur.
+    for (const [eye, e] of [[EYE_R, eyeR], [EYE_L, eyeL]] as const) {
+      g.fillStyle = '#d99a1c';
+      shape(g, [...eye]);
+      g.fill();
+      glowAt(g, e, 14, 'rgba(255,220,90,0.9)', 'rgba(220,140,20,0.4)');
+      g.fillStyle = '#111';
+      g.beginPath();
+      g.ellipse(e[0], e[1], 4, 7, 0, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#1a0f08';
+      g.lineWidth = 4;
+      shape(g, [...eye]);
+      g.stroke();
+    }
+    fur(g, r, 300, ['rgba(80,50,20,0.55)'], 10, 2, () => -Math.PI / 2);
+  } else if (kind === 'eagle') {
+    // White head feathers, a little grey and gold toward the edges.
+    g.fillStyle = '#f4f1ea';
+    g.fillRect(0, 0, S, S);
+    feathers(g, r, ['#ffffff', '#f2eee6', '#e6e0d4', '#ebe5da'], 22);
+    const edge = g.createRadialGradient(S / 2, S * 0.5, S * 0.3, S / 2, S * 0.5, S * 0.62);
+    edge.addColorStop(0, 'rgba(0,0,0,0)');
+    edge.addColorStop(1, 'rgba(120,100,70,0.5)');
+    g.fillStyle = edge;
+    g.fillRect(0, 0, S, S);
+    // Fierce yellow eyes under a heavy brow ridge.
+    for (const [eye, e, side] of [[EYE_R, eyeR, -1], [EYE_L, eyeL, 1]] as const) {
+      g.fillStyle = 'rgba(90,80,60,0.55)';
+      g.beginPath();
+      g.moveTo(e[0] - side * 45, e[1] - 6);
+      g.quadraticCurveTo(e[0], e[1] - 40, e[0] + side * 55, e[1] - 22);
+      g.lineTo(e[0] + side * 50, e[1] - 12);
+      g.quadraticCurveTo(e[0], e[1] - 26, e[0] - side * 45, e[1] - 6);
+      g.fill();
+      g.fillStyle = '#f2c230';
+      shape(g, [...eye]);
+      g.fill();
+      g.fillStyle = '#111';
+      g.beginPath();
+      g.arc(e[0], e[1], 6, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = '#2b2416';
+      g.lineWidth = 3;
+      shape(g, [...eye]);
+      g.stroke();
+    }
+    // A yellow cere at the base of the beak (the beak itself stands out from the face).
+    glowAt(g, P(6), 40, 'rgba(240,190,40,0.9)', 'rgba(240,190,40,0.5)');
+  } else if (kind === 'bull') {
+    // Dark brown hide with a white blaze down the forehead.
+    g.fillStyle = '#3b2418';
+    g.fillRect(0, 0, S, S);
+    fur(g, r, 2600, ['rgba(20,10,5,0.5)', 'rgba(110,70,45,0.45)', 'rgba(70,40,25,0.5)'], 11, 1.5, furDir);
+    g.fillStyle = 'rgba(240,232,220,0.95)';
+    g.beginPath();
+    g.moveTo(S * 0.44, S * 0.05);
+    g.quadraticCurveTo(S * 0.5, S * 0.02, S * 0.56, S * 0.05);
+    g.quadraticCurveTo(S * 0.53, S * 0.3, S * 0.52, S * 0.45);
+    g.lineTo(S * 0.48, S * 0.45);
+    g.quadraticCurveTo(S * 0.47, S * 0.3, S * 0.44, S * 0.05);
+    g.fill();
+    fur(g, r, 200, ['rgba(255,255,255,0.4)', 'rgba(180,170,160,0.4)'], 8, 1, () => Math.PI / 2);
+    // A broad pale muzzle with big nostrils.
+    const [nx, ny] = P(2);
+    const mz = g.createRadialGradient(nx, ny + 30, 10, nx, ny + 30, S * 0.2);
+    mz.addColorStop(0, '#a88e86');
+    mz.addColorStop(0.6, '#8a6f66');
+    mz.addColorStop(1, 'rgba(60,40,30,0)');
+    g.fillStyle = mz;
+    g.beginPath();
+    g.ellipse(nx, ny + 28, S * 0.2, S * 0.15, 0, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#1a0e0a';
+    for (const side of [-1, 1]) {
+      g.beginPath();
+      g.ellipse(nx + side * 26, ny + 2, 13, 8, side * 0.5, 0, Math.PI * 2);
+      g.fill();
+    }
+    shape(g, LIPS);
+    g.fillStyle = '#2a1712';
+    g.fill();
+    // Dark, wide-set eyes with a glint.
+    for (const [eye, e] of [[EYE_R, eyeR], [EYE_L, eyeL]] as const) {
+      glowAt(g, e, 30, 'rgba(10,5,3,0.9)', 'rgba(10,5,3,0.5)');
+      g.fillStyle = '#0c0604';
+      shape(g, [...eye]);
+      g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.8)';
+      g.beginPath();
+      g.arc(e[0] + 4, e[1] - 3, 2.5, 0, Math.PI * 2);
+      g.fill();
+    }
+  } else if (kind === 'god') {
+    // White marble with grey veins.
+    const base = g.createRadialGradient(S / 2, S * 0.45, S * 0.05, S / 2, S * 0.5, S * 0.62);
+    base.addColorStop(0, '#f6f3ee');
+    base.addColorStop(1, '#cfc9c0');
+    g.fillStyle = base;
+    g.fillRect(0, 0, S, S);
+    mottle(g, r, ['#ffffff', '#ddd6cc', '#e8e3dc'], 160, [10, 40], 0.3);
+    g.strokeStyle = 'rgba(120,115,110,0.35)';
+    for (let k = 0; k < 10; k++) cracks(g, r, r() * S, r() * S, r() * Math.PI * 2, 120 + r() * 120, 1.2, 2);
+    // Carved curls along the hairline and a full curled beard and moustache.
+    const curl = (x: number, y: number, rad: number) => {
+      const gr = g.createRadialGradient(x - rad * 0.3, y - rad * 0.3, 1, x, y, rad);
+      gr.addColorStop(0, '#fbf9f5');
+      gr.addColorStop(0.7, '#d9d2c7');
+      gr.addColorStop(1, '#a59d92');
+      g.fillStyle = gr;
+      g.beginPath();
+      g.arc(x, y, rad, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = 'rgba(110,100,90,0.6)';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      for (let t = 0; t < 3 * Math.PI; t += 0.2) {
+        const rr = rad * 0.8 * (1 - t / (3 * Math.PI));
+        const px = x + Math.cos(t) * rr, py = y + Math.sin(t) * rr;
+        t ? g.lineTo(px, py) : g.moveTo(px, py);
+      }
+      g.stroke();
+    };
+    for (let k = 0; k < 16; k++) curl(S * (0.12 + (k / 15) * 0.76), S * (0.1 + Math.abs(k - 7.5) * 0.012 + r() * 0.02), 14 + r() * 6);
+    const [, mouthY] = P(13);
+    for (let row = 0; row < 5; row++)
+      for (let k = 0; k < 9 - row; k++) {
+        const x = S * (0.5 + (k - (8 - row) / 2) * (0.075 - row * 0.004));
+        const y = mouthY + 22 + row * 22 + (r() - 0.5) * 6;
+        curl(x, y, 13 - row);
+      }
+    for (const side of [-1, 1]) for (let k = 0; k < 4; k++) curl(S * 0.5 + side * (18 + k * 16), mouthY - 12 + k * 6, 10);
+    // Blank marble eyes, deep-set; a strong brow.
+    for (const [eye, e] of [[EYE_R, eyeR], [EYE_L, eyeL]] as const) {
+      glowAt(g, [e[0], e[1] - 6], 42, 'rgba(120,110,100,0.35)', 'rgba(120,110,100,0.2)');
+      g.fillStyle = '#efebe4';
+      shape(g, [...eye]);
+      g.fill();
+      g.strokeStyle = 'rgba(90,85,80,0.7)';
+      g.lineWidth = 2;
+      shape(g, [...eye]);
+      g.stroke();
+    }
+    g.fillStyle = 'rgba(150,140,130,0.5)';
+    for (const brow of [BROW_R, BROW_L]) {
+      shape(g, brow);
+      g.fill();
+    }
+    g.fillStyle = '#d6cdc2';
+    shape(g, LIPS);
+    g.fill();
   } else {
     // Gold: a hammered metal mask with engraved lines.
     const base = g.createLinearGradient(0, 0, S, S);
