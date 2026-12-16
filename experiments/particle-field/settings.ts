@@ -450,7 +450,7 @@ export interface Settings {
   showWells: boolean;
   obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'you' | 'body' | 'head' | 'figure'; // body, head and figure: older scenes, read as You
   obsYouShow: 'body' | 'head' | 'face'; // You (camera): your whole body, your head, or just your face's features
-  obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'crystals' | 'metal' | 'thorns' | 'lattice'; // You (camera), Head: the head's outline round your face
+  obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'crystals' | 'metal' | 'thorns' | 'lattice' | 'halo' | 'laurel' | 'circlet' | 'veil' | 'visor' | 'plumes' | 'shards' | 'ribbon' | 'stars' | 'petals' | 'smoke' | 'atom'; // You (camera), Head: the head's outline round your face
   obsYouHead: 'plain' | 'match' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark'; // You (camera), Head: what the head round your face is made of
   obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
   obsYouStyle: 'plain' | 'lines' | 'mesh' | 'dots' | 'cartoon' | 'anime' | 'shonen' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush'; // You (camera): how you're drawn
