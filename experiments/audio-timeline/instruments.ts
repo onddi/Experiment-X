@@ -65,7 +65,10 @@ export interface RenderOptions {
  * The drum part of a rendered song, hit by hit: when each one plays (seconds
  * into the track), what it is and how hard. Another experiment can fire its
  * reactions from this instead of guessing hits from the sound.
- * Kinds: 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal (an open hat hit hard).
+ * Kinds: 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal (an open hat hit hard),
+ * 4 bass note (sub, bass, reese, wobble, 808, organ, growl), 5 lead note
+ * (lead, acid, stab, keys, bell), 6 pad chord. Notes carry their MIDI pitch
+ * (the top note of a chord, the lowest of a pad) and how long they ring.
  */
 export interface DrumScore {
   bpm: number;
@@ -76,6 +79,10 @@ export interface DrumScore {
   times: Float32Array;
   kinds: Uint8Array;
   amps: Float32Array;
+  /** MIDI pitch, 0 for drums. */
+  pitches: Uint8Array;
+  /** Seconds the note is held, 0 for drums. */
+  lens: Float32Array;
 }
 
 const scores = new WeakMap<AudioBuffer, DrumScore>();
@@ -101,16 +108,26 @@ export async function renderBars(
 ): Promise<AudioBuffer> {
   const sr = 44100;
   const ctx = new OfflineAudioContext(2, Math.ceil((bars * barLen + tail) * sr), sr);
-  // Every drum hit is written down as it is scheduled, for the score.
-  const hits: [number, number, number][] = [];
+  // Every drum hit and note is written down as it is scheduled, for the score.
+  const hits: [t: number, kind: number, amp: number, pitch: number, len: number][] = [];
   const studio = makeStudio(ctx, opts.delayTime ?? (barLen * 3) / 16, !!opts.lofi, opts.delayFeedback ?? 0.45);
-  const note = (kind: number, t: number, amp: number) => hits.push([t, kind, amp]);
+  const note = (kind: number, t: number, amp: number, pitch = 0, len = 0) => hits.push([t, kind, amp, pitch, len]);
   const { kick, snare, clap, hat, rim } = studio;
   studio.kick = (t, amp = 1, rumble) => (note(0, t, amp), kick(t, amp, rumble));
   studio.snare = (t, amp = 0.8) => (note(1, t, amp), snare(t, amp));
   studio.clap = (t, amp = 0.6) => (note(1, t, amp), clap(t, amp));
   studio.rim = (t, amp = 0.25, pan) => (note(1, t, amp * 0.5), rim(t, amp, pan));
   studio.hat = (t, amp = 0.12, open = false, pan) => (note(open && amp >= 0.25 ? 3 : 2, t, amp), hat(t, amp, open, pan));
+  // Notes: (t, m, len, ...) for single notes, (t, notes, ...) for chords.
+  for (const k of ['sub', 'bass', 'reese', 'wobble', 'boom', 'organ', 'growl', 'lead', 'acid', 'bell'] as const) {
+    const play = studio[k] as (t: number, m: number, len: number, ...rest: never[]) => void;
+    const kind = ['lead', 'acid', 'bell'].includes(k) ? 5 : 4;
+    (studio[k] as typeof play) = (t, m, len, ...rest) => (note(kind, t, 1, m, len), play.call(studio, t, m, len, ...rest));
+  }
+  const { stab, keys, pad } = studio;
+  studio.stab = (t, notes, ...rest) => (note(5, t, 1, Math.max(...notes), 0.2), stab(t, notes, ...rest));
+  studio.keys = (t, notes, len, ...rest) => (note(5, t, 1, Math.max(...notes), len), keys(t, notes, len, ...rest));
+  studio.pad = (t, notes, len, ...rest) => (note(6, t, 1, Math.min(...notes), len), pad(t, notes, len, ...rest));
   const scheduleBar = build(studio);
   scheduleBar(0);
   for (let bar = 1; bar < bars; bar++) {
@@ -128,6 +145,8 @@ export async function renderBars(
     times: Float32Array.from(hits, (h) => h[0]),
     kinds: Uint8Array.from(hits, (h) => h[1]),
     amps: Float32Array.from(hits, (h) => h[2]),
+    pitches: Uint8Array.from(hits, (h) => h[3]),
+    lens: Float32Array.from(hits, (h) => h[4]),
   });
   return buf;
 }

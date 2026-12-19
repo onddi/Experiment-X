@@ -31,7 +31,8 @@ export type SpectrumFrame = {
 /**
  * The X-Frame `audio.score` topic: the drum part of the song playing, hit by
  * hit, from a player that knows it (the audio timeline's demo songs). Kinds:
- * 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal.
+ * 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal, 4 bass note, 5 lead note,
+ * 6 pad chord. Notes have a MIDI pitch and a length (s).
  */
 export type DrumScore = {
   track: number;
@@ -41,6 +42,8 @@ export type DrumScore = {
   times: Float32Array;
   kinds: Uint8Array;
   amps: Float32Array;
+  pitches?: Uint8Array;
+  lens?: Float32Array;
 };
 
 /** How vocals are picked out: sung tones, rap / spoken syllables, or by genre. */
@@ -256,6 +259,8 @@ export class AudioInput {
   // `time` counts on through loops (wraps × duration), so hits stay ordered.
   private score: DrumScore | null = null;
   private scoreMax = [1, 1, 1, 1];
+  // The score's notes, held for as long as they ring (ms, local clock).
+  private tone = { sub: 0, subTill: 0, note: false, noteEnv: 0, pc: 0, ringTill: 0, melody: 0, pad: 0, padTill: 0, at: 0 };
   private unsubScore: (() => void) | null = null;
   private clock = { at: 0, time: 0, rate: 1, dur: 0, wraps: 0, playing: false, heard: NaN };
   /** True while reactions come from the song's drum score instead of listening for hits. */
@@ -356,7 +361,7 @@ export class AudioInput {
 
   private setScore(sc: DrumScore | null) {
     this.score = sc?.times?.length ? sc : null;
-    this.scoreMax = [0, 1, 2, 3].map((k) => {
+    this.scoreMax = [0, 1, 2, 3, 4, 5, 6].map((k) => {
       let m = 0;
       if (sc) for (let i = 0; i < sc.kinds.length; i++) if (sc.kinds[i] === k) m = Math.max(m, sc.amps[i]);
       return m || 1;
@@ -441,14 +446,53 @@ export class AudioInput {
           L.snare = true;
           L.snareEnv = Math.max(L.snareEnv, k);
           snare = true;
-        } else {
+        } else if (kind <= 3) {
           L.hat = true;
           if (kind === 3) L.crash = true;
+        } else {
+          // Notes: held until they stop ringing (in heard time, so / rate).
+          const till = now + ((S.lens?.[i] ?? 0.2) * 1000) / C.rate;
+          const T = this.tone;
+          if (kind === 4) {
+            T.sub = Math.max(T.sub, 0.45 + 0.55 * rel);
+            T.subTill = Math.max(T.subTill, till);
+          } else if (kind === 5) {
+            T.note = true;
+            T.noteEnv = Math.max(T.noteEnv, 0.4 + 0.6 * rel);
+            T.pc = (S.pitches?.[i] ?? 0) % 12;
+            T.ringTill = Math.max(T.ringTill, till);
+          } else {
+            T.pad = Math.max(T.pad, 0.4 + 0.4 * rel);
+            T.padTill = Math.max(T.padTill, till);
+          }
         }
       }
     }
     while (this.kickLog.length && now - this.kickLog[0] > 15000) this.kickLog.shift();
     return { full, snare };
+  }
+
+  // The score's bass, lead and pad notes take over from what was heard in
+  // the sound: the sub swells on each bass note and holds while it rings,
+  // a lead note sets the note colour and the melody glow, a pad is the voice
+  // glow (as with the Sound tab's own notes).
+  private scoreTones(now: number) {
+    const L = this.cur;
+    const T = this.tone;
+    const dt = T.at ? Math.min(0.1, (now - T.at) / 1000) : 0;
+    T.at = now;
+    if (now > T.subTill) T.sub *= Math.exp(-dt * 5);
+    if (now > T.padTill) T.pad *= Math.exp(-dt * 2);
+    T.melody = now < T.ringTill ? 1 : T.melody * Math.exp(-dt * 5);
+    L.sub = T.sub;
+    L.bass = Math.max(L.bass, T.sub * 0.85);
+    L.note = T.note;
+    L.noteEnv = T.noteEnv;
+    L.notePc = T.pc;
+    L.melody = T.melody;
+    L.voice = L.vocal = T.pad;
+    T.note = false;
+    T.noteEnv *= Math.exp(-dt * 4);
   }
 
   async start(source: Exclude<AudioSource, 'off' | 'feed'>, file?: File, video?: HTMLMediaElement) {
@@ -561,6 +605,7 @@ export class AudioInput {
     this.unsubScore?.();
     this.unsubScore = null;
     this.score = null;
+    this.tone = { sub: 0, subTill: 0, note: false, noteEnv: 0, pc: 0, ringTill: 0, melody: 0, pad: 0, padTill: 0, at: 0 };
     this.clock = { at: 0, time: 0, rate: 1, dur: 0, wraps: 0, playing: false, heard: NaN };
     this.feedFrame = null;
     this.tapDest = null;
@@ -678,6 +723,7 @@ export class AudioInput {
       L[key] = L[key] * 0.85 + lift * 0.15;
     }
 
+    if (scored && this.score!.pitches) this.scoreTones(now);
     this.structure(now, fullKick, snareHit, scored);
     this.output(now);
   }
