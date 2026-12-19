@@ -119,6 +119,23 @@ export interface Settings {
   pitchMove: 'jump' | 'burst' | 'shiver';
   /** Fluid flow: how hard the particles push the fluid back (0: they only ride it). */
   fluidPush: number;
+  /** Fluid flow: the particles leave ink (their colour) that the fluid carries, and how long it lasts (0..1). GPU only. */
+  fluidInk: number;
+  fluidInkFade: number;
+  /** Fluid flow: heat rises. The particles and their ink warm the fluid, which lifts (smoke, fire). */
+  fluidRise: number;
+  /** Strange attractor shapes: how fast the particles travel along the curve (0 still). */
+  attrFlow: number;
+  /** Slime mould (and rival slimes): where each looks ahead (degrees either side, px ahead) and how hard it turns. */
+  slimeAngle: number;
+  slimeReach: number;
+  slimeTurn: number;
+  /** Reaction-diffusion: which pattern grows (a feed and kill pair) and how fast. */
+  rdPattern: 'coral' | 'spots' | 'stripes' | 'maze' | 'worms' | 'bubbles' | 'mitosis' | 'waves';
+  rdSpeed: number;
+  /** Replay a take: lock the seed, so the same scene and seed play out the same way (steady steps). */
+  seedLock: boolean;
+  seed: number;
   shape: Shape;
   shapeText: string;
   shapeFont: FontId; // the Text, Live and Sequence shapes' words
@@ -758,6 +775,9 @@ export interface Settings {
   causticsAmt: number; // Liquid: light patterns inside it (GPU)
   bokehShape: 'round' | 'hex' | 'heart' | 'star';
   shadowAmt: number;
+  /** Shadows in 3D: particles nearer the light shade the ones behind them (a deep opacity map), and how soft. WebGL only. */
+  shadow3d: number;
+  shadowSoft: number;
   floorAmt: number;
   maskMode: 'off' | 'inside' | 'outside';
   maskShape: 'word' | 'scene' | 'circle' | 'heart' | 'band' | 'body' | 'image';
@@ -1007,6 +1027,17 @@ export const DEFAULTS: Settings = {
   pitchMap: 'mixed',
   pitchMove: 'jump',
   fluidPush: 0,
+  fluidInk: 0,
+  fluidInkFade: 0.5,
+  fluidRise: 0,
+  attrFlow: 0.35,
+  slimeAngle: 34,
+  slimeReach: 11,
+  slimeTurn: 0.35,
+  rdPattern: 'coral',
+  rdSpeed: 1,
+  seedLock: false,
+  seed: 1234,
   shape: 'none',
   shapeText: 'HELLO',
   shapeFont: 'bold',
@@ -1592,6 +1623,8 @@ export const DEFAULTS: Settings = {
   causticsAmt: 0,
   bokehShape: 'round',
   shadowAmt: 0,
+  shadow3d: 0,
+  shadowSoft: 0.5,
   floorAmt: 0,
   maskMode: 'off',
   maskShape: 'word',

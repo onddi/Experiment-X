@@ -6,6 +6,7 @@
 // cheap per-particle bookkeeping (lifespans, births) and what happens after
 // the move (edges, floors, obstacles), so nothing else has to change.
 
+import { random } from './rng.ts';
 import { SCOPE_PTS } from './showinst.ts';
 import { FluidGL } from './fluidgl.ts';
 import type { FluidIn } from './fluid.ts';
@@ -2854,7 +2855,7 @@ export class GpuSim {
     const s = this.side;
     // Random blink phases to start, nothing carried.
     const init = new Float32Array(s * s * 4);
-    for (let k = 0; k < s * s; k++) init[k * 4] = Math.random() * Math.PI * 2;
+    for (let k = 0; k < s * s; k++) init[k * 4] = random() * Math.PI * 2;
     this.mT = [this.mkTex(s), this.mkTex(s)];
     this.upload(this.mT[0], init, 0, s, s);
     this.upload(this.mT[1], init, 0, s, s);
@@ -2951,6 +2952,16 @@ export class GpuSim {
     if (ff) this.ffSum(n);
   }
   private frameNo = 0;
+  /** Start the GPU's own random counters again (a replayed take: rng.ts reseed). */
+  restartCounters() {
+    this.frame = 0;
+    this.frameNo = 0;
+    if (this.fgl && this.gl) {
+      const done = this.state();
+      this.fgl.reset();
+      done();
+    }
+  }
   // The fireflies' phases added up (sine, cosine, count), read back later.
   private ffT: { f: WebGLFramebuffer; ts: WebGLTexture[]; w: number; h: number } | null = null;
   private ffSum(n: number) {

@@ -1,3 +1,5 @@
+import { random, reseed, freshSeed } from './rng.ts';
+import { Take } from './take.ts';
 import { FieldGL } from './fieldgl.ts';
 import { TOP_LAYER, LAYER_ROLE, FEED } from './layerboot.ts';
 import { mountFeed } from './feed.ts';
@@ -589,7 +591,7 @@ function resPairs(st: string, f0: Record<string, number | number[]>, s: number, 
   // The reach: Link distance, or as buildPairs() works it out from the spacing.
   const spacing = Math.sqrt((w * h) / Math.max(1, gpuSim.alive || resN));
   const D = pm === 0 ? S.linkDist : Math.max(pm === 1 ? 24 + s * 8 : 36 + s * 10, Math.min(160, spacing * (pm === 1 ? 1.5 : 1.3)));
-  const seed = Math.random() * 97;
+  const seed = random() * 97;
   const N = gpuSim.pairs(resN, pm as 0 | 1 | 2, D, Math.ceil(w / D) + 1, Math.ceil(h / D) + 1, seed);
   const tex = gpuSim.tex();
   const full: HTMLCanvasElement[] = [];
@@ -927,13 +929,13 @@ function ensureCount(want = countNow()) {
   if (near && want > n) resMirror();
   for (let i = n; i < want; i++) {
     if (near) {
-      const j = (Math.random() * near) | 0;
-      spawn(i, px[j] + (Math.random() - 0.5) * 6, py[j] + (Math.random() - 0.5) * 6);
+      const j = (random() * near) | 0;
+      spawn(i, px[j] + (random() - 0.5) * 6, py[j] + (random() - 0.5) * 6);
       // Share its spot until the shape is rebuilt, or the spring would pull
       // the newcomer to the corner (an unset home is 0, 0).
       hx[i] = hx[j];
       hy[i] = hy[j];
-    } else spawn(i, Math.random() * w, Math.random() * h);
+    } else spawn(i, random() * w, random() * h);
     dead[i] = settings.emitter !== 'none' ? 1 : 0;
     gone[i] = 0;
     kid[i] = 0;
@@ -973,9 +975,9 @@ function spawn(i: number, x: number, y: number) {
   if (sndOn) sndBorn++;
   px[i] = ox[i] = x;
   py[i] = oy[i] = y;
-  tone[i] = Math.random();
-  gl[i] = Math.random();
-  pz[i] = Math.random();
+  tone[i] = random();
+  gl[i] = random();
+  pz[i] = random();
   rebirth(i);
   launch(i);
 }
@@ -983,13 +985,13 @@ function spawn(i: number, x: number, y: number) {
 // Starting velocity: a gentle random drift, plus the Launch settings.
 function launch(i: number) {
   resPut(i);
-  vx[i] = (Math.random() - 0.5) * 0.4;
-  vy[i] = (Math.random() - 0.5) * 0.4;
+  vx[i] = (random() - 0.5) * 0.4;
+  vy[i] = (random() - 0.5) * 0.4;
   const v = settings.launchSpeed;
   if (v <= 0) return;
   const spread = (settings.launchSpread / 360) * Math.PI * 2;
-  const a = (settings.launchDir / 180) * Math.PI + (Math.random() - 0.5) * spread;
-  const sp = v * (0.6 + Math.random() * 0.8);
+  const a = (settings.launchDir / 180) * Math.PI + (random() - 0.5) * spread;
+  const sp = v * (0.6 + random() * 0.8);
   vx[i] += Math.cos(a) * sp;
   vy[i] += Math.sin(a) * sp;
 }
@@ -998,9 +1000,9 @@ function rebirth(i: number) {
   resPut(i);
   age[i] = 0;
   rest[i] = 0;
-  rnd[i] = Math.random();
+  rnd[i] = random();
   // Spread lifetimes (50–150%) so particles don't all fade at once.
-  span[i] = settings.lifespan > 0 ? settings.lifespan * 60 * (0.5 + Math.random()) : 0;
+  span[i] = settings.lifespan > 0 ? settings.lifespan * 60 * (0.5 + random()) : 0;
 }
 
 // 3D depth: scale a near/far factor (base, 1 = middle) by the depth amount.
@@ -1080,7 +1082,7 @@ function resize() {
   }
   if (!gpuSim.resident || resPulled)
     for (let i = 0; i < n; i++) {
-      if (px[i] > w || py[i] > h) spawn(i, Math.random() * w, Math.random() * h);
+      if (px[i] > w || py[i] > h) spawn(i, random() * w, random() * h);
     }
   ensureCount();
   buildShape();
@@ -2060,6 +2062,16 @@ if (import.meta.env.DEV)
       return out;
     },
     path: () => ({ n, resident: gpuSim.resident, sim: !!fieldR.simIn, homes: resParamNow ? resParamNow.kind : 0, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, look: resLook(), why: resLookWhy(), fluidGl, grid: gpuSim.fluidGrid }),
+    // Replay a take: start it again and run k steady steps; a fingerprint of where everyone is.
+    take: (k: number) => {
+      take.restart();
+      for (let q = 0; q < k; q++) take.frame(1);
+      resPulled = false;
+      simSync();
+      let hsh = 0;
+      for (let i = 0; i < n; i++) hsh = (hsh * 31 + Math.round(px[i] * 100) * 7 + Math.round(py[i] * 100)) | 0;
+      return { hsh, n, steps: take.steps };
+    },
     spread: () => {
       const used = new Set<number>();
       let alive = 0;
@@ -2097,7 +2109,7 @@ function beatWave(strength: number) {
   beatCount++;
   if ((beatCount - 1) % S.audioWaveEvery !== 0) return;
   const k = Math.floor((beatCount - 1) / S.audioWaveEvery); // nth wave fired
-  const kind: WaveKind = S.audioBeat === 'mix' ? MIX[k % MIX.length] : S.audioBeat === 'random' ? MIX[(Math.random() * MIX.length) | 0] : (S.audioBeat as WaveKind);
+  const kind: WaveKind = S.audioBeat === 'mix' ? MIX[k % MIX.length] : S.audioBeat === 'random' ? MIX[(random() * MIX.length) | 0] : (S.audioBeat as WaveKind);
   // Louder kicks travel further when accents are on.
   const accent = S.audioWaveAccent ? 0.35 + strength * 0.65 : 0.8;
   const base: Partial<Wave> = {
@@ -2107,7 +2119,7 @@ function beatWave(strength: number) {
     force: S.audioWaveForce * S.audioIntensity,
     width: 40 * S.audioWaveWidth,
     dir: k % 2 ? -1 : 1,
-    angle: kind === 'sweep' ? (k >> 1) % 2 : Math.random() * Math.PI,
+    angle: kind === 'sweep' ? (k >> 1) % 2 : random() * Math.PI,
     soft: S.audioWaveFeel === 'soft',
     ring: S.audioWaveRings,
     audio: true,
@@ -2124,7 +2136,7 @@ function waveSpots(k: number): [number, number][] {
     case 'pointer':
       return pointer.active ? [[pointer.x, pointer.y]] : [[cx, cy]];
     case 'random':
-      return [[w * (0.2 + Math.random() * 0.6), h * (0.2 + Math.random() * 0.6)]];
+      return [[w * (0.2 + random() * 0.6), h * (0.2 + random() * 0.6)]];
     case 'orbit': {
       // Steps around the centre, one eighth of a turn per wave.
       const a = (k * Math.PI) / 4;
@@ -2457,9 +2469,9 @@ function huntPlan(pred: number) {
     const near = S.predChase === 'nearest' && predNear[p] >= pred && predNear[p] < n;
     if (near) t = predPrey[p] = predNear[p];
     else if (t < pred || t >= n || --predTime[p] <= 0) {
-      t = pred + ((Math.random() * (n - pred)) | 0);
+      t = pred + ((random() * (n - pred)) | 0);
       predPrey[p] = t;
-      predTime[p] = 90 + Math.random() * 60;
+      predTime[p] = 90 + random() * 60;
     }
     let b = 1;
     if (H && huntAt[p] && huntAt[p].d < 6) {
@@ -2567,17 +2579,17 @@ function step(dt: number) {
   // Spawn: each kick lets a puff of particles be born at a spot, fading in.
   if (on && S.audioKick === 'spawn' && A.beat && n > 0) {
     spawnSide = -spawnSide;
-    const sx = w * (0.5 + spawnSide * (0.1 + Math.random() * 0.25));
-    const sy = h * (0.3 + Math.random() * 0.4);
+    const sx = w * (0.5 + spawnSide * (0.1 + random() * 0.25));
+    const sy = h * (0.3 + random() * 0.4);
     const m = Math.min(400, Math.ceil(n * 0.035 * kickAmt));
     for (let q = 0; q < m; q++) {
-      const i = (Math.random() * n) | 0;
+      const i = (random() * n) | 0;
       if (dead[i] || free[i] || kid[i]) continue;
-      const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * 14;
+      const a = random() * Math.PI * 2;
+      const r = random() * 14;
       px[i] = ox[i] = sx + Math.cos(a) * r;
       py[i] = oy[i] = sy + Math.sin(a) * r;
-      const sp = (0.6 + Math.random() * 2.2) * Math.min(1.6, kickAmt);
+      const sp = (0.6 + random() * 2.2) * Math.min(1.6, kickAmt);
       vx[i] = Math.cos(a) * sp;
       vy[i] = Math.sin(a) * sp;
       rebirth(i);
@@ -2608,19 +2620,19 @@ function step(dt: number) {
       const dx = px[i] - w / 2;
       const dy = py[i] - h / 2;
       const d = Math.sqrt(dx * dx + dy * dy) + 1;
-      const f = (2 + Math.random() * 4) * dropAmt;
+      const f = (2 + random() * 4) * dropAmt;
       vx[i] += (dx / d) * f;
       vy[i] += (dy / d) * f;
     }
   }
   if (kickWave && A.beat && S.audioBeat !== 'none') beatWave(A.pulse);
   // Melody ripple: each new note sends a ring, low notes on the left, high on the right.
-  if (on && S.audioNoteRipple > 0 && A.note) addWave('ripple', w * (0.12 + (0.76 * A.notePc) / 11), h * (0.35 + Math.random() * 0.3), { force: 0.9 * S.audioNoteRipple * I, speed: 0.8, ring: S.audioWaveRings, audio: true });
+  if (on && S.audioNoteRipple > 0 && A.note) addWave('ripple', w * (0.12 + (0.76 * A.notePc) / 11), h * (0.35 + random() * 0.3), { force: 0.9 * S.audioNoteRipple * I, speed: 0.8, ring: S.audioWaveRings, audio: true });
 
   // Accents burst from the centre; rhymes send a ring from somewhere new.
   if (on && S.audioCrash > 0 && A.crash) addWave('shockwave', w / 2, h / 2, { force: 1.6 * S.audioCrash * I, speed: 1.3, ring: S.audioWaveRings, audio: true });
   if (on && S.audioAccentBurst > 0 && A.accent) addWave('shockwave', w / 2, h / 2, { force: 1.3 * S.audioAccentBurst * I, speed: 1.2, ring: S.audioWaveRings, audio: true });
-  if (on && S.audioRhymeRipple > 0 && A.rhyme) addWave('ripple', w * (0.2 + Math.random() * 0.6), h * (0.25 + Math.random() * 0.5), { force: 1.5 * S.audioRhymeRipple * I, speed: 0.9, ring: S.audioWaveRings, audio: true });
+  if (on && S.audioRhymeRipple > 0 && A.rhyme) addWave('ripple', w * (0.2 + random() * 0.6), h * (0.25 + random() * 0.5), { force: 1.5 * S.audioRhymeRipple * I, speed: 0.9, ring: S.audioWaveRings, audio: true });
 
   // Snare swirl: a twist on each hit, alternating direction.
   const dSnare = on ? Math.max(0, A.snareEnv - lastSnare) : 0;
@@ -2628,16 +2640,16 @@ function step(dt: number) {
   if (on && A.snare) swirlDir = -swirlDir;
   const swirl = S.audioSnare === 'swirl' ? dSnare * 2.2 * S.audioHits * I * swirlDir : 0;
   if (on && A.snare && S.audioSnare === 'wave') {
-    addWave('ripple', w * (A.snareX ?? 0.15 + Math.random() * 0.7), h * (0.15 + Math.random() * 0.7), { life: 0.3 + 0.5 * S.audioHits * I, soft: true, ring: S.audioWaveRings });
+    addWave('ripple', w * (A.snareX ?? 0.15 + random() * 0.7), h * (0.15 + random() * 0.7), { life: 0.3 + 0.5 * S.audioHits * I, soft: true, ring: S.audioWaveRings });
   }
   // Hat sparkle: nudge a few random particles (only the high group, more
   // of them, with frequency groups on).
   if (on && A.hat && S.audioHats === 'sparkle') {
     const m = Math.ceil(n * 0.05 * (1 + bands));
     for (let q = 0; q < m; q++) {
-      let i = (Math.random() * n) | 0;
+      let i = (random() * n) | 0;
       if (bands > 0.3) i = Math.min(n - 1, i - (i % 3) + 2);
-      const a = Math.random() * Math.PI * 2;
+      const a = random() * Math.PI * 2;
       vx[i] += Math.cos(a) * 1.4 * S.audioHits * I;
       vy[i] += Math.sin(a) * 1.4 * S.audioHits * I;
     }
@@ -2884,7 +2896,7 @@ function step(dt: number) {
     renewAcc += (n * settings.renew * dt) / 1200;
     while (renewAcc >= 1) {
       renewAcc--;
-      const i = (Math.random() * n) | 0;
+      const i = (random() * n) | 0;
       if (!dead[i] && span[i] <= 0) span[i] = age[i] + FADE_OUT;
     }
   }
@@ -2911,7 +2923,7 @@ function step(dt: number) {
           if (py[i] >= top && oy[i] <= top + pileGrain * 2) {
             const lo = c > 0 ? pileTop[c - 1] : -1e9;
             const ro = c < pileN - 1 ? pileTop[c + 1] : -1e9;
-            const right = ro > lo || (ro === lo && Math.random() < 0.5);
+            const right = ro > lo || (ro === lo && random() < 0.5);
             if (Math.max(lo, ro) - top > pileGrain * 1.5) {
               // Rolls down the side of the heap.
               px[i] += (right ? 1 : -1) * pileCell;
@@ -3003,8 +3015,8 @@ function step(dt: number) {
               if (dsKick > 0) {
                 // Blown apart: out of you, scattering.
                 if (d < 0) {
-                  vx[i] += (nx * dsKick + (Math.random() - 0.5) * dsKick * 1.6) * dt;
-                  vy[i] += (ny * dsKick + (Math.random() - 0.5) * dsKick * 1.6) * dt;
+                  vx[i] += (nx * dsKick + (random() - 0.5) * dsKick * 1.6) * dt;
+                  vy[i] += (ny * dsKick + (random() - 0.5) * dsKick * 1.6) * dt;
                 }
               } else if (dsForm > 0) {
                 // Forming: drawn in, each to its own depth inside you, so you fill.
@@ -3133,8 +3145,8 @@ function step(dt: number) {
   };
   // The forces and the move for one particle, on the CPU. False: it stayed put (resting).
   const cpuMove = (i: number) => {
-      let ax = (Math.random() - 0.5) * jitterNow;
-      let ay = (Math.random() - 0.5) * jitterNow + gravNow * 0.05;
+      let ax = (random() - 0.5) * jitterNow;
+      let ay = (random() - 0.5) * jitterNow + gravNow * 0.05;
       ax += swayF;
 
       if (flowNow > 0) {
@@ -3173,8 +3185,8 @@ function step(dt: number) {
             ax += (dx / d) * e * 0.4;
             ay += (dy / d) * e * 0.4;
           } else {
-            ax += (Math.random() - 0.5) * e * 1.5;
-            ay += (Math.random() - 0.5) * e * 1.5;
+            ax += (random() - 0.5) * e * 1.5;
+            ay += (random() - 0.5) * e * 1.5;
           }
         }
       }
@@ -3194,8 +3206,8 @@ function step(dt: number) {
         }
         // Build-up scatter: the shape shivers apart as the tension rises.
         if (wordShiver > 0) {
-          ax += (Math.random() - 0.5) * wordShiver;
-          ay += (Math.random() - 0.5) * wordShiver;
+          ax += (random() - 0.5) * wordShiver;
+          ay += (random() - 0.5) * wordShiver;
         }
       }
       if (entK > 0) {
@@ -3270,7 +3282,7 @@ function step(dt: number) {
         ax += cx * plate[2];
         ay += cy * plate[2];
         if (plate[3] > 0) {
-          const an = Math.random() * Math.PI * 2;
+          const an = random() * Math.PI * 2;
           ax += Math.cos(an) * plate[3];
           ay += Math.sin(an) * plate[3];
         }
@@ -3333,8 +3345,8 @@ function step(dt: number) {
           // Swallowed at the core: comes back in from a random edge, so an
           // attractor keeps feeding instead of ending as one tight ring.
           if (d < 28 && settings.shape === 'none' && !emitting) {
-            const e = Math.random() * 4;
-            const u = Math.random();
+            const e = random() * 4;
+            const u = random();
             px[i] = ox[i] = e < 1 ? u * w : e < 2 ? u * w : e < 3 ? 1 : w - 1;
             py[i] = oy[i] = e < 1 ? 1 : e < 2 ? h - 1 : u * h;
             vx[i] = vy[i] = 0;
@@ -3351,8 +3363,8 @@ function step(dt: number) {
       }
 
       if (tension > 0) {
-        ax += (cx - px[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
-        ay += (cy - py[i]) * 0.0009 * tension + (Math.random() - 0.5) * 0.5 * tension;
+        ax += (cx - px[i]) * 0.0009 * tension + (random() - 0.5) * 0.5 * tension;
+        ay += (cy - py[i]) * 0.0009 * tension + (random() - 0.5) * 0.5 * tension;
       }
 
       if (kick !== 0) {
@@ -3524,8 +3536,8 @@ function step(dt: number) {
         dead[i] = 1;
         continue;
       }
-      vx[i] += fxAx + (Math.random() - 0.5) * fxJit;
-      vy[i] += fxAy + (Math.random() - 0.5) * fxJit;
+      vx[i] += fxAx + (random() - 0.5) * fxJit;
+      vy[i] += fxAy + (random() - 0.5) * fxJit;
     } else if (lifeOn && (span[i] <= 0 || age[i] >= span[i])) {
       // End of life (or lifespan just switched on): start again somewhere new.
       if (span[i] > 0 && deathKids) spawnBurst(i, deathKids);
@@ -3533,20 +3545,20 @@ function step(dt: number) {
         dead[i] = 1; // wait for the emitter
         continue;
       } else if (span[i] > 0) {
-        px[i] = ox[i] = Math.random() * w;
-        py[i] = oy[i] = Math.random() * h;
+        px[i] = ox[i] = random() * w;
+        py[i] = oy[i] = random() * h;
         rebirth(i);
         launch(i);
       } else {
         // Lifespan just switched on: stay visible, at a random point in life.
         rebirth(i);
-        age[i] = FADE_IN + Math.random() * Math.max(0, span[i] - FADE_IN - FADE_OUT);
+        age[i] = FADE_IN + random() * Math.max(0, span[i] - FADE_IN - FADE_OUT);
       }
     } else if (!lifeOn && span[i] > 0 && age[i] >= span[i]) {
       // Keep fresh (or a lifespan that was switched off): this one has faded
       // out, so it starts again somewhere new and fades in.
-      px[i] = ox[i] = Math.random() * w;
-      py[i] = oy[i] = Math.random() * h;
+      px[i] = ox[i] = random() * w;
+      py[i] = oy[i] = random() * h;
       rebirth(i);
       launch(i);
     }
@@ -3594,7 +3606,7 @@ function plifeRoll(seed: number) {
   return m;
 }
 function plifeNewRules() {
-  const m = plifeRoll((Math.random() * 4294967296) >>> 0);
+  const m = plifeRoll((random() * 4294967296) >>> 0);
   settings.plifeRules = m.join(',');
   settings.plifePull = m[plifePairIdx()];
   changed(new Set(['plifeRules', 'plifePull']));
@@ -3847,9 +3859,9 @@ function predatorForces(pred: number, range: number, cols: number, rows: number)
     const near = S.predChase === 'nearest' && predNear[p] >= pred && predNear[p] < n && !dead[predNear[p]];
     if (near) t = predPrey[p] = predNear[p];
     else if (t < pred || t >= n || dead[t] || --predTime[p] <= 0) {
-      t = pred + ((Math.random() * (n - pred)) | 0);
+      t = pred + ((random() * (n - pred)) | 0);
       predPrey[p] = t;
-      predTime[p] = 90 + Math.random() * 60;
+      predTime[p] = 90 + random() * 60;
     }
     predNear[p] = -1;
     const dx = px[t] - px[p];
@@ -3862,8 +3874,8 @@ function predatorForces(pred: number, range: number, cols: number, rows: number)
       predPrey[p] = -1;
       if (S.predCatch === 'eaten') {
         // Gone, and back somewhere else at random.
-        px[t] = ox[t] = Math.random() * w;
-        py[t] = oy[t] = Math.random() * h;
+        px[t] = ox[t] = random() * w;
+        py[t] = oy[t] = random() * h;
         vx[t] = vy[t] = 0;
       } else if (S.predCatch === 'burst') boom = 8;
     }
@@ -4442,18 +4454,18 @@ function demoLevels(dt: number) {
     }
     if (inBar === 4 || inBar === 12 || (bar === 3 && inBar >= 8 && inBar % 2 === 0)) {
       L.snare = true;
-      L.snareX = Math.random();
+      L.snareX = random();
       D.snare = 1;
     }
     if (inBar % 2 === 0) L.hat = true;
-    if (inBar % 3 === 0 && Math.random() < 0.6) {
+    if (inBar % 3 === 0 && random() < 0.6) {
       L.note = true;
-      L.notePc = (Math.random() * 12) | 0;
+      L.notePc = (random() * 12) | 0;
       D.note = 1;
     }
-    if (bar < 2 && inBar % 2 === 1 && Math.random() < 0.8) {
+    if (bar < 2 && inBar % 2 === 1 && random() < 0.8) {
       L.syllable = true;
-      L.accent = Math.random() < 0.2;
+      L.accent = random() < 0.2;
       D.syl = 1;
     }
     if (bar === 2 && inBar === 0) {
@@ -5128,13 +5140,13 @@ function assignFace() {
   faceJy = new Float32Array(n);
   partGroup = new Int8Array(n).fill(-1);
   for (let i = 0; i < n; i++) {
-    const feat = mode === 'features' || (mode === 'mixed' && Math.random() < settings.camMix);
+    const feat = mode === 'features' || (mode === 'mixed' && random() < settings.camMix);
     const list = feat ? cam.features : cam.mesh;
     faceSrc[i] = feat ? 1 : 0;
-    faceEdge[i] = (Math.random() * list.length) | 0;
-    faceT[i] = Math.random();
-    faceJx[i] = (Math.random() - 0.5) * 2;
-    faceJy[i] = (Math.random() - 0.5) * 2;
+    faceEdge[i] = (random() * list.length) | 0;
+    faceT[i] = random();
+    faceJx[i] = (random() - 0.5) * 2;
+    faceJy[i] = (random() - 0.5) * 2;
     partGroup[i] = (feat ? cam.featureGroup : cam.meshGroup)[faceEdge[i]];
   }
 }
@@ -5233,11 +5245,11 @@ function mouthStream(amt: number) {
   const sp = Math.min(w, h) / 800;
   for (let q = 0; q < k; q++) {
     const i = mouthIdx++ % n;
-    const a = Math.PI / 2 + (Math.random() - 0.5) * 2.4;
-    const v = (2 + Math.random() * 7) * sp * (0.6 + amt);
-    px[i] = ox[i] = mx + (Math.random() - 0.5) * 8;
-    py[i] = oy[i] = my + (Math.random() - 0.5) * 4;
-    vx[i] = Math.cos(a) * v * (Math.random() < 0.5 ? 1 : -1) * 0.8;
+    const a = Math.PI / 2 + (random() - 0.5) * 2.4;
+    const v = (2 + random() * 7) * sp * (0.6 + amt);
+    px[i] = ox[i] = mx + (random() - 0.5) * 8;
+    py[i] = oy[i] = my + (random() - 0.5) * 4;
+    vx[i] = Math.cos(a) * v * (random() < 0.5 ? 1 : -1) * 0.8;
     vy[i] = Math.sin(a) * v;
     resMove(i);
   }
@@ -5604,9 +5616,9 @@ function throwFrom(p: { x: number; y: number; vx: number; vy: number }) {
     const dx = px[i] - p.x;
     const dy = py[i] - p.y;
     if (dx * dx + dy * dy > R2) continue;
-    const s = 0.7 + Math.random() * 0.6;
-    vx[i] += p.vx * k * s + (Math.random() - 0.5) * 1.5;
-    vy[i] += p.vy * k * s + (Math.random() - 0.5) * 1.5;
+    const s = 0.7 + random() * 0.6;
+    vx[i] += p.vx * k * s + (random() - 0.5) * 1.5;
+    vy[i] += p.vy * k * s + (random() - 0.5) * 1.5;
   }
   // Ease the springs and friction off for a moment so the throw carries.
   blastUntil = Math.max(blastUntil, performance.now() + 700);
@@ -5633,7 +5645,7 @@ function nextInk(x: number, y: number, tn = -1) {
   age[i] = FADE_IN;
   // Colour runs along the stroke, so a drawing is a slow rainbow (or each
   // finger has its own colour).
-  tone[i] = tn >= 0 ? Math.max(0, Math.min(0.999, tn + (Math.random() - 0.5) * 0.06)) : (performance.now() / 6000) % 1;
+  tone[i] = tn >= 0 ? Math.max(0, Math.min(0.999, tn + (random() - 0.5) * 0.06)) : (performance.now() / 6000) % 1;
   return i;
 }
 
@@ -5643,9 +5655,9 @@ function drawStroke(a: Pt2, b: Pt2, wide = 1, tn = -1) {
   const thick = (1 + settings.size * 1.5) * wide;
   for (let q = 0; q < steps; q++) {
     const u = q / steps;
-    const i = nextInk(a.x + (b.x - a.x) * u + (Math.random() - 0.5) * thick, a.y + (b.y - a.y) * u + (Math.random() - 0.5) * thick, tn);
-    vx[i] = (Math.random() - 0.5) * 0.2;
-    vy[i] = (Math.random() - 0.5) * 0.2;
+    const i = nextInk(a.x + (b.x - a.x) * u + (random() - 0.5) * thick, a.y + (b.y - a.y) * u + (random() - 0.5) * thick, tn);
+    vx[i] = (random() - 0.5) * 0.2;
+    vy[i] = (random() - 0.5) * 0.2;
   }
 }
 
@@ -5653,9 +5665,9 @@ function sprayFrom(x: number, y: number, dx: number, dy: number) {
   const k = Math.max(2, Math.round(n / 300));
   const sp = Math.min(w, h) / 800;
   for (let q = 0; q < k; q++) {
-    const i = nextInk(x + (Math.random() - 0.5) * 4, y + (Math.random() - 0.5) * 4);
-    const a = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.5;
-    const v = (3 + Math.random() * 5) * sp;
+    const i = nextInk(x + (random() - 0.5) * 4, y + (random() - 0.5) * 4);
+    const a = Math.atan2(dy, dx) + (random() - 0.5) * 0.5;
+    const v = (3 + random() * 5) * sp;
     vx[i] = Math.cos(a) * v;
     vy[i] = Math.sin(a) * v;
   }
@@ -5739,9 +5751,9 @@ function skelHomes() {
     skelT = new Float32Array(n);
     skelJ = new Float32Array(n);
     for (let i = 0; i < n; i++) {
-      skelEdge[i] = pose && Math.random() < 0.18 ? -1 : (Math.random() * edges.length) | 0;
-      skelT[i] = Math.random();
-      skelJ[i] = (Math.random() - 0.5) * 2;
+      skelEdge[i] = pose && random() < 0.18 ? -1 : (random() * edges.length) | 0;
+      skelT[i] = random();
+      skelJ[i] = (random() - 0.5) * 2;
     }
   }
   const sk = 0.55 + settings.camSnap * 0.4;
@@ -5843,7 +5855,7 @@ function syncPool() {
     if (!free[i]) continue;
     free[i] = 0;
     if (i < n) {
-      spawn(i, Math.random() * w, Math.random() * h);
+      spawn(i, random() * w, random() * h);
       dead[i] = paintParked ? 1 : 0;
     }
   }
@@ -5879,9 +5891,9 @@ function fxEmit(x: number, y: number, vX: number, vY: number, life: number, tn: 
   vy[i] = vY;
   age[i] = FADE_IN - 4;
   span[i] = age[i] + Math.max(FADE_OUT * 0.6, life);
-  tone[i] = tn < 0 ? Math.random() : Math.max(0, Math.min(0.999, tn));
-  rnd[i] = Math.random();
-  pz[i] = 0.7 + Math.random() * 0.3;
+  tone[i] = tn < 0 ? random() : Math.max(0, Math.min(0.999, tn));
+  rnd[i] = random();
+  pz[i] = 0.7 + random() * 0.3;
   rest[i] = 0;
   resPut(i);
 }
@@ -5926,16 +5938,16 @@ function faceFx(now: number) {
   const size = poolTo - poolFrom;
   if (size <= 0) return;
   const rate = (life: number, share = 1) => Math.max(1, Math.round((size / life) * share));
-  const rnd2 = () => Math.random() - 0.5;
+  const rnd2 = () => random() - 0.5;
   const fx = S.maskFx;
   if (fx === 'flames') {
     fxAx = upx * 0.09 * u;
     fxAy = upy * 0.09 * u;
     fxJit = 0.25 * u;
     for (let q = rate(50, S.voice ? 0.6 : 1); q > 0; q--) {
-      const k = FLAME_IDS[(Math.random() * FLAME_IDS.length) | 0];
-      const v = (0.5 + Math.random() * 2) * u;
-      fxEmit(X(k) + rnd2() * 6, Y(k) + rnd2() * 6, upx * v + rnd2() * u, upy * v + rnd2() * u, 30 + Math.random() * 40, Math.random() * 0.4);
+      const k = FLAME_IDS[(random() * FLAME_IDS.length) | 0];
+      const v = (0.5 + random() * 2) * u;
+      fxEmit(X(k) + rnd2() * 6, Y(k) + rnd2() * 6, upx * v + rnd2() * u, upy * v + rnd2() * u, 30 + random() * 40, random() * 0.4);
     }
   } else if (fx === 'crown') {
     fxJit = 0.05 * u;
@@ -5943,46 +5955,46 @@ function faceFx(now: number) {
     const cy = Y(10) + upy * fw * 0.1;
     for (let q = rate(40, S.voice ? 0.6 : 1); q > 0; q--) {
       // Five spikes over a band, the middle and outer ones tallest.
-      const j = ((Math.random() * 5) | 0) - 2;
+      const j = ((random() * 5) | 0) - 2;
       const bx = cx + rx * j * fw * 0.14;
       const by = cy + ry * j * fw * 0.14;
       const tall = fw * (j % 2 === 0 ? 0.32 : 0.2);
-      const along = Math.random() < 0.3 ? 0 : Math.random();
+      const along = random() < 0.3 ? 0 : random();
       const side = along === 0 ? rnd2() * fw * 0.14 : rnd2() * fw * 0.07 * (1 - along);
-      fxEmit(bx + upx * tall * along + rx * side, by + upy * tall * along + ry * side, rnd2() * 0.4 * u, rnd2() * 0.4 * u, 25 + Math.random() * 30, 0.7 + Math.random() * 0.29);
+      fxEmit(bx + upx * tall * along + rx * side, by + upy * tall * along + ry * side, rnd2() * 0.4 * u, rnd2() * 0.4 * u, 25 + random() * 30, 0.7 + random() * 0.29);
     }
   } else if (fx === 'tears') {
     fxAx = -upx * 0.1 * u;
     fxAy = -upy * 0.1 * u;
     for (let q = rate(80, S.voice ? 0.5 : 0.8); q > 0; q--) {
-      const k = Math.random() < 0.5 ? 145 : 374;
-      const v = (0.3 + Math.random()) * u;
-      fxEmit(X(k) + rnd2() * fw * 0.08, Y(k) + rnd2() * 3, -upx * v + rnd2() * 0.3 * u, -upy * v + rnd2() * 0.3 * u, 50 + Math.random() * 50, 0.5 + Math.random() * 0.2);
+      const k = random() < 0.5 ? 145 : 374;
+      const v = (0.3 + random()) * u;
+      fxEmit(X(k) + rnd2() * fw * 0.08, Y(k) + rnd2() * 3, -upx * v + rnd2() * 0.3 * u, -upy * v + rnd2() * 0.3 * u, 50 + random() * 50, 0.5 + random() * 0.2);
     }
   } else if (fx === 'beard') {
     fxAx = -upx * 0.04 * u;
     fxAy = -upy * 0.04 * u;
     fxJit = 0.08 * u;
     for (let q = rate(90, S.voice ? 0.6 : 1); q > 0; q--) {
-      const t = Math.random() * (JAW_IDS.length - 1);
+      const t = random() * (JAW_IDS.length - 1);
       const k0 = JAW_IDS[t | 0];
       const k1 = JAW_IDS[(t | 0) + 1];
       const ft = t - (t | 0);
-      const v = (0.2 + Math.random() * 0.9) * u;
-      fxEmit(X(k0) + (X(k1) - X(k0)) * ft, Y(k0) + (Y(k1) - Y(k0)) * ft, -upx * v + rnd2() * 0.2 * u, -upy * v + rnd2() * 0.2 * u, 60 + Math.random() * 60, t / (JAW_IDS.length - 1));
+      const v = (0.2 + random() * 0.9) * u;
+      fxEmit(X(k0) + (X(k1) - X(k0)) * ft, Y(k0) + (Y(k1) - Y(k0)) * ft, -upx * v + rnd2() * 0.2 * u, -upy * v + rnd2() * 0.2 * u, 60 + random() * 60, t / (JAW_IDS.length - 1));
     }
   } else if (fx === 'halo') {
     const cx = X(10) + upx * fw * 0.32;
     const cy = Y(10) + upy * fw * 0.32;
     const spin = now / 900;
     for (let q = rate(45, S.voice ? 0.6 : 1); q > 0; q--) {
-      const a = Math.random() * Math.PI * 2;
+      const a = random() * Math.PI * 2;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
       const ex = rx * ca * fw * 0.45 + upx * sa * fw * 0.11;
       const ey = ry * ca * fw * 0.45 + upy * sa * fw * 0.11;
       const tv = 0.8 * u;
-      fxEmit(cx + ex, cy + ey, (-rx * sa + upx * ca * 0.25) * tv, (-ry * sa + upy * ca * 0.25) * tv, 30 + Math.random() * 25, 0.8 + ((Math.sin(spin + a) + 1) / 2) * 0.19);
+      fxEmit(cx + ex, cy + ey, (-rx * sa + upx * ca * 0.25) * tv, (-ry * sa + upy * ca * 0.25) * tv, 30 + random() * 25, 0.8 + ((Math.sin(spin + a) + 1) / 2) * 0.19);
     }
   } else if (fx === 'lasers' && f.x.length > 473) {
     // Beams go where you look (or out to the sides when looking ahead).
@@ -5998,7 +6010,7 @@ function faceFx(now: number) {
       const v = 24 * u;
       for (let q = rate(50, 0.5); q > 0; q--) {
         const j = rnd2() * 0.03;
-        fxEmit(X(k) + rnd2() * 2, Y(k) + rnd2() * 2, (bx / bl + j) * v, (by / bl + j) * v, 40 + Math.random() * 20, 0.92 + Math.random() * 0.07);
+        fxEmit(X(k) + rnd2() * 2, Y(k) + rnd2() * 2, (bx / bl + j) * v, (by / bl + j) * v, 40 + random() * 20, 0.92 + random() * 0.07);
       }
     }
   }
@@ -6016,8 +6028,8 @@ function faceFx(now: number) {
         // Out of the mouth: down the face, fanning wider as it opens.
         const ddx = -upx * ca + rx * sa;
         const ddy = -upy * ca + ry * sa;
-        const v = (2 + lvl * 9 + Math.random() * 2) * u;
-        fxEmit(mx + rnd2() * fw * 0.05, my + rnd2() * 3, ddx * v, ddy * v, 40 + Math.random() * 40, audio.pitch + rnd2() * 0.05);
+        const v = (2 + lvl * 9 + random() * 2) * u;
+        fxEmit(mx + rnd2() * fw * 0.05, my + rnd2() * 3, ddx * v, ddy * v, 40 + random() * 40, audio.pitch + rnd2() * 0.05);
       }
     }
   }
@@ -6589,7 +6601,7 @@ function emitTick(dt: number) {
   const bl = headBlend[0] ?? {};
   const take = (x: number, y: number, vX: number, vY: number) => {
     for (let tries = 0; tries < 6; tries++) {
-      const i = (Math.random() * n) | 0;
+      const i = (random() * n) | 0;
       if (free[i] || dead[i] || kid[i]) continue;
       px[i] = ox[i] = x;
       py[i] = oy[i] = y;
@@ -6608,10 +6620,10 @@ function emitTick(dt: number) {
     emitDebt += (jaw - 0.1) * 3000 * (dt / 60);
     const open = Math.hypot(X(13) - X(14), Y(13) - Y(14));
     for (; emitDebt >= 1; emitDebt--) {
-      const a = (Math.random() - 0.5) * (0.6 + jaw * 1.8);
+      const a = (random() - 0.5) * (0.6 + jaw * 1.8);
       const ca = Math.cos(a), sa = Math.sin(a);
-      const v = S * (0.012 + jaw * 0.03) * (0.6 + Math.random() * 0.8);
-      take(mx + (Math.random() - 0.5) * open * 0.8, my + (Math.random() - 0.5) * open * 0.5, (-upx * ca + rx * sa) * v, (-upy * ca + ry * sa) * v);
+      const v = S * (0.012 + jaw * 0.03) * (0.6 + random() * 0.8);
+      take(mx + (random() - 0.5) * open * 0.8, my + (random() - 0.5) * open * 0.5, (-upx * ca + rx * sa) * v, (-upy * ca + ry * sa) * v);
     }
   } else emitDebt = 0;
   // The eyes: each blink sheds a ring of sparks.
@@ -6625,7 +6637,7 @@ function emitTick(dt: number) {
       ey /= ring.length;
       for (let q = 0; q < 36; q++) {
         const a = (q / 36) * Math.PI * 2;
-        const v = S * 0.03 * (0.6 + Math.random() * 0.8);
+        const v = S * 0.03 * (0.6 + random() * 0.8);
         take(ex, ey, Math.cos(a) * v, Math.sin(a) * v);
       }
     }
@@ -7087,8 +7099,8 @@ function sandTick() {
     for (let i = 0; i < Math.min(n, sandOn.length); i++)
       if (sandOn[i]) {
         sandOn[i] = 0;
-        vx[i] = (Math.random() - 0.5) * 4;
-        vy[i] = -Math.random() * 2;
+        vx[i] = (random() - 0.5) * 4;
+        vy[i] = -random() * 2;
       }
   }
 }
@@ -7147,8 +7159,8 @@ function moreForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: O
       if (st > 0) {
         // Gusts: a swirling, shifting push, plus a shiver.
         const a = Math.sin(px[i] * 0.011 + T * 1.7) + Math.cos(py[i] * 0.013 - T * 1.3);
-        vx[i] += (Math.cos(a * 2) * 0.5 + (Math.random() - 0.5) * 0.6) * st * dt;
-        vy[i] += (Math.sin(a * 2) * 0.5 + (Math.random() - 0.5) * 0.6) * st * dt;
+        vx[i] += (Math.cos(a * 2) * 0.5 + (random() - 0.5) * 0.6) * st * dt;
+        vy[i] += (Math.sin(a * 2) * 0.5 + (random() - 0.5) * 0.6) * st * dt;
       }
       if (burst > 0.02 && ob) {
         const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
@@ -7249,9 +7261,9 @@ function moreForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: O
         const ol = Math.hypot(ox2, oy2) || 1;
         px[i] = ox[i] = e[0];
         py[i] = oy[i] = e[1];
-        const v = S * 0.06 * (0.6 + Math.random() * 0.8);
-        vx[i] = (ox2 / ol) * v + (Math.random() - 0.5) * v * 0.5;
-        vy[i] = (oy2 / ol) * v + (Math.random() - 0.5) * v * 0.5;
+        const v = S * 0.06 * (0.6 + random() * 0.8);
+        vx[i] = (ox2 / ol) * v + (random() - 0.5) * v * 0.5;
+        vy[i] = (oy2 / ol) * v + (random() - 0.5) * v * 0.5;
         ghost[i] = 60;
         hot[i] = HOT;
         return;
@@ -7293,7 +7305,7 @@ let moonA = 0;
 // A particle taken from the field and put somewhere, hot, as if just made.
 function fxSpawn(x: number, y: number, vX: number, vY: number) {
   for (let tries = 0; tries < 6; tries++) {
-    const i = (Math.random() * n) | 0;
+    const i = (random() * n) | 0;
     if (free[i] || dead[i] || kid[i]) continue;
     px[i] = ox[i] = x;
     py[i] = oy[i] = y;
@@ -7370,7 +7382,7 @@ function fx2Tick(now: number, dt: number) {
     cam.hands.forEach((_, k) => {
       const h = handInfo(k);
       if (!h) return;
-      for (let j = 0; j < 6; j++) fxSpawn(h.tip[0] + (Math.random() - 0.5) * 6, h.tip[1] + (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6);
+      for (let j = 0; j < 6; j++) fxSpawn(h.tip[0] + (random() - 0.5) * 6, h.tip[1] + (random() - 0.5) * 6, (random() - 0.5) * 0.6, (random() - 0.5) * 0.6);
     });
   }
   if (fx === 'clap') {
@@ -7401,7 +7413,7 @@ function fx2Tick(now: number, dt: number) {
         ex /= ring.length;
         ey /= ring.length;
         for (let j = 0; j < 140; j++) {
-          const a = Math.random() * Math.PI * 2, v = f.S * (0.02 + Math.random() * 0.05);
+          const a = random() * Math.PI * 2, v = f.S * (0.02 + random() * 0.05);
           fxSpawn(ex, ey, Math.cos(a) * v, Math.sin(a) * v);
         }
       }
@@ -7414,7 +7426,7 @@ function fx2Tick(now: number, dt: number) {
     if (pk > 0.45 && now - kissAt > 450) {
       kissAt = now;
       const mx = (f.X(13) + f.X(14)) / 2, my = (f.Y(13) + f.Y(14)) / 2;
-      bubbles.push({ x: mx, y: my, r: f.S * (0.06 + Math.random() * 0.06), vx: (Math.random() - 0.5) * f.S * 0.3, vy: -f.S * (0.25 + Math.random() * 0.2), life: 1.6 + Math.random() * 1.2 });
+      bubbles.push({ x: mx, y: my, r: f.S * (0.06 + random() * 0.06), vx: (random() - 0.5) * f.S * 0.3, vy: -f.S * (0.25 + random() * 0.2), life: 1.6 + random() * 1.2 });
     }
     bubbles = bubbles.filter((b) => {
       b.x += b.vx * dt;
@@ -7424,7 +7436,7 @@ function fx2Tick(now: number, dt: number) {
       b.life -= dt;
       if (b.life > 0) return true;
       for (let j = 0; j < 70; j++) {
-        const a = (j / 70) * Math.PI * 2, v = b.r * 0.03 * (0.6 + Math.random());
+        const a = (j / 70) * Math.PI * 2, v = b.r * 0.03 * (0.6 + random());
         fxSpawn(b.x + Math.cos(a) * b.r, b.y + Math.sin(a) * b.r, Math.cos(a) * v, Math.sin(a) * v);
       }
       addWave('ripple', b.x, b.y, { force: 0.5, width: b.r, speed: 1.2, quiet: true });
@@ -7439,7 +7451,7 @@ function fx2Tick(now: number, dt: number) {
     if (((bl.tongueOut ?? 0) > 0.3 || snap > 4) && now - tongueAt > 600) {
       tongueAt = now;
       const mx = (f.X(13) + f.X(14)) / 2, my = (f.Y(13) + f.Y(14)) / 2;
-      const side = Math.random() < 0.5 ? -1 : 1;
+      const side = random() < 0.5 ? -1 : 1;
       for (let j = 0; j < 160; j++) {
         const t = j / 160;
         // Down from the chin and curling to one side, faster toward the tip.
@@ -7459,7 +7471,7 @@ function fx2Tick(now: number, dt: number) {
       const pts: [number, number][] = [];
       const N = 14;
       for (let j = 0; j <= N; j++) {
-        const t = j / N, jit = j && j < N ? (Math.random() - 0.5) * d * 0.18 * Math.sin(t * Math.PI) : 0;
+        const t = j / N, jit = j && j < N ? (random() - 0.5) * d * 0.18 * Math.sin(t * Math.PI) : 0;
         pts.push([x0 + (x1 - x0) * t + (-(y1 - y0) / (d || 1)) * jit, y0 + (y1 - y0) * t + ((x1 - x0) / (d || 1)) * jit]);
       }
       bolts = { pts, a: 0.35 + 0.65 * near };
@@ -7503,7 +7515,7 @@ function fx2Forces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: Ob
     grabThrow = 0;
     return (i, dt) => {
       if (thr) {
-        if (grabbed[i]) (grabbed[i] = 0), (vx[i] += tvx / 60 * 1.3 + (Math.random() - 0.5) * 2), (vy[i] += tvy / 60 * 1.3 + (Math.random() - 0.5) * 2);
+        if (grabbed[i]) (grabbed[i] = 0), (vx[i] += tvx / 60 * 1.3 + (random() - 0.5) * 2), (vy[i] += tvy / 60 * 1.3 + (random() - 0.5) * 2);
         return;
       }
       const dx = gx - px[i], dy = gy - py[i];
@@ -7530,8 +7542,8 @@ function fx2Forces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: Ob
       if (Math.abs(s) > R) return;
       // Thrown off the arc, crackling.
       const k = (1 - Math.abs(s) / R) * a * dt;
-      vx[i] += (-uy * Math.sign(s || 1) * 1.6 + (Math.random() - 0.5) * 2) * k;
-      vy[i] += (ux * Math.sign(s || 1) * 1.6 + (Math.random() - 0.5) * 2) * k;
+      vx[i] += (-uy * Math.sign(s || 1) * 1.6 + (random() - 0.5) * 2) * k;
+      vy[i] += (ux * Math.sign(s || 1) * 1.6 + (random() - 0.5) * 2) * k;
       hot[i] = Math.max(hot[i], HOT * a);
     };
   }
@@ -7590,8 +7602,8 @@ function fx2Forces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: Ob
       if (lv < 0.45) {
         // A whisper: a shimmer close to you.
         const s = (0.1 + lv) * (1 - d / R) * dt;
-        vx[i] += (Math.random() - 0.5) * 3 * s;
-        vy[i] += (Math.random() - 0.5) * 3 * s;
+        vx[i] += (random() - 0.5) * 3 * s;
+        vy[i] += (random() - 0.5) * 3 * s;
         if (lv > 0.08) hot[i] = Math.max(hot[i], HOT * 0.2);
       } else {
         // A shout: blown away from your mouth.
@@ -8976,7 +8988,7 @@ function syncPaint() {
   if (want) {
     for (let i = 0; i < n; i++) dead[i] = 1;
     drawIdx = 0;
-  } else if (settings.emitter === 'none') for (let i = 0; i < n; i++) if (dead[i]) spawn(i, Math.random() * w, Math.random() * h), (dead[i] = 0);
+  } else if (settings.emitter === 'none') for (let i = 0; i < n; i++) if (dead[i]) spawn(i, random() * w, random() * h), (dead[i] = 0);
 }
 
 // Camera colours: the frame's colours ranked by brightness become the
@@ -9515,8 +9527,8 @@ function ptsFromWt(M: NonNullable<typeof imgWt>, count: number): [number, number
   const pts: [number, number][] = [];
   if (!c) return pts;
   for (let tries = 0; pts.length < count && tries < count * 30; tries++) {
-    const k = cand[(Math.random() * c) | 0];
-    if (wt[k] >= 1 || Math.random() < wt[k]) pts.push([(ix + (k % iw) + Math.random()) * step, (iy + ((k / iw) | 0) + Math.random()) * step]);
+    const k = cand[(random() * c) | 0];
+    if (wt[k] >= 1 || random() < wt[k]) pts.push([(ix + (k % iw) + random()) * step, (iy + ((k / iw) | 0) + random()) * step]);
   }
   return pts;
 }
@@ -9716,15 +9728,15 @@ function buildTextSolid() {
   const nrm = new Float32Array(N * 3);
   for (let i = 0; i < N; i++) {
     const o = i * 3;
-    if (Math.random() * (faces + sides) < faces) {
-      const k = (Math.random() * (faces / 2)) | 0;
-      const front = Math.random() < 0.5;
-      pts[o] = (fill[k * 2] + Math.random() - mx) * sc;
-      pts[o + 1] = (fill[k * 2 + 1] + Math.random() - my) * sc;
+    if (random() * (faces + sides) < faces) {
+      const k = (random() * (faces / 2)) | 0;
+      const front = random() < 0.5;
+      pts[o] = (fill[k * 2] + random() - mx) * sc;
+      pts[o + 1] = (fill[k * 2 + 1] + random() - my) * sc;
       pts[o + 2] = front ? -dz : dz;
       nrm[o + 2] = front ? -1 : 1;
     } else {
-      const k = (Math.random() * (edge.length / 2)) | 0;
+      const k = (random() * (edge.length / 2)) | 0;
       const ex = edge[k * 2];
       const ey = edge[k * 2 + 1];
       // Outward: down the slope of the letter's coverage.
@@ -9735,7 +9747,7 @@ function buildTextSolid() {
       gy /= len;
       pts[o] = (ex + 0.5 - mx) * sc;
       pts[o + 1] = (ey + 0.5 - my) * sc;
-      pts[o + 2] = (Math.random() * 2 - 1) * dz;
+      pts[o + 2] = (random() * 2 - 1) * dz;
       nrm[o] = gx;
       nrm[o + 1] = gy;
     }
@@ -9912,8 +9924,8 @@ function buildParamShape() {
   const o = [0, 0, 0];
   const t = shapeTime();
   for (let k = 0; k < n; k++) {
-    tu[k] = (k + Math.random()) / n;
-    tv[k] = Math.random();
+    tu[k] = (k + random()) / n;
+    tv[k] = random();
     paramPoint(kind, tu[k], tv[k], t, R, o);
     tx[k] = o[0];
     ty[k] = o[1];
@@ -10409,7 +10421,7 @@ function buildShape() {
         hy[i] = cy + Math.sin(a) * r;
       } else {
         const a = (i / n) * Math.PI * 2;
-        const r = R * (0.97 + Math.random() * 0.06);
+        const r = R * (0.97 + random() * 0.06);
         hx[i] = cx + Math.cos(a) * r;
         hy[i] = cy + Math.sin(a) * r;
       }
@@ -10483,7 +10495,7 @@ function buildShape() {
   }
   // Shuffle so the targets cover the shape evenly whatever the count.
   for (let k = pts.length - 1; k > 0; k--) {
-    const j = (Math.random() * (k + 1)) | 0;
+    const j = (random() * (k + 1)) | 0;
     [pts[k], pts[j]] = [pts[j], pts[k]];
   }
   // Then give each target to a nearby particle, so a new word grows out of
@@ -10492,8 +10504,8 @@ function buildShape() {
   const ty = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const [x, y] = pts[i % pts.length];
-    tx[i] = x + (Math.random() - 0.5) * 2;
-    ty[i] = y + (Math.random() - 0.5) * 2;
+    tx[i] = x + (random() - 0.5) * 2;
+    ty[i] = y + (random() - 0.5) * 2;
   }
   // A live picture (camera or video) re-shapes several times a second: the
   // quick match keeps up where the careful one would eat the frame.
@@ -10620,7 +10632,7 @@ function keepOnPicture(): boolean {
     // A little slack at the edge: an outline that flickers by a pixel
     // shouldn't send its particles off and back every update.
     const v = Math.max(wAt(x, y), wAt(x - 2, y), wAt(x + 2, y), wAt(x, y - 2), wAt(x, y + 2));
-    if (!(Math.random() < Math.min(1, v * 1.5))) free.push(i);
+    if (!(random() < Math.min(1, v * 1.5))) free.push(i);
     else kept[Math.min(ch - 1, Math.max(0, (y / CS) | 0)) * cw + Math.min(cw - 1, Math.max(0, (x / CS) | 0))]++;
   }
   if (free.length > n * 0.9) return false;
@@ -10667,17 +10679,17 @@ function keepOnPicture(): boolean {
     let gx = cx0 + CS / 2;
     let gy = cy0 + CS / 2;
     for (let t = 0; t < 12; t++) {
-      const x = cx0 + ((Math.random() * CS) | 0);
-      const y = cy0 + ((Math.random() * CS) | 0);
+      const x = cx0 + ((random() * CS) | 0);
+      const y = cy0 + ((random() * CS) | 0);
       const v = wAt(x, y);
-      if (v > 0 && (v >= 1 || Math.random() < v)) {
+      if (v > 0 && (v >= 1 || random() < v)) {
         gx = x;
         gy = y;
         break;
       }
     }
-    tx[j] = (M.ix + gx + Math.random()) * M.step;
-    ty[j] = (M.iy + gy + Math.random()) * M.step;
+    tx[j] = (M.ix + gx + random()) * M.step;
+    ty[j] = (M.iy + gy + random()) * M.step;
   };
   const tx = new Float32Array(m), ty = new Float32Array(m);
   const RB = Math.max(bw, bh);
@@ -10724,7 +10736,7 @@ function keepOnPicture(): boolean {
       } else bgap[blk] = 0;
     }
     if (cell < 0) {
-      const r = Math.random() * acc;
+      const r = random() * acc;
       let lo = 0;
       let hi = C - 1;
       while (lo < hi) {
@@ -10835,7 +10847,7 @@ function matchNearest(tx: Float32Array, ty: Float32Array): Int32Array {
 
   const order = Array.from({ length: m }, (_, i) => i);
   for (let k = m - 1; k > 0; k--) {
-    const j = (Math.random() * (k + 1)) | 0;
+    const j = (random() * (k + 1)) | 0;
     [order[k], order[j]] = [order[j], order[k]];
   }
   for (const i of order) {
@@ -10933,7 +10945,7 @@ function syncKids() {
     if (!kid[i]) continue;
     kid[i] = 0;
     if (free[i]) continue;
-    spawn(i, Math.random() * w, Math.random() * h);
+    spawn(i, random() * w, random() * h);
     dead[i] = settings.emitter !== 'none' ? 1 : 0;
   }
   // New slots: whoever was there fades out, then waits to be a child.
@@ -10996,16 +11008,16 @@ function kidEmit(x: number, y: number, vX: number, vY: number, tn: number, z: nu
   vx[i] = vX;
   vy[i] = vY;
   tone[i] = (((tn + S.spawnTone * gen) % 1) + 1) % 1;
-  gl[i] = Math.random();
+  gl[i] = random();
   pz[i] = z;
-  rnd[i] = Math.random();
+  rnd[i] = random();
   rest[i] = 0;
   gone[i] = 0;
   kid[i] = gen;
   dead[i] = 0;
   age[i] = FADE_IN * 0.8;
   // Grandchildren (smoke) linger longer.
-  span[i] = age[i] + S.spawnLife * 60 * (gen > 1 ? 2.5 : 1) * (0.6 + Math.random() * 0.8);
+  span[i] = age[i] + S.spawnLife * 60 * (gen > 1 ? 2.5 : 1) * (0.6 + random() * 0.8);
   kidEnd[i] = t + (span[i] - age[i]) / 60;
   resPut(i);
   return true;
@@ -11029,8 +11041,8 @@ function spawnBurst(i: number, count: number, dx = 0, dy = 0, kick = 1) {
   const sp0 = S.spawnSpeed * (gen > 1 ? 0.25 : 1) * kick;
   const aim = dx || dy ? Math.atan2(dy, dx) : 0;
   for (let k = 0; k < count; k++) {
-    const a = dx || dy ? aim + (Math.random() - 0.5) * 2.4 : Math.random() * Math.PI * 2;
-    const sp = sp0 * (0.35 + Math.random() * 0.65);
+    const a = dx || dy ? aim + (random() - 0.5) * 2.4 : random() * Math.PI * 2;
+    const sp = sp0 * (0.35 + random() * 0.65);
     if (!kidEmit(px[i], py[i], Math.cos(a) * sp + vx[i] * 0.25, Math.sin(a) * sp + vy[i] * 0.25, tone[i], pz[i], gen)) return;
   }
 }
@@ -11057,9 +11069,9 @@ function exhaustTick(dt: number) {
   trailAcc += Math.min(want, most);
   while (trailAcc >= 1) {
     trailAcc--;
-    const i = lowIdx[(Math.random() * lowIdx.length) | 0];
-    const a = Math.PI / 2 + (Math.random() - 0.5) * 0.7;
-    const sp = Math.max(0.3, S.spawnSpeed) * (0.5 + Math.random() * 0.8);
+    const i = lowIdx[(random() * lowIdx.length) | 0];
+    const a = Math.PI / 2 + (random() - 0.5) * 0.7;
+    const sp = Math.max(0.3, S.spawnSpeed) * (0.5 + random() * 0.8);
     if (!kidEmit(px[i], py[i], Math.cos(a) * sp + vx[i] * 0.3, Math.sin(a) * sp + vy[i] * 0.3, tone[i], pz[i], 1)) {
       trailAcc = 0;
       break;
@@ -11079,13 +11091,13 @@ function spawnTick(dt: number, beat: boolean) {
     trailAcc += Math.min(want, most);
     let tries = 0;
     while (trailAcc >= 1 && tries++ < 4000) {
-      const i = (Math.random() * kidFrom) | 0;
+      const i = (random() * kidFrom) | 0;
       if (dead[i] || free[i] || rest[i]) continue;
       const sp = Math.hypot(vx[i], vy[i]);
       if (sp < 0.15) continue;
       trailAcc--;
-      const a = Math.random() * Math.PI * 2;
-      const j = S.spawnSpeed * 0.15 * Math.random();
+      const a = random() * Math.PI * 2;
+      const j = S.spawnSpeed * 0.15 * random();
       if (!kidEmit(px[i], py[i], vx[i] * 0.15 + Math.cos(a) * j, vy[i] * 0.15 + Math.sin(a) * j, tone[i], pz[i], 1)) {
         trailAcc = 0;
         break;
@@ -11098,7 +11110,7 @@ function spawnTick(dt: number, beat: boolean) {
     // A handful of parents burst on each kick.
     const m = Math.max(1, Math.min(40, Math.round(pool / Math.max(1, S.spawnCount) / 4)));
     for (let q = 0; q < m; q++) {
-      const i = (Math.random() * kidFrom) | 0;
+      const i = (random() * kidFrom) | 0;
       if (!dead[i] && !free[i]) spawnBurst(i, S.spawnCount);
     }
   }
@@ -11121,7 +11133,7 @@ function emitOne(i: number) {
   let y = ey;
   let nx = 0; // outward direction
   let ny = 0;
-  const a = Math.random() * Math.PI * 2;
+  const a = random() * Math.PI * 2;
   switch (S.emitter) {
     case 'point':
       nx = Math.cos(a);
@@ -11139,17 +11151,17 @@ function emitOne(i: number) {
     }
     case 'line': {
       const la = (S.emitAngle / 180) * Math.PI;
-      const u = (Math.random() - 0.5) * 2 * R;
+      const u = (random() - 0.5) * 2 * R;
       x += Math.cos(la) * u;
       y += Math.sin(la) * u;
-      const side = Math.random() < 0.5 ? -1 : 1;
+      const side = random() < 0.5 ? -1 : 1;
       nx = -Math.sin(la) * side;
       ny = Math.cos(la) * side;
       break;
     }
     case 'circle':
     case 'ring': {
-      const rr = S.emitter === 'ring' ? R : R * Math.sqrt(Math.random());
+      const rr = S.emitter === 'ring' ? R : R * Math.sqrt(random());
       nx = Math.cos(a);
       ny = Math.sin(a);
       x += nx * rr;
@@ -11161,9 +11173,9 @@ function emitOne(i: number) {
       // a point on the screen's edge and turn it back into the field, so
       // births never draw the field's own (rotated) border as a line.
       for (let tries = 0; tries < 8; tries++) {
-        const side = (Math.random() * 4) | 0;
-        x = side === 0 ? 0 : side === 1 ? w - 0.5 : Math.random() * w;
-        y = side === 2 ? 0 : side === 3 ? h - 0.5 : Math.random() * h;
+        const side = (random() * 4) | 0;
+        x = side === 0 ? 0 : side === 1 ? w - 0.5 : random() * w;
+        y = side === 2 ? 0 : side === 3 ? h - 0.5 : random() * h;
         nx = side === 0 ? 1 : side === 1 ? -1 : 0;
         ny = side === 2 ? 1 : side === 3 ? -1 : 0;
         if (camA === 0) break;
@@ -11185,8 +11197,8 @@ function emitOne(i: number) {
   age[i] = FADE_IN * 0.7; // born visible
   launch(i);
   if (S.emitOut) {
-    const sp = (S.launchSpeed > 0 ? S.launchSpeed : 1.5) * (0.6 + Math.random() * 0.8);
-    const spread = (Math.min(S.launchSpread, 180) / 360) * Math.PI * 2 * (Math.random() - 0.5);
+    const sp = (S.launchSpeed > 0 ? S.launchSpeed : 1.5) * (0.6 + random() * 0.8);
+    const spread = (Math.min(S.launchSpread, 180) / 360) * Math.PI * 2 * (random() - 0.5);
     const c = Math.cos(spread);
     const sn = Math.sin(spread);
     vx[i] = (nx * c - ny * sn) * sp;
@@ -11241,16 +11253,16 @@ function emitCount(dt: number, beat: boolean) {
 function emitterChanged() {
   simSync();
   if (settings.emitter !== 'none') for (let i = 0; i < n; i++) dead[i] = 1;
-  else for (let i = 0; i < n; i++) if (dead[i]) spawn(i, Math.random() * w, Math.random() * h), (dead[i] = 0);
+  else for (let i = 0; i < n; i++) if (dead[i]) spawn(i, random() * w, random() * h), (dead[i] = 0);
   burstClock = settings.burstEvery; // first burst right away
 }
 
 function enterFromEdge(i: number) {
   resPut(i);
   for (let tries = 0; tries < 12; tries++) {
-    const side = (Math.random() * 4) | 0;
-    const x = side === 0 ? 0.5 : side === 1 ? w - 0.5 : Math.random() * w;
-    const y = side === 2 ? 0.5 : side === 3 ? h - 0.5 : Math.random() * h;
+    const side = (random() * 4) | 0;
+    const x = side === 0 ? 0.5 : side === 1 ? w - 0.5 : random() * w;
+    const y = side === 2 ? 0.5 : side === 3 ? h - 0.5 : random() * h;
     flowVec(x, y);
     const m = Math.hypot(fvx, fvy) || 1;
     const c = fvx / m;
@@ -11267,8 +11279,8 @@ function enterFromEdge(i: number) {
     return;
   }
   // No inward current found: fall back to a random spot and fade in.
-  px[i] = ox[i] = Math.random() * w;
-  py[i] = oy[i] = Math.random() * h;
+  px[i] = ox[i] = random() * w;
+  py[i] = oy[i] = random() * h;
   rebirth(i);
 }
 
@@ -11280,8 +11292,8 @@ function emit(dt: number) {
   while (emitCarry >= 1 && n > 0) {
     emitCarry--;
     const i = emitCursor++ % n;
-    const a = Math.random() * Math.PI * 2;
-    const v = 1.5 + Math.random() * 3;
+    const a = random() * Math.PI * 2;
+    const v = 1.5 + random() * 3;
     px[i] = ox[i] = pointer.x + Math.cos(a) * 3;
     py[i] = oy[i] = pointer.y + Math.sin(a) * 3;
     vx[i] = Math.cos(a) * v;
@@ -11893,17 +11905,17 @@ function updateGlyphs() {
     // Expected number of changes this frame, without looping over all.
     let m = n * glyphRate * macro.glyph;
     while (m > 0) {
-      if (m >= 1 || Math.random() < m) {
-        const i = (Math.random() * n) | 0;
-        gl[i] = Math.random();
+      if (m >= 1 || random() < m) {
+        const i = (random() * n) | 0;
+        gl[i] = random();
         resGl(i);
       }
       m--;
     }
   } else if (glyphChange === 'beat' && audio.levels.beat) {
     for (let i = 0; i < n; i++)
-      if (Math.random() < 0.5) {
-        gl[i] = Math.random();
+      if (random() < 0.5) {
+        gl[i] = random();
         resGl(i);
       }
   }
@@ -12737,12 +12749,12 @@ function drawPairs(style: string, list: number[], k: number, s: number) {
             P.moveTo(px[i], py[i]);
             P.quadraticCurveTo(px[i] + ex / 2, py[i] + ey / 2 + sag, px[j], py[j]);
           } else {
-            if (Math.random() < 0.45) continue;
+            if (random() < 0.45) continue;
             const nx = -ey / d;
             const ny = ex / d;
             P.moveTo(px[i], py[i]);
             for (let q = 1; q < 4; q++) {
-              const j0 = (Math.random() - 0.5) * d * 0.35;
+              const j0 = (random() - 0.5) * d * 0.35;
               P.lineTo(px[i] + (ex * q) / 4 + nx * j0, py[i] + (ey * q) / 4 + ny * j0);
             }
             P.lineTo(px[j], py[j]);
@@ -12781,7 +12793,7 @@ function fireflyStep() {
     const was = ffPh;
     ffPh = new Float32Array(px.length);
     ffPh.set(was);
-    for (let i = was.length; i < ffPh.length; i++) ffPh[i] = Math.random() * Math.PI * 2;
+    for (let i = was.length; i < ffPh.length; i++) ffPh[i] = random() * Math.PI * 2;
   }
   const beat = reacting() && audio.levels.beat;
   const pull = Math.hypot(ffMeanS, ffMeanC);
@@ -14123,10 +14135,10 @@ function gpuFrame(now: number) {
     const randomly = S.gfxGlitchOn === 'random' || (!music && S.gfxGlitchOn !== 'always');
     if ((music && hitOn) || (randomly && t > gfxGlitchNext)) {
       gfxGlitchEnv = 1;
-      gfxGlitchNext = t + 0.6 + Math.random() * 2.4;
+      gfxGlitchNext = t + 0.6 + random() * 2.4;
     }
     gfxGlitchEnv = S.gfxGlitchOn === 'always' ? 1 : gfxGlitchEnv * 0.86;
-    if (Math.random() < 0.35) gfxGlitchSeed = Math.random() * 100;
+    if (random() < 0.35) gfxGlitchSeed = random() * 100;
   } else gfxGlitchEnv = 0;
   gfxInvertEnv = S.gfxInvertDrop && music && L.drop ? 1 : gfxInvertEnv * 0.9;
   gfxHue = (gfxHue + dt * S.gfxHueCycle * (0.6 + by(S.gfxLightBy, S.gfxLightAmt) * 3)) % (Math.PI * 2);
@@ -14422,12 +14434,12 @@ function glitchTick(now: number, ch: number) {
   const S = settings;
   const L = audio.levels;
   const music = reacting();
-  const fire = music && S.lensMusic > 0 ? L.beat && Math.random() < (0.35 + S.lensGlitch * 0.5) * Math.min(1, S.lensMusic * 1.5) : now > glitchNext;
+  const fire = music && S.lensMusic > 0 ? L.beat && random() < (0.35 + S.lensGlitch * 0.5) * Math.min(1, S.lensMusic * 1.5) : now > glitchNext;
   if (fire || (music && S.lensMusic > 0 && L.drop)) {
-    glitchNext = now + 300 + Math.random() * (1800 - S.lensGlitch * 1400);
-    const k = 1 + Math.round(Math.random() * S.lensGlitch * 7);
+    glitchNext = now + 300 + random() * (1800 - S.lensGlitch * 1400);
+    const k = 1 + Math.round(random() * S.lensGlitch * 7);
     for (let j = 0; j < k; j++)
-      glitchBands.push({ y: Math.random() * ch, h: (4 + Math.random() * 60) * dpr, dx: (Math.random() - 0.5) * 160 * S.lensGlitch * dpr, until: now + 60 + Math.random() * 180 });
+      glitchBands.push({ y: random() * ch, h: (4 + random() * 60) * dpr, dx: (random() - 0.5) * 160 * S.lensGlitch * dpr, until: now + 60 + random() * 180 });
   }
   glitchBands = glitchBands.filter((b) => b.until > now);
 }
@@ -14475,7 +14487,7 @@ function lensFrameGL(now: number, pic: Target): Target {
     step((a, b) => {
       const cols = 8;
       const rows = 5;
-      if (shards.length !== cols * rows) shards = Array.from({ length: cols * rows }, () => ({ dx: Math.random() - 0.5, dy: Math.random() - 0.5, r: Math.random() - 0.5 }));
+      if (shards.length !== cols * rows) shards = Array.from({ length: cols * rows }, () => ({ dx: random() - 0.5, dy: random() - 0.5, r: random() - 0.5 }));
       const sw = cw / cols;
       const sh = ch / rows;
       const spread = S.lensShatter * (0.12 + 0.05 * Math.sin(now / 900) + lm.burst * 0.9);
@@ -14569,7 +14581,7 @@ function lensFrameGL(now: number, pic: Target): Target {
   }
   if (S.lensCrt > 0) {
     const stp = Math.max(2, Math.round(3 * dpr));
-    const flick = 0.04 + (mus && L.snare ? 0.12 : 0) + Math.random() * 0.03;
+    const flick = 0.04 + (mus && L.snare ? 0.12 : 0) + random() * 0.03;
     step((a, b) => F.pass('crt', a, b, { stp, lineH: Math.max(1, Math.round(stp / 2.5)), lineA: 0.55 * S.lensCrt, R, vig: S.lensCrt, flick: S.lensCrt * flick }));
   }
   return cur;
@@ -14731,7 +14743,7 @@ function lensFrame(now: number) {
     fill(bgCol);
     const cols = 8;
     const rows = 5;
-    if (shards.length !== cols * rows) shards = Array.from({ length: cols * rows }, () => ({ dx: Math.random() - 0.5, dy: Math.random() - 0.5, r: Math.random() - 0.5 }));
+    if (shards.length !== cols * rows) shards = Array.from({ length: cols * rows }, () => ({ dx: random() - 0.5, dy: random() - 0.5, r: random() - 0.5 }));
     const sw = cw / cols;
     const sh = ch / rows;
     const spread = S.lensShatter * (0.12 + 0.05 * Math.sin(now / 900) + lm.burst * 0.9);
@@ -14966,7 +14978,7 @@ function lensFrame(now: number) {
     vg.addColorStop(1, 'rgb(0 0 0 / 0.85)');
     g.fillStyle = vg;
     g.fillRect(0, 0, cw, ch);
-    const flick = 0.04 + (mus && L.snare ? 0.12 : 0) + Math.random() * 0.03;
+    const flick = 0.04 + (mus && L.snare ? 0.12 : 0) + random() * 0.03;
     g.globalAlpha = S.lensCrt * flick;
     g.fillStyle = '#000';
     g.fillRect(0, 0, cw, ch);
@@ -15860,7 +15872,16 @@ function frame(now: number) {
     const t0 = performance.now();
     const bare = arranging && outlineOnly && settings.shape !== 'none';
     const stepped = !held && !bare && !linkRun.out.freeze;
-    if (stepped) step(dt);
+    // A new seed, or the lock just on: the take starts again from it.
+    const tk = settings.seedLock ? settings.seed : -1;
+    if (tk !== takeKey) {
+      takeKey = tk;
+      if (tk >= 0) take.restart();
+    }
+    if (stepped) {
+      if (settings.seedLock) take.frame(dt);
+      else step(dt);
+    }
     const t1 = performance.now();
     if (bare) {
       glSetOnly(false);
@@ -16066,7 +16087,7 @@ const FOLDERS: Folder[] = [
   { id: 'output', label: 'Device', tabs: ['record'], icon: TAB_ICONS.record },
 ];
 const folderOf = (t: Tab) => FOLDERS.find((f) => f.tabs.includes(t)) ?? FOLDERS[0];
-const PAGE_OF: Record<string, Tab> = { anim: 'knobs', timeline: 'timeline', xfader: 'xfader', macros: 'knobs', play: 'knobs', pointer: 'knobs', view: 'record', record: 'record', quality: 'record', device: 'record', links: 'links' };
+const PAGE_OF: Record<string, Tab> = { anim: 'knobs', take: 'timeline', timeline: 'timeline', xfader: 'xfader', macros: 'knobs', play: 'knobs', pointer: 'knobs', view: 'record', record: 'record', quality: 'record', device: 'record', links: 'links' };
 const pageOf = (c: { id: string; tab?: Tab }) => PAGE_OF[c.id] ?? c.tab ?? 'look';
 // A card that can be switched off: `off` is what switching off sets, `start`
 // what switching on sets the first time (later it restores what you had).
@@ -16082,6 +16103,7 @@ type ControlBody =
   | { kind: 'timeline' }
   | { kind: 'record' }
   | { kind: 'quality' }
+  | { kind: 'take' }
   | { kind: 'xfader' }
   | { kind: 'knobsmore' }
   | { kind: 'animlist' }
@@ -16168,12 +16190,12 @@ function palSet(patch: Partial<Settings>) {
 // A new palette that hangs together: one base hue and a scheme round it,
 // running dark and calm to bright and hot, on a background tinted to match.
 function genPalette() {
-  const base = Math.random() * 360;
-  const [scheme, offs] = PAL_SCHEMES[(Math.random() * PAL_SCHEMES.length) | 0];
-  const sat = 55 + Math.random() * 40;
-  const lo = 28 + Math.random() * 14;
-  const hi = 70 + Math.random() * 18;
-  const cols = offs.map((o, i) => hslHex(base + o, scheme === 'tone' ? sat * (0.6 + i * 0.15) : sat + (Math.random() - 0.5) * 10, lo + ((hi - lo) * i) / (offs.length - 1)));
+  const base = random() * 360;
+  const [scheme, offs] = PAL_SCHEMES[(random() * PAL_SCHEMES.length) | 0];
+  const sat = 55 + random() * 40;
+  const lo = 28 + random() * 14;
+  const hi = 70 + random() * 18;
+  const cols = offs.map((o, i) => hslHex(base + o, scheme === 'tone' ? sat * (0.6 + i * 0.15) : sat + (random() - 0.5) * 10, lo + ((hi - lo) * i) / (offs.length - 1)));
   const name = `${HUE_WORDS[Math.round(base / 30) % 12]} ${scheme}`;
   palGenName = name;
   palSet({ palette: 'custom', customColors: cols.join(','), customBg: hslHex(base, 40, 5) });
@@ -16483,7 +16505,7 @@ function railPicker(o: {
           }
           // Never the one already playing, so every tap changes something.
           const from = pool.filter((it) => !it.on);
-          const it = from[Math.floor(Math.random() * from.length)] ?? pool[0];
+          const it = from[Math.floor(random() * from.length)] ?? pool[0];
           if (!it) return;
           o.pick(it.id ?? it.name);
           draw();
@@ -16833,7 +16855,7 @@ const LEAD_PATCH: Record<VibeLead, () => Partial<Settings>> = {
       audioHatShake: pick([0, 0, 0, 0.4]),
       audioCam: pick([0, 0.4, 0.8, 1.2]),
       audioBgFlash: pick([0, 0, 0.3, 0.6]),
-      audioStutter: Math.random() < 0.2,
+      audioStutter: random() < 0.2,
       audioHue: pick(['beat', 'bar', 'drift'] as const),
     };
   },
@@ -16873,12 +16895,12 @@ const LEAD_PATCH: Record<VibeLead, () => Partial<Settings>> = {
   }),
   song: () => ({
     audioDrop: rand(1.2, 2, 0.1),
-    audioMonoBuild: Math.random() < 0.6,
+    audioMonoBuild: random() < 0.6,
     audioBuildScatter: pick([0, 0.4, 0.7]),
-    audioDolly: Math.random() < 0.5,
-    audioKaleidoDrop: Math.random() < 0.3,
-    audioInvert: Math.random() < 0.3,
-    audioGravFlip: Math.random() < 0.25,
+    audioDolly: random() < 0.5,
+    audioKaleidoDrop: random() < 0.3,
+    audioInvert: random() < 0.3,
+    audioGravFlip: random() < 0.25,
     audioCuts: pick(['off', 'drop', 'drop'] as const),
     audioPalEvery: pick([0, 8, 16]),
     audioHue: 'drop' as const,
@@ -16903,7 +16925,7 @@ function surpriseVibe(lead: VibeLead = pick(['beat', 'bass', 'melody', 'voice', 
   // One supporting layer, kept softer than the lead.
   const others = (['beat', 'bass', 'melody', 'voice', 'song'] as const).filter((l) => l !== lead);
   const support: Partial<Settings> = {};
-  if (Math.random() < 0.7) {
+  if (random() < 0.7) {
     const sl = pick(others);
     const sp = LEAD_PATCH[sl]();
     // Support never adds a kick move on top, and stays at half strength.
@@ -17071,7 +17093,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'topOpacity', label: 'Opacity', min: 0.05, max: 1, step: 0.05, format: pct, show: () => !!settings.topScene },
   { kind: 'select', key: 'topBlend', label: 'Blend', options: TOP_BLENDS, show: () => !!settings.topScene },
   { kind: 'toggle', key: 'topPointer', label: 'Your finger moves it too', show: () => !!settings.topScene },
-  { kind: 'buttons', buttons: [['Edit this layer', () => topEdit(true)], ['Another scene', () => set('topScene', PRESETS[(Math.random() * PRESETS.length) | 0][0])]], show: () => !!settings.topScene },
+  { kind: 'buttons', buttons: [['Edit this layer', () => topEdit(true)], ['Another scene', () => set('topScene', PRESETS[(random() * PRESETS.length) | 0][0])]], show: () => !!settings.topScene },
 
   { kind: 'section', id: 'botlayer', label: 'Bottom layer', tab: 'presets', about: 'Another field under this one: any scene as the backdrop, and this field turns see-through over it. No sound, mic or camera of its own.',
     lock: ['botScene', 'botOpacity', 'botBlend', 'botPointer'],
@@ -17081,7 +17103,16 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'botOpacity', label: 'Brightness', min: 0.05, max: 1, step: 0.05, format: pct, show: () => !!settings.botScene },
   { kind: 'select', key: 'botBlend', label: 'This field on it', options: TOP_BLENDS, show: () => !!settings.botScene },
   { kind: 'toggle', key: 'botPointer', label: 'Your finger moves it too', show: () => !!settings.botScene },
-  { kind: 'buttons', buttons: [['Edit this layer', () => botEdit(true)], ['Another scene', () => set('botScene', PRESETS[(Math.random() * PRESETS.length) | 0][0])]], show: () => !!settings.botScene },
+  { kind: 'buttons', buttons: [['Edit this layer', () => botEdit(true)], ['Another scene', () => set('botScene', PRESETS[(random() * PRESETS.length) | 0][0])]], show: () => !!settings.botScene },
+
+  { kind: 'section', id: 'take', label: 'Replay a take', tab: 'presets',
+    about: 'Lock the seed and the scene plays out the same way every time: replay it, or slide back and forth through it. Your finger, the mic and the camera still change it.',
+    lock: ['seedLock', 'seed'],
+    summary: () => (settings.seedLock ? `seed ${settings.seed}` : 'off') },
+  { kind: 'toggle', key: 'seedLock', label: 'Same take every time' },
+  { kind: 'range', key: 'seed', label: 'Seed', min: 1, max: 99999, step: 1, format: (v) => String(Math.round(v)), show: () => settings.seedLock },
+  { kind: 'take', show: () => settings.seedLock },
+  { kind: 'buttons', buttons: [['Replay from the start', () => replayTake()], ['New seed', () => newTakeSeed()]] },
 
   { kind: 'section', id: 'xfader', label: 'Crossfader', tab: 'presets',
     about: 'Blend between two scenes with a fader: every setting goes partway from A to B.',
@@ -18742,8 +18773,8 @@ function musicVisuals(now: number) {
     const amt = S.audioCam * S.audioIntensity;
     const shake = (L.snareEnv * 3 + L.dropEnv * 14) * amt;
     zoom = (1 + (L.pulse * 0.04 + L.dropEnv * 0.1 + L.tension * 0.03) * amt) * (1 + (2 * shake) / Math.min(w, h));
-    tx = (Math.random() - 0.5) * 2 * shake;
-    ty = (Math.random() - 0.5) * 2 * shake;
+    tx = (random() - 0.5) * 2 * shake;
+    ty = (random() - 0.5) * 2 * shake;
   }
   // Bass breathe: the view leans in with the sub-bass.
   if (on && S.audioVoxZoom > 0) zoom *= 1 + L.voice * 0.06 * S.audioVoxZoom;
@@ -18759,8 +18790,8 @@ function musicVisuals(now: number) {
   if (!on || S.audioHatShake <= 0) hatShakeA = 0;
   if (hatShakeA > 0.02) {
     const m = hatShakeA * S.audioHatShake * 3;
-    tx += (Math.random() - 0.5) * 2 * m;
-    ty += (Math.random() - 0.5) * 2 * m;
+    tx += (random() - 0.5) * 2 * m;
+    ty += (random() - 0.5) * 2 * m;
   }
   // Beat cuts: a hard change of framing, like a video edit.
   if (on && S.audioCuts !== 'off') {
@@ -18768,8 +18799,8 @@ function musicVisuals(now: number) {
     if (cut) {
       const z = pick([1, 1.3, 1.6, 2].filter((v) => v !== cutZoom));
       cutZoom = z;
-      cutX = (Math.random() - 0.5) * w * (z - 1);
-      cutY = (Math.random() - 0.5) * h * (z - 1);
+      cutX = (random() - 0.5) * w * (z - 1);
+      cutY = (random() - 0.5) * h * (z - 1);
     }
   } else cutZoom = 1;
   if (cutZoom === 1) cutX = cutY = 0;
@@ -18989,7 +19020,7 @@ function vjNext() {
   // Built-in presets: from the family the current vibe suits, if it has one.
   const fam = currentVibe()?.suits;
   const pool = fam ? PRESETS.filter(([nm]) => FAMILY_OF[nm] === fam) : PRESETS;
-  let k = (Math.random() * pool.length) | 0;
+  let k = (random() * pool.length) | 0;
   if (pool[k][0] === lastVjName && pool.length > 1) k = (k + 1) % pool.length;
   lastVjName = pool[k][0];
   lastPresetFamily = FAMILY_OF[pool[k][0]] ?? null;
@@ -19489,8 +19520,8 @@ function makeShards(W: number, H: number): Shard[] {
   for (let r = 0; r <= rows; r++) {
     pt.push([]);
     for (let c = 0; c <= cols; c++) {
-      const jx = c > 0 && c < cols ? (Math.random() - 0.5) * 0.6 : 0;
-      const jy = r > 0 && r < rows ? (Math.random() - 0.5) * 0.6 : 0;
+      const jx = c > 0 && c < cols ? (random() - 0.5) * 0.6 : 0;
+      const jy = r > 0 && r < rows ? (random() - 0.5) * 0.6 : 0;
       pt[r].push([((c + jx) / cols) * W, ((r + jy) / rows) * H]);
     }
   }
@@ -19499,12 +19530,12 @@ function makeShards(W: number, H: number): Shard[] {
   for (let r = 0; r < rows; r++)
     for (let c = 0; c < cols; c++) {
       const a = pt[r][c], b = pt[r][c + 1], d = pt[r + 1][c], e = pt[r + 1][c + 1];
-      for (const tri of Math.random() < 0.5 ? [[a, b, e], [a, e, d]] : [[a, b, d], [b, e, d]]) {
+      for (const tri of random() < 0.5 ? [[a, b, e], [a, e, d]] : [[a, b, d], [b, e, d]]) {
         const cx = (tri[0][0] + tri[1][0] + tri[2][0]) / 3;
         const cy = (tri[0][1] + tri[1][1] + tri[2][1]) / 3;
         const ang = Math.atan2(cy - H / 2, cx - W / 2);
-        const sp = (2 + Math.random() * 6) * k;
-        out.push({ pts: tri.flatMap(([x, y]) => [x - cx, y - cy]), cx, cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 4 * k, va: (Math.random() - 0.5) * 0.12 });
+        const sp = (2 + random() * 6) * k;
+        out.push({ pts: tri.flatMap(([x, y]) => [x - cx, y - cy]), cx, cy, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp - 4 * k, va: (random() - 0.5) * 0.12 });
       }
     }
   return out;
@@ -20000,6 +20031,36 @@ function setPerfHud(on: boolean) {
 }
 try { if (localStorage.getItem('pf-fps-hud')) setPerfHud(true); if (localStorage.getItem('pf-noglass')) document.body.classList.add('no-glass'); } catch {}
 // Quality: pixel density chips, auto lowering, and a live readout.
+// Replay a take: a slider through the take so far (and a minute past it);
+// letting go runs the take there (forward, or again from the seed).
+function renderTake(): HTMLElement {
+  const box = document.createElement('div');
+  box.className = 'take';
+  let end = 60;
+  let want = -1;
+  const c: Extract<Control, { kind: 'range' }> = { kind: 'range', key: 'takeAt' as keyof Settings, label: 'Seek', min: 0, max: 600, step: 0.5, format: (v) => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}` };
+  const src: RackSrc = {
+    get: () => (want >= 0 && take.seeking ? want : take.sec),
+    put: (_k, v) => {
+      want = Number(v);
+      take.seek(want);
+    },
+    base: null,
+    settling: false,
+  };
+  const kb = rackKnob(c, () => 0, src);
+  box.append(kb.el);
+  const timer = window.setInterval(() => {
+    if (!box.isConnected) return clearInterval(timer);
+    if (!box.offsetParent) return;
+    end = Math.max(60, Math.ceil((take.sec + 30) / 60) * 60);
+    c.max = end;
+    if (!take.seeking) want = -1;
+    kb.update();
+  }, 250);
+  return box;
+}
+
 function renderQuality(): HTMLElement {
   const box = document.createElement('div');
   box.className = 'quality';
@@ -23110,6 +23171,7 @@ const FOLDER_TABS: Record<string, FTab[]> = {
     { id: 'touch', label: 'Touch', secs: ['pointer'] },
     { id: 'timeline', label: 'Timeline', secs: ['timeline'], power: 'timeline' },
     { id: 'xfader', label: 'Crossfader', secs: ['xfader'], power: 'xfader' },
+    { id: 'take', label: 'Replay', secs: ['take'] },
   ],
 };
 const FTAB_KEY = 'particle-field:folder-tabs';
@@ -23605,6 +23667,12 @@ function renderControls() {
 
     if (ctl.kind === 'record') {
       searchItem(body, renderRecord());
+      continue;
+    }
+    if (ctl.kind === 'take') {
+      const el = renderTake();
+      searchItem(body, el, 'replay take seed scrub seek same deterministic');
+      if (ctl.show) conditional.push([el, ctl.show]);
       continue;
     }
     if (ctl.kind === 'quality') {
@@ -25326,7 +25394,7 @@ function renderDrumLib() {
     const addB = rows(box, `${g.name} beats`);
     addB('Random', false, () => {
       const n = g.beats.length;
-      pickBeat((settings.sndBeat + 1 + Math.floor(Math.random() * (n - 1))) % n);
+      pickBeat((settings.sndBeat + 1 + Math.floor(random() * (n - 1))) % n);
     }, 'dice');
     for (const c of beatChoices(g, pickBeat)) addB(c.name, c.on, c.go);
   };
@@ -25462,7 +25530,7 @@ function keepSong(id: string, v: string, keep: boolean) {
 // A random preset song, never the one playing: an entry in the genre list
 // first (a family counts once), then one of its sub-genres, then a song. So a
 // genre with many beats or sub-genres comes up no more often than any other.
-const oneOf = <T,>(a: readonly T[]): T | undefined => a[(Math.random() * a.length) | 0];
+const oneOf = <T,>(a: readonly T[]): T | undefined => a[(random() * a.length) | 0];
 function randomSong(): readonly [Style, string] | undefined {
   const cur = settings.sndStyle;
   const groups = styleGroups()
@@ -25857,7 +25925,7 @@ function renderSoundPage(body: HTMLElement) {
   vibeDice.title = 'A random vibe that works with the instruments';
   vibeDice.addEventListener('click', () => {
     const rest = SOUND_VIBES.filter((v) => v.name !== settings.audioVibe);
-    soundVibe(rest[Math.floor(Math.random() * rest.length)]);
+    soundVibe(rest[Math.floor(random() * rest.length)]);
   });
   const vibeLine = mk('div', 'sndp-vibe-row');
   vibeLine.append(vibeRow.el, vibeDice);
@@ -26128,7 +26196,7 @@ function beatChips(): HTMLElement {
     };
     add('⚄', false, () => {
       const n = g.beats.length;
-      pickBeatIdx((settings.sndBeat + 1 + Math.floor(Math.random() * (n - 1))) % n);
+      pickBeatIdx((settings.sndBeat + 1 + Math.floor(random() * (n - 1))) % n);
     });
     for (const c of beatChoices(g, pickBeatIdx)) add(c.name, c.on, c.go);
   };
@@ -26160,13 +26228,13 @@ function setLive(g: Groove) {
 // The dice with MIDI drums: a new groove, and a song from a style that suits it around it.
 function rollLive(list: Groove[]) {
   if (!list.length) return false;
-  const g = list[(Math.random() * list.length) | 0];
+  const g = list[(random() * list.length) | 0];
   setLive(g);
   const fit = dressFor(g.style).map((id) => styleById(id)).filter((st): st is Style => !!st);
   if (fit.length) {
-    const st = fit[(Math.random() * fit.length) | 0];
+    const st = fit[(random() * fit.length) | 0];
     const vs = styleVars(st);
-    useStyle(st, vs[(Math.random() * vs.length) | 0], true);
+    useStyle(st, vs[(random() * vs.length) | 0], true);
   }
   return true;
 }
@@ -28601,7 +28669,7 @@ let lockSig = '';
 function songLookTo(m: PicMove) {
   const T = songLookT;
   // A colour shift lasts its section; the scene's own colours come back after.
-  T.hue = m === 'hue' ? (Math.random() < 0.5 ? -1 : 1) * (60 + Math.random() * 80) : 0;
+  T.hue = m === 'hue' ? (random() < 0.5 ? -1 : 1) * (60 + random() * 80) : 0;
   T.sat = m === 'calm' ? 0.7 : m === 'mono' ? 0.18 : m === 'vivid' ? 1.45 : 1;
   T.bright = m === 'calm' ? 0.8 : m === 'vivid' ? 1.08 : 1;
   T.zoom = m === 'lean' ? 1.1 : 1;
@@ -28700,7 +28768,7 @@ function soundTick(dt: number) {
   let mx = 0, my = 0, vv = 0;
   const m = Math.min(n, 48);
   for (let k = 0; k < m; k++) {
-    const i = (Math.random() * n) | 0;
+    const i = (random() * n) | 0;
     mx += px[i];
     my += py[i];
     vv += px[i] * px[i] + py[i] * py[i];
@@ -28913,14 +28981,14 @@ function explode(cx = w / 2, cy = h / 2, power = 1) {
     let dy = py[i] - cy;
     let d = Math.hypot(dx, dy);
     if (d < 0.5) {
-      const a = Math.random() * Math.PI * 2;
+      const a = random() * Math.PI * 2;
       dx = Math.cos(a);
       dy = Math.sin(a);
       d = 1;
     }
     const near = Math.max(0.15, 1 - d / reach);
     // A firm push, not a blast: most land within a quarter of the screen.
-    const sp = (1.5 + Math.random() ** 0.6 * 5) * k * near;
+    const sp = (1.5 + random() ** 0.6 * 5) * k * near;
     vx[i] += (dx / d) * sp;
     vy[i] += (dy / d) * sp;
   }
@@ -28928,19 +28996,50 @@ function explode(cx = w / 2, cy = h / 2, power = 1) {
   addWave('shockwave', cx, cy);
 }
 
+// Replay a take (Play › Replay a take): the seed again, every particle born
+// again from it, the clocks, waves, fluid and grids back to the start.
+function takeRestart() {
+  reseed(settings.seed);
+  gpuSim.restartCounters();
+  simSync();
+  t = 0;
+  shapeT = 0;
+  renewAcc = 0;
+  waves.length = 0;
+  fluid.reset();
+  fieldR.forget();
+  for (let i = 0; i < n; i++) {
+    spawn(i, random() * w, random() * h);
+    dead[i] = settings.emitter !== 'none' ? 1 : 0;
+  }
+  clear();
+}
+const take = new Take((dt) => step(dt), takeRestart);
+// The seed the take runs from (-1: unlocked), to notice a change.
+let takeKey = -1;
+function replayTake() {
+  if (!settings.seedLock) set('seedLock', true);
+  take.restart();
+  showToast(`Replaying seed ${settings.seed}`);
+}
+function newTakeSeed() {
+  set('seed', freshSeed());
+  take.restart();
+}
+
 function scatter() {
   simSync();
   if (gatherAll) toggleGather();
-  for (let i = 0; i < n; i++) spawn(i, Math.random() * w, Math.random() * h);
+  for (let i = 0; i < n; i++) spawn(i, random() * w, random() * h);
   clear();
 }
 
 function rand(min: number, max: number, stepSize: number) {
-  return Math.round((min + Math.random() * (max - min)) / stepSize) * stepSize;
+  return Math.round((min + random() * (max - min)) / stepSize) * stepSize;
 }
 
 function pick<T>(xs: readonly T[]): T {
-  return xs[Math.floor(Math.random() * xs.length)];
+  return xs[Math.floor(random() * xs.length)];
 }
 
 // --- Shuffle: a remix of the whole engine ------------------------------------
@@ -29017,7 +29116,7 @@ function remixTally(): RemixTally {
 // Pick by weight: things used in recent remixes weigh less.
 function pickFresh<T>(xs: readonly T[], tag: (x: T) => string, seen: Map<string, number>): T {
   const w = xs.map((x) => 1 / (1 + 2 * (seen.get(tag(x)) ?? 0)));
-  let r = Math.random() * w.reduce((a, b) => a + b, 0);
+  let r = random() * w.reduce((a, b) => a + b, 0);
   for (let i = 0; i < xs.length; i++) if ((r -= w[i]) <= 0) return xs[i];
   return xs[xs.length - 1];
 }
@@ -29038,7 +29137,7 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
     const offSeen = seen.get(`${card.id}:off`) ?? 0;
     const onSeen = seen.get(`${card.id}:on`) ?? 0;
     const odds = Math.min(0.9, Math.max(0.1, onOdds + (offSeen - onSeen) * 0.01));
-    if (card.power && (!card.donors.length || Math.random() > odds)) {
+    if (card.power && (!card.donors.length || random() > odds)) {
       for (const k of all) patch[k] = D[k];
       Object.assign(patch, card.power.off);
       used.push(`${card.id}:off`);
@@ -29055,18 +29154,18 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
     for (const k of card.keys) {
       const c = card.ctls.get(k)!;
       if (c.kind === 'range') {
-        if (Math.random() < 0.6) {
+        if (random() < 0.6) {
           // Shuffle keeps particles at 6 px or less: big ones on a big count are slow.
           const hi = c.key === 'size' ? Math.min(c.max, 6) : c.max;
           const span = (hi - c.min) * (wild ? 0.3 : 0.15);
-          const v = Number(patch[k]) + (Math.random() * 2 - 1) * span;
+          const v = Number(patch[k]) + (random() * 2 - 1) * span;
           patch[k] = Number((Math.round(Math.min(hi, Math.max(c.min, v)) / c.step) * c.step).toFixed(6));
         }
       } else if (c.kind === 'select' || c.kind === 'choice') {
         // The main choices of a card (style, palette, shape, flow type…) get
         // re-rolled more often than the fine ones.
         const lead = c.key === card.keys[0] || ['render', 'palette', 'colorBy', 'flowType', 'shapeGeo', 'shapeSolid', 'shapePattern', 'shapeIcon', 'pointerMode', 'click', 'emitter', 'edges', 'maskShape'].includes(c.key);
-        if (Math.random() < (lead ? (wild ? 0.6 : 0.4) : wild ? 0.25 : 0.12)) {
+        if (random() < (lead ? (wild ? 0.6 : 0.4) : wild ? 0.25 : 0.12)) {
           let opts = c.options.map(([o]) => o);
           if (c.key === 'shape') opts = opts.filter((o) => !['image', 'drawing', 'camera', 'none'].includes(o));
           if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'you');
@@ -29075,7 +29174,7 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
           if (opts.length) patch[k] = pickFresh(opts, (o) => `${k}=${o}`, seen);
         }
         used.push(`${k}=${patch[k]}`);
-      } else if (c.kind === 'toggle' && Math.random() < (wild ? 0.2 : 0.08)) patch[k] = !patch[k];
+      } else if (c.kind === 'toggle' && random() < (wild ? 0.2 : 0.08)) patch[k] = !patch[k];
     }
     // An icon or a sequence is rolled fresh every time: otherwise it's the
     // donor's, which for most donors is the default (a heart), and the few
@@ -29088,7 +29187,7 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
       }
     }
     if (card.keys.includes('shape') && patch.shape === 'sequence') {
-      const seq = [...icons].sort(() => Math.random() - 0.5).slice(0, 4);
+      const seq = [...icons].sort(() => random() - 0.5).slice(0, 4);
       patch.shapeSeq = seq.join(', ');
     }
   }
@@ -29125,7 +29224,7 @@ function remixRules(p: Record<string, unknown>) {
     for (const k of lensOn) if (k !== keep) p[k] = (DEFAULTS as unknown as Record<string, unknown>)[k];
   }
   if (lensOn.length && n('depth') > 0) {
-    if (Math.random() < 0.5) p.depth = 0;
+    if (random() < 0.5) p.depth = 0;
     else for (const k of lensOn) p[k] = (DEFAULTS as unknown as Record<string, unknown>)[k];
   }
   if (n('lensGlitch') > 0.5) p.lensGlitch = 0.5;
@@ -29178,7 +29277,7 @@ function shuffle() {
   // Macros belong to the look: a shuffle starts them at the middle, and a
   // Wild shuffle rolls a mood half the time. A locked Macros card keeps yours.
   if (!lockedKeys().includes('mEnergy')) {
-    const mood = settings.shuffleCards && Math.random() < 0.5 ? MOODS[Math.floor(Math.random() * MOODS.length)][1] : {};
+    const mood = settings.shuffleCards && random() < 0.5 ? MOODS[Math.floor(random() * MOODS.length)][1] : {};
     for (const [k, v] of Object.entries(moodOf(mood))) {
       if (k in patch || S[k] === v) continue;
       S[k] = v;

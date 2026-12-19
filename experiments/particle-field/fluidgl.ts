@@ -6,6 +6,7 @@
 // the particles' average speed, so a crowd thrown by the finger or the beat
 // sets the fluid moving too.
 
+import { random } from './rng.ts';
 import type { FluidIn } from './fluid.ts';
 
 /** The particles to push with: place and speed (and their flags, resident only) in textures of `side` × `side`. */
@@ -276,6 +277,18 @@ export class FluidGL {
     this.cur = 0;
   }
 
+  /** Still water again (a replayed take): every grid cleared. */
+  reset() {
+    const gl = this.gl;
+    for (const T of [...this.vel, ...this.pr, this.curl, this.div]) {
+      if (!T) continue;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, T.f);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
   /** The velocity texture (RG, flow units, cells of `cell` px), for the particles to read. */
   get tex() {
     return this.vel[this.cur]?.t ?? null;
@@ -361,7 +374,7 @@ export class FluidGL {
     gl.uniform1i(U('uNPtr'), nP);
     const kick = new Float32Array(8);
     if (P.kick > 0)
-      for (let q = 0; q < 2; q++) kick.set([Math.random() * W, Math.random() * H, Math.max(3, Math.min(W, H) * 0.12), (q ? -1 : 1) * P.kick * 2.5], q * 4);
+      for (let q = 0; q < 2; q++) kick.set([random() * W, random() * H, Math.max(3, Math.min(W, H) * 0.12), (q ? -1 : 1) * P.kick * 2.5], q * 4);
     gl.uniform4fv(U('uKick[0]'), kick);
     gl.uniform1i(U('uNKick'), P.kick > 0 ? 2 : 0);
     pass(this.vel[b]);
