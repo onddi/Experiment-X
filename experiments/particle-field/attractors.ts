@@ -30,13 +30,13 @@ const DEFS: Record<string, Def> = {
   },
   thomas: {
     label: 'Thomas attractor',
-    f: (x, y, z, o) => ((o[0] = Math.sin(y) - 0.208186 * x), (o[1] = Math.sin(z) - 0.208186 * y), (o[2] = Math.sin(x) - 0.208186 * z)),
+    f: (x, y, z, o) => ((o[0] = Math.sin(y) - 0.18 * x), (o[1] = Math.sin(z) - 0.18 * y), (o[2] = Math.sin(x) - 0.18 * z)),
     start: [1.1, 1.1, -0.01], dt: 0.05, every: 6, burn: 3000,
   },
   halvorsen: {
     label: 'Halvorsen attractor',
     f: (x, y, z, o) => {
-      const a = 1.89;
+      const a = 1.4;
       o[0] = -a * x - 4 * y - 4 * z - y * y;
       o[1] = -a * y - 4 * z - 4 * x - z * z;
       o[2] = -a * z - 4 * x - 4 * y - x * x;
@@ -53,10 +53,10 @@ const DEFS: Record<string, Def> = {
     f: (x, y, z, o) => ((o[0] = -y - z), (o[1] = x + 0.2 * y), (o[2] = 0.2 + z * (x - 5.7))),
     start: [0.1, 0, 0], dt: 0.02, every: 4, burn: 3000,
   },
-  chen: {
-    label: 'Chen attractor',
-    f: (x, y, z, o) => ((o[0] = 5 * x - y * z), (o[1] = -10 * y + x * z), (o[2] = -0.38 * z + (x * y) / 3)),
-    start: [-7, -5, -10], dt: 0.004, every: 5, burn: 3000,
+  nose: {
+    label: 'Nosé–Hoover attractor',
+    f: (x, y, z, o) => ((o[0] = y), (o[1] = -x + y * z), (o[2] = 1.5 - y * y)),
+    start: [0, 5, 0], dt: 0.01, every: 6, burn: 3000,
   },
   sprott: {
     label: 'Sprott attractor',
@@ -109,14 +109,14 @@ export function attractorPath(name: string): Float32Array {
     const f = (i / PATH_N) * m, a = Math.floor(f), b = Math.min(m, a + 1), s = f - a;
     for (let c = 0; c < 3; c++) P[i * 4 + c] = raw[a * 3 + c] + (raw[b * 3 + c] - raw[a * 3 + c]) * s;
   }
-  // Centre on its bounds and fit the longest side into -1..1; z up becomes y up on screen.
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < PATH_N; i++)
-    for (let a = 0; a < 3; a++) {
-      const v = P[i * 4 + a];
-      if (v < lo[a]) lo[a] = v;
-      if (v > hi[a]) hi[a] = v;
-    }
+  // Centre on its bounds (a few rare far swings left out, so they don't shrink
+  // the rest) and fit the longest side into -1..1; z up becomes y up on screen.
+  const lo = [0, 0, 0], hi = [0, 0, 0];
+  for (let a = 0; a < 3; a++) {
+    const col = Float32Array.from({ length: PATH_N }, (_, i) => P![i * 4 + a]).sort();
+    lo[a] = col[Math.floor(PATH_N * 0.005)];
+    hi[a] = col[Math.ceil(PATH_N * 0.995) - 1];
+  }
   const mid = [0, 1, 2].map((a) => (lo[a] + hi[a]) / 2);
   const k = 2 / Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2], 1e-9);
   for (let i = 0; i < PATH_N; i++) {

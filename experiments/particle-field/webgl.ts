@@ -234,7 +234,8 @@ uniform float shR, shZ, shD, shK;
 float shadowAt(vec2 p, float az){
   vec3 P = vec3(p, (az - .5) * shZ) - shC;
   vec2 q = vec2(dot(P, shU), dot(P, shV)) / (2. * shR) + .5;
-  float k = (texture(shM, q).r - (dot(P, shL) / (2. * shR) + .5)) / shD;
+  // A slab's bias: those in the same thin layer as this one don't shade it.
+  float k = (texture(shM, q).r - (dot(P, shL) / (2. * shR) + .5)) / shD - 1.;
   vec4 o = texture(shO, q);
   float occ = o.x * clamp(k, 0., 1.) + o.y * clamp(k - 1., 0., 1.) + o.z * clamp(k - 2., 0., 1.) + o.w * clamp(k - 3., 0., 1.);
   return exp(-shK * occ);
@@ -374,7 +375,7 @@ void main(){
   uv = cell + corner * ${(CELL / ATLAS).toFixed(8)};
   alpha = al;
   tcol = tintK == 1 ? texelFetch(rL, ivec2(k, 1), 0).rgb : vec3(1.);
-  if (shOn == 1) tcol *= .12 + .88 * shadowAt(S.xy, A.z);
+  if (shOn == 1) tcol *= .18 + .82 * shadowAt(S.xy, A.z);
 }`;
 
 // Lines between resident neighbours (gpusim.ts pairs: up to four numbers per

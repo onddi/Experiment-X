@@ -157,7 +157,8 @@ export class CrowdShadow {
     // Slabs about a few particles deep, deeper when soft.
     const slab = (0.03 + 0.07 * P.soft) * (P.depthPx / Math.max(1, 2 * R) + 0.15);
     // Each particle's share of the dark: fewer, darker marks in a thin crowd.
-    const per = Math.min(1, (s * s * 0.25) / Math.max(1, n)) * 0.6 + 0.08;
+    // About one unit of dark for every few particles a texel sees, however many there are.
+    const per = 0.3 * Math.min(1, (s * s) / Math.max(1, n * pt * pt * 0.5)) + 0.02;
     const f: Record<string, number | number[]> = { shL: L, shU: U, shV: V, shC: [P.w / 2, P.h / 2, 0], shR: R, shZ: P.depthPx, shPt: pt, shD: slab, shW: per };
     const { near, slab: sp, u } = this.progs!;
     const set = (p: WebGLProgram) => {
@@ -203,6 +204,6 @@ export class CrowdShadow {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.bindVertexArray(null);
     gl.activeTexture(gl.TEXTURE0);
-    return { M: this.M!.t, O: this.O!.t, f: { ...f, shK: P.amt * 1.4, shOn: 1 } };
+    return { M: this.M!.t, O: this.O!.t, f: { ...f, shK: P.amt * 0.9, shOn: 1 } };
   }
 }
