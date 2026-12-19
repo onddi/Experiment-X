@@ -3,7 +3,7 @@ import { TOP_LAYER, LAYER_ROLE, FEED } from './layerboot.ts';
 import { mountFeed } from './feed.ts';
 import { fillPattern, FILL_PATTERNS, PATTERN_FORM, PATTERN_VARY, patternArms, isFillPattern } from './patterns.ts';
 import './style.css';
-import { AudioInput, tabAudioSupported, type SpectrumFrame } from './audio.ts';
+import { AudioInput, tabAudioSupported, type DrumScore, type SpectrumFrame } from './audio.ts';
 import { xframe } from './xframe.ts';
 import { GLYPH_SETS, PALETTES, PAL_GROUPS, DEFAULTS, upgradeShape, type Emitter, type Render, type GlyphFont, type GlyphSet, type Settings, type PaletteDef } from './settings.ts';
 import { ICON_SHAPES, GEO_SHAPES, SOLID_SHAPES, LIVE_SHAPES, drawIcon, isIcon, geoPoint, GEO_SPINS, solidPoint, setModel, modelClips, poseModel, hasModel, modelGpu, MODEL_SOLIDS, setTextSolid, textNormal } from './shapes.ts';
@@ -15831,7 +15831,7 @@ function frame(now: number) {
   audio.sync = settings.audioSync;
   audio.update(now);
   soundTick(rawMs / 1000);
-  sndEv = snd && sndOn ? snd.takeDrumHits() : [];
+  sndEv = snd && sndOn ? snd.takeDrumHits(settings.audioSync / 1000) : [];
   showFrame(Math.min(0.1, rawMs / 1000));
   if (drumsDrive()) drumLevels(Math.min(0.1, rawMs / 1000));
   else if (demoDrive()) demoLevels(Math.min(0.1, rawMs / 1000));
@@ -28106,7 +28106,11 @@ let feedDeclined = false;
 let sharedPlaying: boolean | null = null;
 function startFeed() {
   feedDeclined = false;
-  audio.startFeed((onFrame) => xframe.subscribe('audio.spectrum', (d: SpectrumFrame) => onFrame(d)));
+  audio.startFeed(
+    (onFrame) => xframe.subscribe('audio.spectrum', (d: SpectrumFrame) => onFrame(d)),
+    // The player's demo songs send their drum part: reactions land on the written hits.
+    (onScore) => xframe.subscribe('audio.score', (d: DrumScore | null) => onScore(d)),
+  );
 }
 if (xframe.inFrame) {
   queueMicrotask(shareScenes);

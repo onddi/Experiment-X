@@ -62,6 +62,32 @@ export interface RenderOptions {
 }
 
 /**
+ * The drum part of a rendered song, hit by hit: when each one plays (seconds
+ * into the track), what it is and how hard. Another experiment can fire its
+ * reactions from this instead of guessing hits from the sound.
+ * Kinds: 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal (an open hat hit hard).
+ */
+export interface DrumScore {
+  bpm: number;
+  /** Seconds per bar (4/4). */
+  bar: number;
+  /** How long the score runs before it repeats (the loop or the song). */
+  length: number;
+  times: Float32Array;
+  kinds: Uint8Array;
+  amps: Float32Array;
+}
+
+const scores = new WeakMap<AudioBuffer, DrumScore>();
+/** The drum score a demo buffer was rendered from, if it was. */
+export const scoreOf = (buf: AudioBuffer) => scores.get(buf);
+/** Carries a score over to a buffer made from another one (e.g. a loop cut from a longer render). */
+export function keepScore(from: AudioBuffer, to: AudioBuffer, length?: number) {
+  const s = scores.get(from);
+  if (s) scores.set(to, length ? { ...s, length } : s);
+}
+
+/**
  * Renders a song bar by bar. `build` sets up the instruments and returns a
  * function that schedules one bar; each bar's voices are created just before
  * it plays, since a graph holding every note at once renders many times slower.
@@ -75,7 +101,17 @@ export async function renderBars(
 ): Promise<AudioBuffer> {
   const sr = 44100;
   const ctx = new OfflineAudioContext(2, Math.ceil((bars * barLen + tail) * sr), sr);
-  const scheduleBar = build(makeStudio(ctx, opts.delayTime ?? (barLen * 3) / 16, !!opts.lofi, opts.delayFeedback ?? 0.45));
+  // Every drum hit is written down as it is scheduled, for the score.
+  const hits: [number, number, number][] = [];
+  const studio = makeStudio(ctx, opts.delayTime ?? (barLen * 3) / 16, !!opts.lofi, opts.delayFeedback ?? 0.45);
+  const note = (kind: number, t: number, amp: number) => hits.push([t, kind, amp]);
+  const { kick, snare, clap, hat, rim } = studio;
+  studio.kick = (t, amp = 1, rumble) => (note(0, t, amp), kick(t, amp, rumble));
+  studio.snare = (t, amp = 0.8) => (note(1, t, amp), snare(t, amp));
+  studio.clap = (t, amp = 0.6) => (note(1, t, amp), clap(t, amp));
+  studio.rim = (t, amp = 0.25, pan) => (note(1, t, amp * 0.5), rim(t, amp, pan));
+  studio.hat = (t, amp = 0.12, open = false, pan) => (note(open && amp >= 0.25 ? 3 : 2, t, amp), hat(t, amp, open, pan));
+  const scheduleBar = build(studio);
   scheduleBar(0);
   for (let bar = 1; bar < bars; bar++) {
     void ctx.suspend(bar * barLen - 0.25).then(() => {
@@ -83,7 +119,17 @@ export async function renderBars(
       void ctx.resume();
     });
   }
-  return ctx.startRendering();
+  const buf = await ctx.startRendering();
+  hits.sort((a, b) => a[0] - b[0]);
+  scores.set(buf, {
+    bpm: 240 / barLen,
+    bar: barLen,
+    length: bars * barLen,
+    times: Float32Array.from(hits, (h) => h[0]),
+    kinds: Uint8Array.from(hits, (h) => h[1]),
+    amps: Float32Array.from(hits, (h) => h[2]),
+  });
+  return buf;
 }
 
 /** Scales the first `length` samples (default: all) so the loudest sits at -1 dBFS. */

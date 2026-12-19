@@ -229,6 +229,28 @@ silent. A subscriber can run its own analysis on `bins` exactly as it would on a
 analyser, so it needs no mic or screen-share permission and the sound plays only once,
 from the publisher.
 
+Newer publishers add drum-timing fields: `fast` / `fastFftSize` (short-window bins),
+`at` (epoch ms when measured), `outputLatency` (seconds to the speakers), and `time`,
+`rate` and `duration` (the playhead in seconds at `at`, the playback rate and the track
+length), so a listener can follow the score below.
+
+**`audio.score`** (optional): the drum part of the loaded track, when the publisher
+knows it (the audio timeline's demo songs are written in code, so it does). Sent once
+per track, and `null` for a track without one (a loaded file):
+
+```ts
+{
+  track: number,         // goes up with every track loaded
+  bpm: number, bar: number, length: number, // tempo, seconds per bar, seconds before it repeats
+  times: Float32Array,   // each hit, seconds into the track, in order
+  kinds: Uint8Array,     // 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal
+  amps: Float32Array,    // how hard, as written
+}
+```
+
+The particle field fires kicks, snares, hats and bars from this, on the playhead, when it
+is there, and only listens for hits when it isn't.
+
 **`audio.levels`** (optional, for simple listeners): `{ level, bass, mid, treble }`,
 each 0–1, once per frame alongside `audio.spectrum`.
 
