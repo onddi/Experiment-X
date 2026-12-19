@@ -9,8 +9,16 @@
 import { random } from './rng.ts';
 import type { FluidIn } from './fluid.ts';
 
-/** The particles to push with: place and speed (and their flags, resident only) in textures of `side` × `side`. */
-export type FluidParts = { S: WebGLTexture; G: WebGLTexture | null; n: number; side: number };
+/** The particles to push with: place and speed (and their flags, resident only) in textures of `side` × `side`; C their palette place (for ink). */
+export type FluidParts = { S: WebGLTexture; G: WebGLTexture | null; C?: WebGLTexture | null; n: number; side: number };
+/**
+ * Ink and heat (Flow › Fluid): the particles leave their colour in the water
+ * (amt), it's carried by the flow and clears over `fade` (0..1, longer
+ * higher); rise lifts the water where the ink (its warmth) is, so it climbs
+ * in plumes. pal: the palette's colours (r, g, b 0..1 each).
+ */
+export type FluidInk = { amt: number; fade: number; rise: number; pal: number[] };
+const PAL_MAX = 16;
 
 const VS = `#version 300 es
 in vec2 p;
@@ -33,7 +41,8 @@ vec2 lerp2(sampler2D t, vec2 g){
 
 // Stir, the finger and hands, the beat's swirls and the particles' push.
 const FORCE_FS = HEAD + `
-uniform sampler2D uVel, uPush;
+uniform sampler2D uVel, uPush, uInk;
+uniform float uRise;
 uniform float uCell, uTT, uSt, uPushK;
 uniform vec4 uK;
 uniform vec4 uPtr[4]; uniform float uPtrR[4]; uniform int uNPtr;
@@ -63,6 +72,8 @@ void main(){
     float e = exp(-dot(d, d) / (r * r));
     v += vec2(-d.y, d.x) / r * uKick[k].w * e;
   }
+  // Heat rises: warm water (where the ink is) lifts, up the screen.
+  if (uRise > 0.) v.y -= uRise * min(2., texelFetch(uInk, ip, 0).a);
   if (uPushK > 0.) {
     vec4 P = texelFetch(uPush, ip, 0);
     if (P.z > .01) v += (P.xy / P.z - v) * min(1., P.z * uPushK);
@@ -158,6 +169,52 @@ in vec3 vV;
 out vec4 o;
 void main(){ o = vec4(vV, 0.); }`;
 
+// Ink: each particle lands as a point on its cell with its palette colour.
+const INK_VS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform sampler2D uS, uG, uC;
+uniform int uSide, uHasG, uHasC, uNPal;
+uniform ivec2 uN;
+uniform float uCell;
+uniform vec3 uPal[${PAL_MAX}];
+out vec3 vC;
+void main(){
+  int i = gl_VertexID;
+  ivec2 ip = ivec2(i % uSide, i / uSide);
+  vec4 S = texelFetch(uS, ip, 0);
+  gl_PointSize = 1.;
+  float u = uHasC == 1 ? clamp(texelFetch(uC, ip, 0).z, 0., 1.) : fract(float(i) * .618034);
+  float f = u * float(uNPal - 1);
+  int a = int(f);
+  vC = mix(uPal[a], uPal[min(uNPal - 1, a + 1)], f - float(a));
+  bool dead = uHasG == 1 && texelFetch(uG, ip, 0).z > .5;
+  vec2 c = floor(S.xy / uCell) + .5;
+  if (dead || S.z > 1e20 || c.x < 0. || c.y < 0. || c.x >= float(uN.x) || c.y >= float(uN.y)) { gl_Position = vec4(2., 2., 2., 1.); return; }
+  gl_Position = vec4(c / vec2(uN) * 2. - 1., 0., 1.);
+}`;
+const INK_FS = `#version 300 es
+precision highp float;
+in vec3 vC;
+out vec4 o;
+void main(){ o = vec4(vC, 1.); }`;
+// The ink carried by the flow (back along it, smoothly), fading, plus this frame's.
+const INK_ADV_FS = HEAD + `
+uniform sampler2D uVel, uInk, uAdd;
+uniform float uBack, uKeep, uAmt;
+vec4 lerp4(sampler2D t, vec2 g){
+  vec2 f = floor(g), s = g - f; ivec2 i = ivec2(f);
+  return mix(mix(at(t, i), at(t, i + ivec2(1, 0)), s.x), mix(at(t, i + ivec2(0, 1)), at(t, i + ivec2(1, 1)), s.x), s.y);
+}
+void main(){
+  ivec2 i = ivec2(gl_FragCoord.xy);
+  vec4 c = lerp4(uInk, vec2(i) - texelFetch(uVel, i, 0).xy * uBack) * uKeep;
+  vec4 A = texelFetch(uAdd, i, 0);
+  // At most one coat a frame, whatever the crowd: a cell's colour is its particles' average.
+  if (A.a > 0.) c += vec4(A.rgb / A.a, 1.) * uAmt * min(1., A.a * .5);
+  o = min(c, vec4(4.));
+}`;
+
 type Prog = { p: WebGLProgram; u: Map<string, WebGLUniformLocation | null> };
 type Target = { t: WebGLTexture; f: WebGLFramebuffer };
 
@@ -175,6 +232,12 @@ export class FluidGL {
   private curl: Target | null = null;
   private div: Target | null = null;
   private push: Target | null = null;
+  // Ink: two grids taking turns (RGBA half floats, filterable to draw), and this frame's drops.
+  private ink: Target[] = [];
+  private inkAdd: Target | null = null;
+  private inkCur = 0;
+  /** Ink was laid this step (draw it: inkTex). */
+  inkOn = false;
   private pushFmt = 0;
   private cur = 0;
   private quad: WebGLVertexArrayObject | null = null;
@@ -209,6 +272,8 @@ export class FluidGL {
       ['jacobi', VS, JACOBI_FS],
       ['grad', VS, GRAD_FS],
       ['push', PUSH_VS, PUSH_FS],
+      ['ink', INK_VS, INK_FS],
+      ['inkAdv', VS, INK_ADV_FS],
     ];
     for (const [k, vs, fs] of all) {
       const p = gl.createProgram()!;
@@ -265,7 +330,9 @@ export class FluidGL {
       return;
     }
     const gl = this.gl;
-    for (const T of [...this.vel, ...this.pr, this.curl, this.div, this.push]) if (T) (gl.deleteTexture(T.t), gl.deleteFramebuffer(T.f));
+    for (const T of [...this.vel, ...this.pr, ...this.ink, this.curl, this.div, this.push, this.inkAdd]) if (T) (gl.deleteTexture(T.t), gl.deleteFramebuffer(T.f));
+    this.ink = [];
+    this.inkAdd = null;
     this.W = W;
     this.H = H;
     this.cell = c;
@@ -277,10 +344,15 @@ export class FluidGL {
     this.cur = 0;
   }
 
+  /** The ink (premultiplied colour, a: how much), cells of `cell` px, rows top-down; null before any. */
+  get inkTex() {
+    return this.inkOn ? this.ink[this.inkCur]?.t ?? null : null;
+  }
+
   /** Still water again (a replayed take): every grid cleared. */
   reset() {
     const gl = this.gl;
-    for (const T of [...this.vel, ...this.pr, this.curl, this.div]) {
+    for (const T of [...this.vel, ...this.pr, ...this.ink, this.curl, this.div]) {
       if (!T) continue;
       gl.bindFramebuffer(gl.FRAMEBUFFER, T.f);
       gl.clearColor(0, 0, 0, 0);
@@ -299,7 +371,7 @@ export class FluidGL {
    * push back and how hard (0: they only ride it). Leaves the context as the
    * caller's restore expects: blending off, the quad's buffers unbound.
    */
-  step(P: FluidIn, parts: FluidParts | null, push: number) {
+  step(P: FluidIn, parts: FluidParts | null, push: number, ink: FluidInk | null = null) {
     if (!this.init()) return false;
     const gl = this.gl;
     this.size(P.w, P.h);
@@ -346,6 +418,42 @@ export class FluidGL {
       gl.drawArrays(gl.POINTS, 0, parts!.n);
       gl.disable(gl.BLEND);
     }
+    // Ink: this frame's drops, each particle its colour on its cell.
+    const inkOn = !!ink && !!parts && (ink.amt > 0 || ink.rise > 0);
+    if (inkOn) {
+      if (!this.ink.length) {
+        this.ink = [this.target(gl.RGBA16F, W, H), this.target(gl.RGBA16F, W, H)];
+        this.inkAdd = this.target(this.pushFmt, W, H);
+        this.inkCur = 0;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.inkAdd!.f);
+      gl.viewport(0, 0, W, H);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      const U = use('ink');
+      bind(0, parts!.S);
+      gl.uniform1i(U('uS'), 0);
+      if (parts!.G) bind(1, parts!.G);
+      gl.uniform1i(U('uG'), 1);
+      gl.uniform1i(U('uHasG'), parts!.G ? 1 : 0);
+      if (parts!.C) bind(2, parts!.C);
+      gl.uniform1i(U('uC'), 2);
+      gl.uniform1i(U('uHasC'), parts!.C ? 1 : 0);
+      gl.uniform1i(U('uSide'), parts!.side);
+      gl.uniform1f(U('uCell'), cell);
+      const np = Math.max(1, Math.min(PAL_MAX, (ink!.pal.length / 3) | 0));
+      const pal = new Float32Array(PAL_MAX * 3);
+      pal.set(ink!.pal.slice(0, np * 3));
+      if (!ink!.pal.length) pal.fill(1, 0, 3);
+      gl.uniform3fv(U('uPal[0]'), pal);
+      gl.uniform1i(U('uNPal'), np);
+      gl.bindVertexArray(this.none);
+      gl.drawArrays(gl.POINTS, 0, parts!.n);
+      gl.disable(gl.BLEND);
+    }
+    this.inkOn = inkOn;
     gl.bindVertexArray(this.quad);
     const a = this.cur;
     const b = 1 - a;
@@ -360,6 +468,9 @@ export class FluidGL {
     gl.uniform1f(U('uSt'), 0.012 * dt);
     gl.uniform4f(U('uK'), P.k[0], P.k[1], P.k[2], P.k[3]);
     gl.uniform1f(U('uPushK'), pushK);
+    bind(2, inkOn ? this.ink[this.inkCur].t : this.push!.t);
+    gl.uniform1i(U('uInk'), 2);
+    gl.uniform1f(U('uRise'), inkOn ? ink!.rise * 0.08 * dt : 0);
     const ptr = new Float32Array(16);
     const ptrR = new Float32Array(4);
     let nP = 0;
@@ -423,6 +534,23 @@ export class FluidGL {
     gl.uniform1i(U('uP'), 1);
     gl.uniform1f(U('uKeep'), Math.pow(0.992, dt));
     pass(this.vel[a]);
+    if (inkOn) {
+      // The ink rides the new flow.
+      U = use('inkAdv');
+      bind(0, this.vel[a].t);
+      bind(1, this.ink[this.inkCur].t);
+      bind(2, this.inkAdd!.t);
+      gl.uniform1i(U('uVel'), 0);
+      gl.uniform1i(U('uInk'), 1);
+      gl.uniform1i(U('uAdd'), 2);
+      gl.uniform1f(U('uBack'), dt / cell);
+      // Fade 0: about half a second; 1: about twenty.
+      const life = 0.5 * Math.pow(40, ink!.fade);
+      gl.uniform1f(U('uKeep'), Math.exp(-dt / 60 / life));
+      gl.uniform1f(U('uAmt'), (0.02 + 0.08 * Math.max(ink!.amt, ink!.rise * 0.5)) * dt);
+      this.inkCur = 1 - this.inkCur;
+      pass(this.ink[this.inkCur]);
+    }
     gl.bindVertexArray(null);
     this.cur = a;
     this.gen++;

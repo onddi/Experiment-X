@@ -8,7 +8,7 @@
 
 import { random } from './rng.ts';
 import { SCOPE_PTS } from './showinst.ts';
-import { FluidGL } from './fluidgl.ts';
+import { FluidGL, type FluidInk } from './fluidgl.ts';
 import type { FluidIn } from './fluid.ts';
 import type { ModelGpu } from './media.ts';
 
@@ -2969,6 +2969,12 @@ export class GpuSim {
   }
   private frameNo = 0;
   /** Start the GPU's own random counters again (a replayed take: rng.ts reseed). */
+  /** The fluid's ink to draw (null: none this step), its grid's cell and size. */
+  fluidInk() {
+    const f = this.fgl;
+    const t = f?.inkTex;
+    return f && t ? { tex: t, cell: f.cell, W: f.W, H: f.H } : null;
+  }
   restartCounters() {
     this.frame = 0;
     this.frameNo = 0;
@@ -3474,13 +3480,13 @@ export class GpuSim {
     return this.fgl && this.fgl.tex ? { W: this.fgl.W, H: this.fgl.H, cell: this.fgl.cell, gen: this.fgl.gen } : null;
   }
   /** Step the Fluid flow on the GPU; the particles (resident, or last sent) push it by `push` (0..1). False: it can't run here. */
-  fluidStep(P: FluidIn, push: number, n: number) {
+  fluidStep(P: FluidIn, push: number, n: number, ink: FluidInk | null = null) {
     if (!this.init()) return false;
     const gl = this.gl!;
     if (!this.fgl) this.fgl = new FluidGL(gl);
     const done = this.state();
-    const parts = n <= 0 ? null : this.resident ? { S: this.rS[this.rCur]!, G: this.rG[this.rCur]!, n, side: this.side } : this.texS && this.side * this.side >= n ? { S: this.texS, G: null, n, side: this.side } : null;
-    const ok = this.fgl.step(P, parts, push);
+    const parts = n <= 0 ? null : this.resident ? { S: this.rS[this.rCur]!, G: this.rG[this.rCur]!, C: this.rC[this.rCur] ?? null, n, side: this.side } : this.texS && this.side * this.side >= n ? { S: this.texS, G: null, n, side: this.side } : null;
+    const ok = this.fgl.step(P, parts, push, ink);
     done();
     return ok;
   }

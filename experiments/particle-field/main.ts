@@ -44,6 +44,7 @@ import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
 import { Fluid } from './fluid.ts';
+import type { FluidInk } from './fluidgl.ts';
 import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
 import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules, type ResSteer, type ResParam, type ResColour } from './gpusim.ts';
 
@@ -2202,7 +2203,18 @@ function fluidStep(dt: number, kick: number) {
   }
   const P = { w, h, dt, t, stir: S.flowSpeed, k: [fk.x1, fk.y1, fk.x2, fk.y2] as [number, number, number, number], wrap: S.edges === 'wrap', ptr, kick };
   // On the GPU while the particles move there: a finer grid, read there directly.
-  fluidGl = (gpuSim.resident || simElig) && gpuSim.fluidStep(P, S.fluidPush, n);
+  // Ink and heat: the palette's colours, a few steps along it.
+  let ink: FluidInk | null = null;
+  if (S.fluidInk > 0 || S.fluidRise > 0) {
+    const L = shadeRgb.length;
+    const pal: number[] = [];
+    for (let k = 0; k < 16 && L; k++) {
+      const c = shadeRgb[Math.min(L - 1, Math.round((k / 15) * (L - 1)))];
+      pal.push(c[0] / 255, c[1] / 255, c[2] / 255);
+    }
+    ink = { amt: S.fluidInk, fade: S.fluidInkFade, rise: S.fluidRise, pal };
+  }
+  fluidGl = (gpuSim.resident || simElig) && gpuSim.fluidStep(P, S.fluidPush, n, ink);
   if (fluidGl) return;
   fluid.step({ ...P, push: S.fluidPush > 0 ? { k: S.fluidPush, n, px, py, vx, vy, dead } : null });
 }
@@ -15083,6 +15095,11 @@ function draw() {
     ctx.fillStyle = `rgb(255 255 255 / ${flashNow.toFixed(3)})`;
     ctx.fillRect(0, 0, w, h);
   }
+  // Fluid ink, under the particles (GPU picture only).
+  if (only && settings.fluidInk > 0 && settings.flowType === 'fluid' && fluidGl) {
+    const ik = gpuSim.fluidInk();
+    if (ik) glr!.ink(ik.tex, canvas.width, canvas.height, w / (ik.W * ik.cell), h / (ik.H * ik.cell), Math.min(1, settings.fluidInk * 1.5), light);
+  }
   drawObstacles(fadeA, light);
   glTake2d('over');
   ctx.globalCompositeOperation = settings.glow ? (light ? 'multiply' : 'lighter') : 'source-over';
@@ -17679,7 +17696,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Keep fresh quietly fades a few particles out and back in somewhere new, so currents and forces can\'t gather everything into a few lines over time. Off with a shape, an emitter or a lifespan, which renew particles already.', show: () => settings.renew > 0 },
   { kind: 'select', key: 'edges', label: 'Off-screen', options: [['wrap', 'Wrap to the other side'], ['enter', 'Re-enter with the flow'], ['bounce', 'Bounce off the edges']] },
 
-  { kind: 'section', about: 'Invisible currents that carry the particles.', id: 'flow', label: 'Flow', tab: 'motion', lock: ['flow', 'flowType', 'flowScale', 'flowSpeed', 'flowOctaves'],
+  { kind: 'section', about: 'Invisible currents that carry the particles.', id: 'flow', label: 'Flow', tab: 'motion', lock: ['flow', 'flowType', 'flowScale', 'flowSpeed', 'flowOctaves', 'fluidPush', 'fluidInk', 'fluidInkFade', 'fluidRise'],
     power: { on: hasFlow, off: { flow: 0 }, start: { flow: 0.6, flowType: 'curl' } },
     summary: () => (hasFlow() ? `${(label(FLOW_TYPES, settings.flowType).split(' (')[0] || settings.flowType).toLowerCase()} ${settings.flow.toFixed(2)}` : 'off') },
   { kind: 'range', key: 'flow', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'off' : v.toFixed(2)) },
@@ -17688,6 +17705,10 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'flowScale', label: 'Scale', min: 0.001, max: 0.02, step: 0.0005, format: (v) => (v * 1000).toFixed(1), show: hasFlow },
   { kind: 'range', key: 'flowSpeed', label: 'Turning', min: 0, max: 2, step: 0.05, format: (v) => v.toFixed(2), show: hasFlow },
   { kind: 'range', key: 'fluidPush', label: 'Particles push it', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => hasFlow() && settings.flowType === 'fluid' },
+  { kind: 'range', key: 'fluidInk', label: 'Ink', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => hasFlow() && settings.flowType === 'fluid' },
+  { kind: 'range', key: 'fluidInkFade', label: 'Ink lasts', min: 0, max: 1, step: 0.05, format: (v) => `${+(0.5 * Math.pow(40, v)).toFixed(1)} s`, show: () => hasFlow() && settings.flowType === 'fluid' && settings.fluidInk > 0 },
+  { kind: 'range', key: 'fluidRise', label: 'Heat rises', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => hasFlow() && settings.flowType === 'fluid' },
+  { kind: 'note', text: 'Ink and heat run on the GPU: this device steps the fluid on the CPU, so they stay off.', show: () => hasFlow() && settings.flowType === 'fluid' && (settings.fluidInk > 0 || settings.fluidRise > 0) && !fluidGl },
   { kind: 'range', key: 'flowOctaves', label: 'Octaves', min: 1, max: 6, step: 1, format: (v) => (v <= 1 ? 'smooth' : `${Math.round(v)}`), show: () => hasFlow() && settings.flowType === 'fractal' },
 
   { kind: 'section', about: 'Gravity, wind and points that pull, push or swirl.', id: 'forces', label: 'Forces', tab: 'motion', lock: ['gravity', 'wind', 'windDir', 'wells', 'wellForce', 'wellRange'],

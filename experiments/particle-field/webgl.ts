@@ -1186,6 +1186,22 @@ uniform sampler2D tex;
 out vec4 o;
 void main() { o = texture(tex, uv); }`;
 
+// The fluid's ink: its colour where it's thick, see-through where it's thin.
+const INK_SHOW_FS = `#version 300 es
+precision mediump float;
+in vec2 uv;
+uniform sampler2D tex;
+uniform float amt;
+uniform int light;
+out vec4 o;
+void main() {
+  vec4 k = texture(tex, uv);
+  float a = min(.92, 1. - exp(-k.a * amt * 1.2));
+  vec3 c = k.a > 1e-4 ? k.rgb / k.a : vec3(0.);
+  // Over a dark background: the ink's colour laid on. Over a light one: it stains (multiply).
+  o = light == 1 ? vec4(mix(vec3(1.), c * .85, a), 1.) : vec4(c * a, a);
+}`;
+
 export type Blend = 'over' | 'add' | 'multiply' | 'copy';
 
 
@@ -1945,6 +1961,48 @@ export class GLSprites {
     gl.uniform1f(this.uFlipTex, 1);
     this.setBlend(blend);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+
+  private inkProg: WebGLProgram | null = null;
+  /**
+   * Lay the fluid's ink (fluidgl.ts: premultiplied colour, rows top-down,
+   * sx, sy of it on screen) onto the picture, `amt` strong; on a light
+   * background it darkens, like ink on paper.
+   */
+  ink(tex: WebGLTexture, cw: number, ch: number, sx: number, sy: number, amt: number, light: boolean) {
+    const gl = this.gl;
+    this.toPic(cw, ch);
+    if (!this.inkProg) {
+      const sh = (type: number, src: string) => {
+        const o = gl.createShader(type)!;
+        gl.shaderSource(o, src);
+        gl.compileShader(o);
+        return o;
+      };
+      const p = gl.createProgram()!;
+      gl.attachShader(p, sh(gl.VERTEX_SHADER, QUAD_VS));
+      gl.attachShader(p, sh(gl.FRAGMENT_SHADER, INK_SHOW_FS));
+      gl.bindAttribLocation(p, 0, 'corner');
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return console.warn('ink:', gl.getProgramInfoLog(p));
+      this.inkProg = p;
+    }
+    const p = this.inkProg;
+    gl.useProgram(p);
+    gl.bindVertexArray(this.quadVao);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.uniform1i(gl.getUniformLocation(p, 'tex'), 0);
+    gl.uniform1f(gl.getUniformLocation(p, 'flip'), 1);
+    gl.uniform2f(gl.getUniformLocation(p, 'scale'), sx, sy);
+    gl.uniform1f(gl.getUniformLocation(p, 'amt'), amt);
+    gl.uniform1i(gl.getUniformLocation(p, 'light'), light ? 1 : 0);
+    this.setBlend(light ? 'multiply' : 'over');
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
   }
 
   /** Show the picture on this canvas. Also makes it readable (drawImage) until the task ends. */
