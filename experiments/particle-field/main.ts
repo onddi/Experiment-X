@@ -1,5 +1,6 @@
 import { random, reseed, freshSeed } from './rng.ts';
 import { Take } from './take.ts';
+import { CrowdShadow } from './shadows.ts';
 import { isAttractor, attractorPath, attractorJitter, attractorFlow, attractorShift, PATH_N } from './attractors.ts';
 import { FieldGL } from './fieldgl.ts';
 import { TOP_LAYER, LAYER_ROLE, FEED } from './layerboot.ts';
@@ -690,7 +691,47 @@ function resDraw(s: number) {
   const K = resExtras();
   const base = resBaseU(s, mix.length);
   const tex = gpuSim.tex();
+  crowdShadows(tex);
   resDrawMix(mix, base, s, K, tex);
+}
+// Shadows inside the crowd (Light & material › In the crowd; shadows.ts): the
+// maps for this frame, from the light's place, when the scene asks for them
+// and this device allows them (Quality card), else none.
+let crowdShadow: CrowdShadow | null = null;
+// The heavy extras a device may skip, whatever a scene asks for (Quality
+// card, saved on this device only), and the ones auto quality dropped when
+// frames fell (a new scene tries them again). Dropped in this order.
+type Heavy = 'shadows' | 'ink' | 'lit';
+const HEAVY: [Heavy, string, string][] = [
+  ['shadows', 'Shadows inside the crowd', 'Shadows in the crowd'],
+  ['ink', 'Fluid ink and rising heat', 'Fluid ink'],
+  ['lit', 'Lit particles (materials and contact shade)', 'Lit particles'],
+];
+const heavyPref: Record<Heavy, boolean> = { shadows: true, ink: true, lit: true, ...readJson<Partial<Record<Heavy, boolean>>>('pf-heavy', {}) };
+const heavyAuto = new Set<Heavy>();
+const heavyOk = (k: Heavy) => heavyPref[k] && !heavyAuto.has(k);
+// The scene uses it now.
+function heavyUsed(k: Heavy) {
+  const S = settings;
+  if (k === 'shadows') return S.shadow3d > 0;
+  if (k === 'ink') return S.flow > 0 && S.flowType === 'fluid' && (S.fluidInk > 0 || S.fluidRise > 0);
+  return S.partMaterial !== 'off' || S.aoAmt > 0;
+}
+const crowdShadowWanted = () => settings.shadow3d > 0 && heavyOk('shadows');
+function crowdShadows(tex: ReturnType<typeof gpuSim.tex>) {
+  const S = settings;
+  if (!glr) return;
+  glr.shadow = null;
+  if (!crowdShadowWanted()) return;
+  crowdShadow ??= new CrowdShadow(glr.gl);
+  // The light's place (0..1, y up) as Light & material has it, from the front.
+  const lp = S.lightFrom === 'top' ? [0.5, 1.15] : S.lightFrom === 'circle' ? [0.5 + Math.cos(t * 0.4) * 0.6, 0.5 + Math.sin(t * 0.4) * 0.6] : lastLightP;
+  const L: [number, number, number] = [(lp[0] - 0.5) * 1.6, (0.5 - lp[1]) * 1.6, 0.55];
+  // How deep the crowd stands: a solid's own depth, else the 3D depth setting's.
+  const solid = S.shape === 'solid';
+  const depthPx = Math.min(w, h) * (solid ? S.shapeSize : 0.25 + 0.5 * Math.min(1, S.depth));
+  const size = PHONE || renderScale < 1 ? 256 : 512;
+  glr.shadow = crowdShadow.build(tex, resN, { L, depthPx, size, soft: S.shadowSoft, amt: S.shadow3d, w, h });
 }
 // What every resident drawing takes: the look, the sizes, the music.
 function resBaseU(s: number, mixN = 1): Record<string, number | number[]> {
@@ -2205,7 +2246,7 @@ function fluidStep(dt: number, kick: number) {
   // On the GPU while the particles move there: a finer grid, read there directly.
   // Ink and heat: the palette's colours, a few steps along it.
   let ink: FluidInk | null = null;
-  if (S.fluidInk > 0 || S.fluidRise > 0) {
+  if ((S.fluidInk > 0 || S.fluidRise > 0) && heavyOk('ink')) {
     const L = shadeRgb.length;
     const pal: number[] = [];
     for (let k = 0; k < 16 && L; k++) {
@@ -13865,6 +13906,8 @@ function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'mate
   // Marbles on the GPU are real spheres, already shaded from this light; the
   // material pass would emboss them a second time, so it stands aside.
   const ownLight = (S.render === 'marbles' && !!glr) || fieldLit();
+  // Lit particles off on this device (Quality card): no material, no contact shade.
+  if (!heavyOk('lit')) return { material: 0, lit: false, lightP: lp, relief: 0, lightC: LIGHT_TINTS.white, rimC: LIGHT_TINTS.cool, rim: 0, ao: 0, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
   return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lit: S.partMaterial !== 'off', lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: fieldLit() ? 0 : S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
 }
 // The mask's word, in its own look: font, case, lines, letter spacing,
@@ -15096,7 +15139,7 @@ function draw() {
     ctx.fillRect(0, 0, w, h);
   }
   // Fluid ink, under the particles (GPU picture only).
-  if (only && settings.fluidInk > 0 && settings.flowType === 'fluid' && fluidGl) {
+  if (only && settings.fluidInk > 0 && settings.flowType === 'fluid' && fluidGl && heavyOk('ink')) {
     const ik = gpuSim.fluidInk();
     if (ik) glr!.ink(ik.tex, canvas.width, canvas.height, w / (ik.W * ik.cell), h / (ik.H * ik.cell), Math.min(1, settings.fluidInk * 1.5), light);
   }
@@ -16023,6 +16066,7 @@ let lastUpAt = -1e9;
 // A new scene may be lighter: if the resolution was lowered, try going back
 // up after one smooth second, and forget the longer waits.
 function qualityRetry() {
+  heavyAuto.clear();
   if (renderScale >= 1) return;
   upWait = 1000;
   lastUpAt = -1e9;
@@ -16049,6 +16093,16 @@ function adaptQuality(dt: number, ms: number) {
   // soon drops again, the next try waits longer, so it settles instead of
   // flipping back and forth.
   const now = performance.now();
+  // The heavy extras go first, before any pixels: shadows, ink, then lit particles.
+  const drop = slowMs > 800 ? HEAVY.find(([k]) => heavyUsed(k) && heavyOk(k)) : undefined;
+  if (drop) {
+    heavyAuto.add(drop[0]);
+    slowMs = 0;
+    fastMs = 0;
+    showToast(`${drop[2]} off, to keep it smooth`);
+    refresh();
+    return;
+  }
   if (slowMs > 800 && renderScale > SCALE_STEPS[SCALE_STEPS.length - 1]) {
     renderScale = SCALE_STEPS[Math.min(SCALE_STEPS.length - 1, SCALE_STEPS.findIndex((v) => v < renderScale - 1e-3))];
     if (now - lastUpAt < 6000) upWait = Math.min(12000, upWait * 1.5);
@@ -17525,18 +17579,22 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Far particles are smaller, dimmer and slower; near ones react more to the pointer. Past 100% it exaggerates: tiny faint far layers, big bright near ones. Parallax shifts the layers as the pointer moves (or slowly by itself).', show: () => settings.depth > 0 },
 
   { kind: 'section', about: 'Light the particles as solid things (matte, gloss, metal, glass, soap film, pearl, velvet, ceramic, ice), colour the light, add a second one behind, let them cast shadows, or stand them on a mirror floor.', id: 'light', label: 'Light & material', tab: 'look',
-    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'lightTint', 'rimAmt', 'rimTint', 'aoAmt', 'shadowAmt', 'floorAmt'],
-    power: { on: () => settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.floorAmt > 0, off: { partMaterial: 'off', shadowAmt: 0, floorAmt: 0 }, start: { partMaterial: 'gloss' } },
-    summary: () => [settings.partMaterial !== 'off' ? settings.partMaterial : '', settings.shadowAmt > 0 ? 'shadows' : '', settings.floorAmt > 0 ? 'mirror floor' : ''].filter(Boolean).join(' · ') || 'off' },
+    lock: ['partMaterial', 'lightFrom', 'lightRelief', 'lightTint', 'rimAmt', 'rimTint', 'aoAmt', 'shadowAmt', 'shadow3d', 'shadowSoft', 'floorAmt'],
+    power: { on: () => settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.shadow3d > 0 || settings.floorAmt > 0, off: { partMaterial: 'off', shadowAmt: 0, shadow3d: 0, floorAmt: 0 }, start: { partMaterial: 'gloss' } },
+    summary: () => [settings.partMaterial !== 'off' ? settings.partMaterial : '', settings.shadowAmt > 0 ? 'shadows' : '', settings.shadow3d > 0 ? 'shadows in the crowd' : '', settings.floorAmt > 0 ? 'mirror floor' : ''].filter(Boolean).join(' · ') || 'off' },
   { kind: 'note', text: 'Light & material needs FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
   { kind: 'select', key: 'partMaterial', label: 'Material', options: [['off', 'Off'], ['matte', 'Matte'], ['gloss', 'Gloss'], ['metal', 'Metal'], ['glass', 'Glass'], ['soap', 'Soap film'], ['pearl', 'Pearl'], ['velvet', 'Velvet'], ['ceramic', 'Ceramic'], ['ice', 'Ice'], ['mix', 'Mixed']], show: () => gpuFx.ok },
-  { kind: 'select', key: 'lightFrom', label: 'Light from', options: [['topleft', 'Top left'], ['top', 'Above'], ['finger', 'Your finger'], ['circle', 'Circling'], ['hand', 'Your hand (camera)'], ['face', 'Your face (camera)']], show: () => gpuFx.ok && (settings.partMaterial !== 'off' || settings.shadowAmt > 0) },
+  { kind: 'select', key: 'lightFrom', label: 'Light from', options: [['topleft', 'Top left'], ['top', 'Above'], ['finger', 'Your finger'], ['circle', 'Circling'], ['hand', 'Your hand (camera)'], ['face', 'Your face (camera)']], show: () => gpuFx.ok && (settings.partMaterial !== 'off' || settings.shadowAmt > 0 || settings.shadow3d > 0) },
   { kind: 'range', key: 'lightRelief', label: 'Relief', min: 0, max: 1, step: 0.05, format: pct, show: () => gpuFx.ok && settings.partMaterial !== 'off' },
   { kind: 'select', key: 'lightTint', label: 'Light colour', options: [['white', 'White'], ['warm', 'Warm'], ['cool', 'Cool'], ['rose', 'Rose'], ['mint', 'Mint'], ['gold', 'Gold']], show: () => gpuFx.ok && settings.partMaterial !== 'off' },
   { kind: 'range', key: 'rimAmt', label: 'Second light', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.partMaterial !== 'off' },
   { kind: 'select', key: 'rimTint', label: 'Its colour', options: [['cool', 'Cool'], ['warm', 'Warm'], ['rose', 'Rose'], ['mint', 'Mint'], ['white', 'White'], ['gold', 'Gold']], show: () => gpuFx.ok && settings.partMaterial !== 'off' && settings.rimAmt > 0 },
   { kind: 'range', key: 'aoAmt', label: 'Contact shade', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.partMaterial !== 'off' },
   { kind: 'range', key: 'shadowAmt', label: 'Shadows', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
+  { kind: 'range', key: 'shadow3d', label: 'In the crowd', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => !!glr },
+  { kind: 'range', key: 'shadowSoft', label: 'Softness', min: 0, max: 1, step: 0.05, format: pct, show: () => !!glr && settings.shadow3d > 0 },
+  { kind: 'note', text: 'Shadows in the crowd are off on this device (Device › Quality).', show: () => settings.shadow3d > 0 && !heavyOk('shadows') },
+  { kind: 'note', text: 'Lit particles are off on this device (Device › Quality).', show: () => settings.partMaterial !== 'off' && !heavyOk('lit') },
   { kind: 'range', key: 'floorAmt', label: 'Mirror floor', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok },
   { kind: 'note', text: 'Shadows fall on the background, so they show best over a light one or a sky.', show: () => gpuFx.ok && settings.shadowAmt > 0 },
   // Music moving the light lives in the Reactions list; this says where, and what's on.
@@ -20220,8 +20278,29 @@ function renderQuality(): HTMLElement {
     halfHalos = hacb.checked;
     try { localStorage.setItem('pf-halfhalo', halfHalos ? '' : '0'); } catch {}
   });
+  // Heavy extras this device may skip, whatever a scene asks for.
+  const heavyBox = document.createElement('div');
+  heavyBox.className = 'q-heavy';
+  const hh = document.createElement('p');
+  hh.className = 'q-note';
+  hh.textContent = 'Heavy extras on this device (a scene that uses one shows without it when it is off):';
+  heavyBox.append(hh);
+  for (const [k, lbl] of HEAVY) {
+    const row = document.createElement('label');
+    row.className = 'q-auto';
+    row.innerHTML = `<input type="checkbox"> <span>${lbl}</span>`;
+    const cb = row.querySelector('input')!;
+    cb.checked = heavyPref[k];
+    cb.addEventListener('change', () => {
+      heavyPref[k] = cb.checked;
+      heavyAuto.delete(k);
+      writeJson('pf-heavy', heavyPref);
+      refresh();
+    });
+    heavyBox.append(row);
+  }
   box.append(hud, glass);
-  if (glr) box.append(halos);
+  if (glr) box.append(halos, heavyBox);
   const timer = window.setInterval(() => {
     if (!box.isConnected) return clearInterval(timer);
     if (!box.offsetParent) return;

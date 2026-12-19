@@ -56,7 +56,7 @@ void main() {
 // simulation's textures and works out what the CPU draw would have pushed:
 // its colour cell, size, fade, stretch and turn. Same outputs as VS.
 export const RES_SHADES = 64;
-const INT_U = new Set(['uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow', 'pmode', 'per', 'seg', 'histL', 'histHead', 'stride', 'sub', 'keyW', 'spanW', 'gcols', 'xMode', 'every', 'useM', 'outW', 'outH']);
+const INT_U = new Set(['shOn', 'uniformSz', 'fadeQ', 'lifeOn', 'lifeFade', 'colorBy', 'cyclic', 'ptrOn', 'shMode', 'shN', 'kinds', 'pitchMap', 'useK', 'shp', 'mixN', 'mixSel', 'hunt', 'kidsOn', 'tintK', 'glyphPick', 'glyphN', 'glyphRot', 'frames', 'oneRow', 'pmode', 'per', 'seg', 'histL', 'histHead', 'stride', 'sub', 'keyW', 'spanW', 'gcols', 'xMode', 'every', 'useM', 'outW', 'outH']);
 const VEC4_U = new Set(['shP', 'shB', 'shSec']);
 // What the resident drawing shaders share: which particles show, how faded,
 // their colour cell (shadeIndex) and where they're drawn (parallax, orbit, spin).
@@ -225,6 +225,20 @@ uniform float sBase; // the size (s), before each particle's own
 // Glyphs and your sprite: cells from rL (row 0), tinted by shade (row 1).
 uniform int tintK, glyphPick, glyphN, glyphRot, frames, oneRow;
 uniform float glyphSz, fps;
+// Shadows inside the crowd (shadows.ts): the light's view, its nearest depths
+// (shM) and how many sit in each of four slabs behind them (shO).
+uniform int shOn;
+uniform sampler2D shM, shO;
+uniform vec3 shL, shU, shV, shC;
+uniform float shR, shZ, shD, shK;
+float shadowAt(vec2 p, float az){
+  vec3 P = vec3(p, (az - .5) * shZ) - shC;
+  vec2 q = vec2(dot(P, shU), dot(P, shV)) / (2. * shR) + .5;
+  float k = (texture(shM, q).r - (dot(P, shL) / (2. * shR) + .5)) / shD;
+  vec4 o = texture(shO, q);
+  float occ = o.x * clamp(k, 0., 1.) + o.y * clamp(k - 1., 0., 1.) + o.z * clamp(k - 2., 0., 1.) + o.w * clamp(k - 3., 0., 1.);
+  return exp(-shK * occ);
+}
 out vec2 uv;
 out float alpha;
 out vec3 tcol;
@@ -360,6 +374,7 @@ void main(){
   uv = cell + corner * ${(CELL / ATLAS).toFixed(8)};
   alpha = al;
   tcol = tintK == 1 ? texelFetch(rL, ivec2(k, 1), 0).rgb : vec3(1.);
+  if (shOn == 1) tcol *= .12 + .88 * shadowAt(S.xy, A.z);
 }`;
 
 // Lines between resident neighbours (gpusim.ts pairs: up to four numbers per
@@ -1477,6 +1492,9 @@ export class GLSprites {
   }
 
   /** Queue a batch of resident particles (drawn with the rest at flush). */
+  /** Shadows inside the crowd for this frame's resident marks (shadows.ts), or null. */
+  shadow: { M: WebGLTexture; O: WebGLTexture; f: Record<string, number | number[]> } | null = null;
+
   pushResident(job: ResJob) {
     this.rjobs.push(job);
   }
@@ -1551,6 +1569,21 @@ export class GLSprites {
     }
     gl.uniform1i(U('rL'), 6);
     gl.uniform1i(U('tintK'), j.tints ? 1 : 0);
+    const sh = P ? null : this.shadow;
+    gl.uniform1i(U('shOn'), sh ? 1 : 0);
+    if (sh) {
+      gl.activeTexture(gl.TEXTURE11);
+      gl.bindTexture(gl.TEXTURE_2D, sh.M);
+      gl.activeTexture(gl.TEXTURE12);
+      gl.bindTexture(gl.TEXTURE_2D, sh.O);
+      gl.uniform1i(U('shM'), 11);
+      gl.uniform1i(U('shO'), 12);
+      resUniforms(gl, U, sh.f);
+    } else {
+      // Samplers must point somewhere harmless even when unused.
+      gl.uniform1i(U('shM'), 6);
+      gl.uniform1i(U('shO'), 6);
+    }
     gl.activeTexture(gl.TEXTURE0);
     resUniforms(gl, U, j.f);
     if (P) {
