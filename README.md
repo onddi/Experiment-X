@@ -243,12 +243,14 @@ per track, and `null` for a track without one (a loaded file):
   track: number,         // goes up with every track loaded
   bpm: number, bar: number, length: number, // tempo, seconds per bar, seconds before it repeats
   times: Float32Array,   // each hit, seconds into the track, in order
-  kinds: Uint8Array,     // 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal
+  kinds: Uint8Array,     // 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal, 4 bass, 5 lead, 6 pad
   amps: Float32Array,    // how hard, as written
+  pitches: Uint8Array,   // MIDI pitch of a note, 0 for drums
+  lens: Float32Array,    // seconds a note rings, 0 for drums
 }
 ```
 
-The particle field fires kicks, snares, hats and bars from this, on the playhead, when it
+The particle field fires kicks, snares, hats, bars, bass swells, note colours and the pad glow from this, on the playhead, when it
 is there, and only listens for hits when it isn't.
 
 **`audio.levels`** (optional, for simple listeners): `{ level, bass, mid, treble }`,
