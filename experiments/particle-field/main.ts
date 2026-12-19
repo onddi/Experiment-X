@@ -1,4 +1,5 @@
-import { random, reseed, freshSeed } from './rng.ts';
+import { random, reseed, freshSeed, aside } from './rng.ts';
+import { cap, px, py, vx, vy, ox, oy, tone, gl, age, span, rnd, psz, hx, hy, pz, dead, free, gone, kid, rest, FADE_IN, FADE_OUT, n, w, h, t, dpr, growArrays, setN, setViewport, setT } from './particles.ts';
 import { Take } from './take.ts';
 import { CrowdShadow } from './shadows.ts';
 import { isAttractor, attractorPath, attractorJitter, attractorFlow, attractorShift, PATH_N } from './attractors.ts';
@@ -44,7 +45,8 @@ import { FX_LOOKS } from './fxlooks.ts';
 import { SOUND_PRESETS, GENRE_FLAVOR } from './soundpresets.ts';
 import { STORAGE_KEY, settings } from './state.ts';
 import { pal, basePal, hslToRgb, type Rgb } from './palette.ts';
-import { Fluid } from './fluid.ts';
+import { SWARM_K, RING9, sHead, sNext, swx, swy, gridRoom, huntersNow, predSee, predPrey, predTime, predNear, predatorForces, resetHunters } from './crowd.ts';
+import { fk, updateFlowFreqs, fvx, fvy, turnFlow, fluid, flowVec } from './flow.ts';
 import type { FluidInk } from './fluidgl.ts';
 import { InstShow, scopeFigure, scopeRatio, plateOf, chladniPush, SCOPE_PTS, type ShowFx, type ShowMode } from './showinst.ts';
 import { GpuSim, type SimForces, type SimWrite, type ExpForces, EXP_MAX, SIM_FLOWS, SIM_WAVES, SIM_MAX_WAVES, SIM_MAX_WELLS, SIM_MAX_HANDS, SIM_MAX_PINCH, SIM_MAX_SWEEP, SIM_MAX_PULL, PITCH_N, PAIR_K, PLIFE_MAX, PLIFE_BETA, WATER_REST, WATER_K, WATER_KN, type PairRules, type ResSteer, type ResParam, type ResColour } from './gpusim.ts';
@@ -176,21 +178,7 @@ const hint = document.createElement('p');
 
 // --- particles ---------------------------------------------------------------
 
-// Struct-of-arrays keeps thousands of particles cheap to update.
-let cap = 0;
-let px = new Float32Array(0);
-let py = new Float32Array(0);
-let vx = new Float32Array(0);
-let vy = new Float32Array(0);
-let ox = new Float32Array(0); // previous position, for streaks
-let oy = new Float32Array(0);
-let tone = new Float32Array(0); // 0..1 position along the palette
-let gl = new Float32Array(0); // glyph choice, 0..1
-let age = new Float32Array(0); // frames since (re)spawn, for fading in and out
-let span = new Float32Array(0); // this particle's lifetime in frames (Lifespan setting)
-let rnd = new Float32Array(0); // a random 0..1 drawn at birth (size variety)
-let psz = new Float32Array(0); // per-particle size multiplier, worked out each frame
-let hx = new Float32Array(0); // home position (Shape section)
+// The arrays, the count and the view live in particles.ts.
 // Shape placement: homes are built about the screen centre; the spring
 // aims at them moved and turned by the shape's position and angle.
 const place = { on: false, cx: 0, cy: 0, ox: 0, oy: 0, c: 1, s: 0 };
@@ -220,8 +208,6 @@ function unplaced(x: number, y: number): [number, number] {
   const det = place.c * place.c + place.s * place.s || 1;
   return [place.cx + (ex * place.c + ey * place.s) / det, place.cy + (-ex * place.s + ey * place.c) / det];
 }
-let hy = new Float32Array(0);
-let pz = new Float32Array(0); // depth: 0 far, 1 near
 // Light on a solid shape, per particle (1 = fully lit); only read while lightOn.
 let shadeLit = new Float32Array(0);
 let lightOn = false;
@@ -234,22 +220,8 @@ let facingOn = false;
 const orbit = { yaw: 0, pitch: 0, vy: 0, vp: 0, drag: false, x: 0, y: 0, t: 0 };
 // Phone tilt, -1..1 each way from how you held it when it started.
 const tilt = { x: 0, y: 0, on: false, asked: false, b0: NaN, g0: NaN };
-let dead = new Float32Array(0); // 1 while waiting for an emitter to (re)launch it
-let free = new Float32Array(0); // 1 for face-effect particles: no home, short life
-let gone = new Float32Array(0); // seconds when it started fading out (count going down), 0 = staying
-let kid = new Float32Array(0); // Spawning: 0 an ordinary particle, 1 a slot for children (a child while alive), 2 a grandchild, 3 a slot's old particle fading out
-let rest = new Float32Array(0); // Collisions: 1 while stuck or resting on a pile
-// Particles fade in after a (re)spawn and fade out before the end of a lifespan,
-// so they never pop in or out.
-const FADE_IN = 45;
-const FADE_OUT = 45;
-let n = 0;
 
-let w = 0;
-let h = 0;
-let t = 0;
 let paused = false;
-let dpr = 1;
 
 // Most particles the Count slider offers: more with the WebGL renderer
 // (shuffles stay capped lower). The Density macro may go a little past it.
@@ -956,15 +928,7 @@ function growCap(full: number) {
 function ensureCount(want = countNow()) {
   // Already this many: nothing to do.
   if (want === n && want <= cap) return;
-  if (want > cap) {
-    const grow = (a: Float32Array) => {
-      const b = new Float32Array(want);
-      b.set(a.subarray(0, n));
-      return b;
-    };
-    [px, py, vx, vy, ox, oy, tone, gl, age, span, rnd, psz, dead, hx, hy, pz, free, gone, kid, rest] = [px, py, vx, vy, ox, oy, tone, gl, age, span, rnd, psz, dead, hx, hy, pz, free, gone, kid, rest].map(grow);
-    cap = want;
-  }
+  growArrays(want);
   // With a shape on, newcomers appear beside an existing particle, so they
   // join the formation instead of flying in from anywhere on screen.
   const near = (settings.shape !== 'none' || settings.budding || growFx) && n > 0 ? n : 0;
@@ -983,7 +947,7 @@ function ensureCount(want = countNow()) {
     gone[i] = 0;
     kid[i] = 0;
   }
-  n = want;
+  setN(want);
 }
 
 // Fewer particles: the extra ones fade out over a moment and are dropped once
@@ -1007,7 +971,10 @@ function setCount(want: number) {
 function trimGone() {
   const now = performance.now() / 1000;
   const was = n;
-  while (n > 0 && gone[n - 1] && now - gone[n - 1] >= OUT_SEC) gone[--n] = 0;
+  while (n > 0 && gone[n - 1] && now - gone[n - 1] >= OUT_SEC) {
+    gone[n - 1] = 0;
+    setN(n - 1);
+  }
   // A shape gave spots to the ones that left: re-fit once they're gone.
   if (n < was && settings.shape !== 'none') densityFit = performance.now() + 250;
 }
@@ -1104,10 +1071,8 @@ function resize() {
   // Auto: phones at their native density (a stretched canvas measured slower
   // on iPhones than drawing every pixel), desktop at most 2× as before.
   const cap = densityPref || (PHONE ? 3 : 2);
-  dpr = printDpr || Math.max(0.5, Math.min(window.devicePixelRatio || 1, cap) * renderScale);
   const ow = w, oh = h;
-  w = canvas.clientWidth;
-  h = canvas.clientHeight;
+  setViewport(canvas.clientWidth, canvas.clientHeight, printDpr || Math.max(0.5, Math.min(window.devicePixelRatio || 1, cap) * renderScale));
   canvas.width = Math.round(w * dpr);
   canvas.height = Math.round(h * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2106,9 +2071,12 @@ if (import.meta.env.DEV)
     },
     path: () => ({ n, resident: gpuSim.resident, sim: !!fieldR.simIn, homes: resParamNow ? resParamNow.kind : 0, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, look: resLook(), why: resLookWhy(), fluidGl, grid: gpuSim.fluidGrid }),
     // Replay a take: start it again and run k steady steps; a fingerprint of where everyone is.
-    take: (k: number) => {
+    take: (k: number, drawn = false) => {
       take.restart();
-      for (let q = 0; q < k; q++) take.frame(1);
+      for (let q = 0; q < k; q++) {
+        take.frame(1);
+        if (drawn) draw();
+      }
       resPulled = false;
       simSync();
       let hsh = 0;
@@ -2203,27 +2171,8 @@ function waveSpots(k: number): [number, number][] {
 
 // --- simulation --------------------------------------------------------------
 
-// A cheap smooth flow field: layered sines read as a gently turning current.
-// Spatial frequencies of the flow field. In wrap mode each one is rounded to
-// a whole number of waves across the screen, so the field tiles seamlessly.
-const fk = { x1: 0, y1: 0, x2: 0, y2: 0 };
-function updateFlowFreqs() {
-  const s = settings.flowScale;
-  const tile = settings.edges === 'wrap';
-  const q = (k: number, len: number) => (tile ? (Math.max(1, Math.round((k * len) / (Math.PI * 2))) * Math.PI * 2) / len : k);
-  fk.x1 = q(s, w);
-  fk.y1 = q(s * 1.3, h);
-  fk.x2 = q(s * 0.6, w);
-  fk.y2 = q(s * 0.6, h);
-}
+// The flow field itself is flow.ts; the fluid is stirred here by the pointer and hands.
 
-// Flow as a vector, written to fvx/fvy. 'curl' is the curl of a smooth
-// potential made of sine waves: divergence-free, so particles swirl like smoke
-// and never pile up into streams. Its waves also tile in wrap mode.
-let fvx = 0;
-let fvy = 0;
-// Flow type Fluid: a real fluid underneath (fluid.ts), stepped once a frame.
-const fluid = new Fluid();
 let fluidPtr = { x: -1e4, y: -1e4 };
 // Each hand's index fingertip last frame (hands stir the fluid as the pointer does).
 const fluidHand: (Pt2 | null)[] = [null, null];
@@ -2261,138 +2210,6 @@ function fluidStep(dt: number, kick: number) {
 }
 /** The Fluid flow ran on the GPU this frame (gpuSim.fluidStep). */
 let fluidGl = false;
-function flowVec(x: number, y: number) {
-  const type = settings.flowType;
-  if (type === 'fluid') {
-    fluid.sample(x, y);
-    fvx = fluid.fx;
-    fvy = fluid.fy;
-    return;
-  }
-  if (type === 'waves') {
-    const a = flowAngle(x, y);
-    fvx = Math.cos(a);
-    fvy = Math.sin(a);
-    return;
-  }
-  if (type !== 'curl' && type !== 'tide') return flowShape(type, x, y);
-  const tt = t * settings.flowSpeed;
-  const inv = 1 / settings.flowScale;
-  // Gradient of the potential: sum of amp * sin(kx*x + ky*y + phase).
-  const c1 = Math.cos(fk.x1 * x + fk.y1 * y + tt);
-  const c2 = 0.9 * Math.cos(fk.x2 * x - fk.y2 * y - tt * 0.7 + 1.3);
-  const c3 = 0.5 * Math.cos(fk.x2 * 2 * x + fk.y1 * y + tt * 0.6 + 2.1);
-  const c4 = 0.5 * Math.cos(-fk.x1 * x + fk.y2 * 2 * y - tt * 0.9 + 4.2);
-  const gx = c1 * fk.x1 + c2 * fk.x2 + c3 * fk.x2 * 2 - c4 * fk.x1;
-  const gy = c1 * fk.y1 - c2 * fk.y2 + c3 * fk.y1 + c4 * fk.y2 * 2;
-  fvx = gy * inv * 0.8;
-  fvy = -gx * inv * 0.8;
-  if (type === 'tide') {
-    // Smoke that breathes: the whole field swells out and draws back in.
-    const dx = x - w / 2;
-    const dy = y - h / 2;
-    const r = Math.sqrt(dx * dx + dy * dy) + 1;
-    const b = Math.sin(t * 1.3);
-    const k = 0.65 + 0.35 * b;
-    fvx = fvx * k + (dx / r) * b * 0.25;
-    fvy = fvy * k + (dy / r) * b * 0.25;
-  }
-}
-
-// The other flow types, each a velocity of about 1 that particles are steered along.
-function flowShape(type: string, x: number, y: number) {
-  const tt = t * settings.flowSpeed;
-  const dx = x - w / 2;
-  const dy = y - h / 2;
-  const r = Math.sqrt(dx * dx + dy * dy) + 1;
-  const ux = dx / r; // outward
-  const uy = dy / r;
-  switch (type) {
-    case 'vortex': {
-      // Orbit the centre, a touch faster near it, with a slow inward pull.
-      const sp = 0.7 + 0.5 / (1 + (r * settings.flowScale) / 2);
-      const wob = 0.15 * Math.sin(r * settings.flowScale * 3 - tt * 1.5);
-      fvx = -uy * sp + ux * (wob - 0.12);
-      fvy = ux * sp + uy * (wob - 0.12);
-      return;
-    }
-    case 'wind': {
-      // One way, slowly veering, in gusts that roll along.
-      const a = 0.35 * Math.sin(tt * 0.3);
-      const gust = 0.55 + 0.45 * Math.sin(x * fk.x2 - tt * 2 + 1.5 * Math.sin(y * fk.y1 + tt * 0.4));
-      const side = 0.25 * Math.sin(x * fk.x1 * 1.7 + y * fk.y2 + tt);
-      fvx = Math.cos(a) * gust - Math.sin(a) * side;
-      fvy = Math.sin(a) * gust + Math.cos(a) * side;
-      return;
-    }
-    case 'cells': {
-      // A grid of eddies, neighbours spinning opposite ways, slowly drifting.
-      const kx = fk.x1 * 2.2;
-      const ky = fk.y1 * 1.7;
-      // Warped a little so it reads as eddies, not a grid.
-      const X = x * kx + tt * 0.4 + 0.8 * Math.sin(y * ky * 0.45 + tt * 0.2);
-      const Y = y * ky - tt * 0.3 + 0.8 * Math.sin(x * kx * 0.45 - tt * 0.25);
-      fvx = Math.sin(X) * Math.cos(Y) * 1.2;
-      fvy = -Math.cos(X) * Math.sin(Y) * 1.2;
-      return;
-    }
-    case 'rise': {
-      // Heat: up, wavering side to side, some columns rising faster.
-      fvx = 0.55 * Math.sin(y * fk.y1 * 2.5 + tt * 2 + Math.sin(x * fk.x2 * 2));
-      fvy = -(0.75 + 0.35 * Math.sin(x * fk.x1 * 1.6 + tt * 0.7));
-      return;
-    }
-    case 'fractal': {
-      // Fractal: the same swirl at half the size and a bit over half the
-      // strength, again and again (Octaves), each turned a little; the curl
-      // of it, so particles stay spread.
-      const oct = Math.max(1, Math.min(6, Math.round(settings.flowOctaves)));
-      let sx = 0;
-      let sy = 0;
-      let norm = 0;
-      let f = settings.flowScale * 1.2;
-      let a = 1;
-      for (let k = 0; k < oct; k++) {
-        const th = k * 0.9;
-        const c = Math.cos(th);
-        const sn = Math.sin(th);
-        const X = f * (x * c + y * sn) + tt * (0.6 + 0.3 * k);
-        const Y = f * (-x * sn + y * c) - tt * 0.5;
-        const cX = Math.cos(X);
-        const sX = Math.sin(X);
-        const cY = Math.cos(Y);
-        const sY = Math.sin(Y);
-        sx += a * (cX * cY * sn - sX * sY * c);
-        sy -= a * (cX * cY * c + sX * sY * sn);
-        norm += a;
-        f *= 2;
-        a *= 0.55;
-      }
-      fvx = (sx / norm) * 1.6;
-      fvy = (sy / norm) * 1.6;
-      return;
-    }
-    case 'spiral': {
-      // Galaxy arms: orbit, drawn towards two winding ridges.
-      const ang = Math.atan2(dy, dx);
-      const ridge = Math.sin(2 * ang - Math.log(r) * 2.5 * (settings.flowScale / 0.005) + tt * 0.6);
-      fvx = -uy * 0.85 + ux * ridge * 0.55;
-      fvy = ux * 0.85 + uy * ridge * 0.55;
-      return;
-    }
-  }
-  fvx = fvy = 0;
-}
-
-function flowAngle(x: number, y: number) {
-  const tt = t * settings.flowSpeed;
-  return (
-    Math.sin(x * fk.x1 + tt) * 1.7 +
-    Math.cos(y * fk.y1 - tt * 0.8) * 1.7 +
-    Math.sin(x * fk.x2 + y * fk.y2 + tt * 0.5) * 1.2
-  );
-}
-
 let renewAcc = 0;
 // What a particle does when it hits something solid (normal nx, ny points
 // out of the surface). Returns how hard it hit.
@@ -2550,7 +2367,7 @@ function huntPlan(pred: number) {
 function step(dt: number) {
   updateFlowFreqs();
   recordHistory();
-  t += dt / 60;
+  setT(t + dt / 60);
   shapeT += (dt / 60) * macro.spin;
   // Strange attractors: everyone travels on along the loop.
   if (settings.shape === 'solid' && isAttractor(settings.shapeSolid)) attractorFlow((dt / 60) * settings.attrFlow * 0.012 * macro.speed);
@@ -3219,9 +3036,7 @@ function step(dt: number) {
         if (tickNow !== 0) {
           const c = Math.cos(tickNow);
           const sn = Math.sin(tickNow);
-          const fx = fvx;
-          fvx = fx * c - fvy * sn;
-          fvy = fx * sn + fvy * c;
+          turnFlow(c, sn);
         }
         if (settings.flowType !== 'waves') {
           // Steer the velocity towards the field (advection) rather than pushing:
@@ -3633,16 +3448,7 @@ function step(dt: number) {
 }
 
 // --- swarm: flocking and personal space -------------------------------------
-// Neighbours come from a grid with cell size = the larger of the two ranges,
-// checking at most SWARM_K neighbours each, so the cost stays linear.
-
-const SWARM_K = 14;
-// The eight cells round a particle's own (cell 4 of 0..8, row by row), in a ring.
-const RING9 = [0, 1, 2, 5, 8, 7, 6, 3];
-let sHead = new Int32Array(0);
-let sNext = new Int32Array(0);
-let swx = new Float32Array(0); // swarm acceleration, worked out before the move
-let swy = new Float32Array(0);
+// The neighbour grid and the hunters are crowd.ts.
 
 // --- particle life, water and pitches ----------------------------------------
 // Particle life: each particle is one of a few kinds (its number mod kinds),
@@ -3742,17 +3548,13 @@ function swarmForces() {
   const pred = huntersNow();
   const pr = pairRules();
   if (fl <= 0 && sp <= 0 && pred <= 0 && !pr) return false;
-  if (swx.length < n) {
-    swx = new Float32Array(cap);
-    swy = new Float32Array(cap);
-    sNext = new Int32Array(cap);
-  }
+  if (swx.length < n) gridRoom(cap, 0);
   const life = pr ? pr.life : 0;
   const water = pr ? pr.water : 0;
   const range = Math.max(fl > 0 ? S.flockRange : 0, sp > 0 ? S.spaceDist : 0, pred > 0 && fl <= 0 && sp <= 0 ? predSee() : 0, life > 0 ? pr!.reach : 0, water > 0 ? pr!.wh : 0);
   const cols = Math.ceil(w / range) + 1;
   const rows = Math.ceil(h / range) + 1;
-  if (sHead.length < cols * rows) sHead = new Int32Array(cols * rows);
+  gridRoom(0, cols * rows);
   sHead.fill(-1, 0, cols * rows);
   for (let i = 0; i < n; i++) {
     if (dead[i]) continue;
@@ -3896,77 +3698,6 @@ function swarmForces() {
   }
   if (pred > 0) predatorForces(pred, range, cols, rows);
   return true;
-}
-
-// --- predators and prey ------------------------------------------------------
-// The first few particles hunt: each picks a prey, chases it faster than the
-// flock cruises, and picks again once it catches it or gives up. Prey close
-// to a hunter flee, which makes the flock split and swirl around it.
-
-const PRED_MAX = 6;
-const huntersNow = () => Math.min(PRED_MAX, n >> 3, settings.predators | 0);
-// How far prey notice a hunter: about a sixth of the screen.
-const predSee = () => Math.min(140, Math.max(50, Math.min(w, h) * 0.16)) * settings.predFear;
-const predPrey = new Int32Array(PRED_MAX).fill(-1);
-const predTime = new Float32Array(PRED_MAX);
-const predNear = new Int32Array(PRED_MAX).fill(-1); // the closest prey seen last frame
-
-function predatorForces(pred: number, range: number, cols: number, rows: number) {
-  const S = settings;
-  const see = predSee();
-  const see2 = see * see;
-  const reach = Math.ceil(see / range);
-  for (let p = 0; p < pred; p++) {
-    if (dead[p]) continue;
-    // Hunters wear the palette's hottest colour (unless hidden in the crowd).
-    if (S.predLook !== 'same') tone[p] = 0.98;
-    let t = predPrey[p];
-    const near = S.predChase === 'nearest' && predNear[p] >= pred && predNear[p] < n && !dead[predNear[p]];
-    if (near) t = predPrey[p] = predNear[p];
-    else if (t < pred || t >= n || dead[t] || --predTime[p] <= 0) {
-      t = pred + ((random() * (n - pred)) | 0);
-      predPrey[p] = t;
-      predTime[p] = 90 + random() * 60;
-    }
-    predNear[p] = -1;
-    const dx = px[t] - px[p];
-    const dy = py[t] - py[p];
-    const d = Math.hypot(dx, dy) + 1e-6;
-    let boom = 1;
-    if (d < 6) {
-      // Caught: pick another, and the catch can mean something.
-      predTime[p] = 0;
-      predPrey[p] = -1;
-      if (S.predCatch === 'eaten') {
-        // Gone, and back somewhere else at random.
-        px[t] = ox[t] = random() * w;
-        py[t] = oy[t] = random() * h;
-        vx[t] = vy[t] = 0;
-      } else if (S.predCatch === 'burst') boom = 8;
-    }
-    const cruise = 2.6 * S.predSpeed;
-    swx[p] = ((dx / d) * cruise - vx[p]) * 0.08;
-    swy[p] = ((dy / d) * cruise - vy[p]) * 0.08;
-    let best = see2;
-    const cx = Math.min(cols - 1, Math.max(0, (px[p] / range) | 0));
-    const cy = Math.min(rows - 1, Math.max(0, (py[p] / range) | 0));
-    for (let yy = Math.max(0, cy - reach); yy <= Math.min(rows - 1, cy + reach); yy++) {
-      for (let xx = Math.max(0, cx - reach); xx <= Math.min(cols - 1, cx + reach); xx++) {
-        for (let j = sHead[yy * cols + xx]; j >= 0; j = sNext[j]) {
-          if (j < pred) continue;
-          const ex = px[j] - px[p];
-          const ey = py[j] - py[p];
-          const e2 = ex * ex + ey * ey;
-          if (e2 >= see2 || e2 < 0.01) continue;
-          if (e2 < best) (best = e2), (predNear[p] = j);
-          const e = Math.sqrt(e2);
-          const f = ((1 - e / see) ** 2 * 0.45 * boom) / e;
-          swx[j] += ex * f;
-          swy[j] += ey * f;
-        }
-      }
-    }
-  }
 }
 
 function drawPredators() {
@@ -15069,7 +14800,11 @@ function lensFrame(now: number) {
   g.globalCompositeOperation = 'source-over';
 }
 
+// The picture draws its random picks from a sequence of its own (rng.ts aside).
 function draw() {
+  aside(drawFrame);
+}
+function drawFrame() {
   const [r, g, b] = bgNow();
   if (palMix && !seeThrough) document.body.style.background = `rgb(${r} ${g} ${b})`;
   const light = r * 0.3 + g * 0.59 + b * 0.11 > 140;
@@ -15623,11 +15358,11 @@ function densityTick(now: number) {
     return;
   }
   if (settings.densityMode === 'pop') {
-    if (want < n) n = want;
+    if (want < n) setN(want);
     else ensureCount(want);
   } else {
     const step = Math.max(4, Math.round(Math.abs(want - n) * 0.06));
-    if (want < n) n = Math.max(want, n - step);
+    if (want < n) setN(Math.max(want, n - step));
     else ensureCount(Math.min(want, n + step));
   }
   if (settings.shape !== 'none') densityFit = now + 250;
@@ -19596,7 +19331,7 @@ function tlTransition(how: TlHow, go: (morph: number) => void) {
       return go(Math.min(2.5, bar));
     case 'grow':
       growFx = { from: 12, start: now, dur: Math.min(8, Math.max(3, bar * 2)) * 1000 };
-      n = Math.min(n, 12);
+      setN(Math.min(n, 12));
       return go(Math.min(1.5, bar / 2));
     case 'fade': {
       const d = Math.min(2.4, Math.max(0.8, bar / 2));
@@ -29131,8 +28866,9 @@ function takeRestart() {
   reseed(settings.seed);
   gpuSim.restartCounters();
   simSync();
-  t = 0;
+  setT(0);
   shapeT = 0;
+  resetHunters();
   attractorFlow(-attractorShift());
   renewAcc = 0;
   waves.length = 0;

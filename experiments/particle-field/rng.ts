@@ -56,4 +56,32 @@ export const seedOf = () => seedNow;
 /** A fresh seed to show and type (five digits). */
 export const freshSeed = () => 1 + Math.floor(Math.random() * 99998);
 
+// A second sequence for the picture: what drawing picks at random (a glyph
+// that flickers, a sparkle) comes from here, so however many frames are
+// drawn between steps, the simulation's own sequence stays the same.
+const look = [0x9e3779b9, 0x243f6a88, 0xb7e15162, 1];
+let lookDepth = 0;
+/** Run fn with random() drawing from the picture's sequence. */
+export function aside<T>(fn: () => T): T {
+  if (lookDepth++) {
+    try {
+      return fn();
+    } finally {
+      lookDepth--;
+    }
+  }
+  const was = [a, b, c, d, draws];
+  [a, b, c, d] = look;
+  try {
+    return fn();
+  } finally {
+    look[0] = a;
+    look[1] = b;
+    look[2] = c;
+    look[3] = d;
+    [a, b, c, d, draws] = was;
+    lookDepth--;
+  }
+}
+
 reseed(freshSeed());
