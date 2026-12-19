@@ -27,6 +27,11 @@ const CELLS: Partial<Record<FieldStyle, number>> = { liquid: 130000, contours: 1
 // Glowing looks add light on a dark background.
 const ADDS = new Set<FieldStyle>(['aurora', 'slime', 'flames', 'rivals', 'mycelium', 'ants']);
 /** Styles whose particles steer by what the field holds (FieldRender.steer). */
+/** Reaction-diffusion's patterns: feed and kill (Gray-Scott), from Pearson's map of the space. */
+export const RD_PATTERNS: Record<string, [number, number]> = {
+  coral: [0.0545, 0.062], spots: [0.035, 0.065], stripes: [0.037, 0.06], maze: [0.029, 0.057],
+  worms: [0.078, 0.061], bubbles: [0.039, 0.058], mitosis: [0.0367, 0.0649], waves: [0.014, 0.045],
+};
 export const STEER_STYLES = new Set<string>(['slime', 'rivals', 'mycelium', 'ants', 'termites']);
 // A cheap smooth noise, -1..1.
 const wob = (x: number, y: number, t: number) => (Math.sin(x * 0.21 + t * 1.3 + Math.sin(y * 0.13 - t * 0.7) * 2) + Math.sin(y * 0.17 - t * 1.1 + Math.sin(x * 0.09 + t * 0.5) * 2)) * 0.5;
@@ -480,6 +485,11 @@ export class FieldRender {
    * right, and turns toward the strongest, so they gather into veins. Keeps
    * them moving, too (a mould never stops).
    */
+  /** Slime mould and rival slimes: how far to each side they smell (rad), how far ahead (px), how hard they turn. */
+  slimeLook = { sa: 0.6, sd: 11, turn: 0.35 };
+  /** Reaction-diffusion: feed and kill (RD_PATTERNS), and how many steps a frame against the usual. */
+  rdLook = { f: 0.0545, k: 0.062, speed: 1 };
+
   steer(px: Float32Array, py: Float32Array, vx: Float32Array, vy: Float32Array, n: number, dt: number) {
     if (this.mem.length < n) {
       const m = new Uint8Array(n + 256);
@@ -495,9 +505,8 @@ export class FieldRender {
     if (!T || !T.length) return;
     const { c, gw, gh } = this;
     const at = (x: number, y: number) => sample(T, gw, gh, x / c - 0.5, y / c - 0.5);
-    const SA = 0.6;
-    const SD = 11;
-    const turn = Math.min(1, dt * 60) * 0.35;
+    const { sa: SA, sd: SD } = this.slimeLook;
+    const turn = Math.min(1, dt * 60) * this.slimeLook.turn;
     for (let i = 0; i < n; i++) {
       let u = vx[i];
       let v = vy[i];
@@ -529,9 +538,8 @@ export class FieldRender {
     const [A, B, C] = this.rd;
     if (!A || !A.length) return;
     const { c, gw, gh } = this;
-    const SA = 0.6;
-    const SD = 11;
-    const turn = Math.min(1, dt * 60) * 0.35;
+    const { sa: SA, sd: SD } = this.slimeLook;
+    const turn = Math.min(1, dt * 60) * this.slimeLook.turn;
     const L = [A, B, C];
     for (let i = 0; i < n; i++) {
       const own = L[i % 3];
@@ -1533,7 +1541,7 @@ export class FieldRender {
       } else if (st === 'turing') {
         if (once('tu')) S.fill('tuRD', [1, 0, 0, 0]);
         const b = blurred(Math.max(4, s * 3), 1);
-        S.turing(b.t, { f: { uKeep: Math.pow(0.992, f), uNorm: b.n, uF: f, uSeed: random() * 1000 } }, Math.round(6 * Math.min(1.5, f)));
+        S.turing(b.t, { f: { uKeep: Math.pow(0.992, f), uNorm: b.n, uF: f, uSeed: random() * 1000 } }, Math.max(1, Math.round(6 * Math.min(1.5, f) * this.rdLook.speed)), [this.rdLook.f, this.rdLook.k]);
         pack = S.turingPack(this.mid01()).t;
         this.dye(4, 7, 1, 0.12, 0.05, 0, 0, light ? 0.75 : 0.65);
       } else if (st === 'lenia') {
@@ -2394,8 +2402,8 @@ export class FieldRender {
     }
     // Coral: feed 0.055, kill 0.062. Kill rises where nothing lives, so the
     // pattern dies back there.
-    const F = 0.0545;
-    const steps = Math.round(6 * Math.min(1.5, f));
+    const F = this.rdLook.f;
+    const steps = Math.max(1, Math.round(6 * Math.min(1.5, f) * this.rdLook.speed));
     for (let k = 0; k < steps; k++) {
       for (let y = 1; y < gh - 1; y++) {
         for (let x = 1; x < gw - 1; x++) {
@@ -2405,7 +2413,7 @@ export class FieldRender {
           const lu = (U[i - 1] + U[i + 1] + U[i - gw] + U[i + gw]) * 0.2 + (U[i - gw - 1] + U[i - gw + 1] + U[i + gw - 1] + U[i + gw + 1]) * 0.05 - u;
           const lv = (V[i - 1] + V[i + 1] + V[i - gw] + V[i + gw]) * 0.2 + (V[i - gw - 1] + V[i - gw + 1] + V[i + gw - 1] + V[i + gw + 1]) * 0.05 - v;
           const life = L[i];
-          const K = 0.062 + 0.012 * clamp01(1 - life * 3);
+          const K = this.rdLook.k + 0.012 * clamp01(1 - life * 3);
           const uvv = u * v * v;
           U2[i] = u + (lu - uvv + F * (1 - u));
           V2[i] = v + (0.5 * lv + uvv - (K + F) * v);

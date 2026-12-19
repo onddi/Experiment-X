@@ -220,7 +220,7 @@ export type ResColour = {
   spec?: { n: number; ring: boolean; centre: boolean; lv: Float32Array } | null;
   face?: { grp: Int8Array; ver: number; faces: number; groups: number } | null;
 };
-export type ResSteer = { mode: number; trail: Float32Array | null; tex?: WebGLTexture | null; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
+export type ResSteer = { /** Slime and rivals: look-ahead angle (rad), reach (px) and turn (per frame, rad). */ look?: [number, number, number]; mode: number; trail: Float32Array | null; tex?: WebGLTexture | null; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
 /** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
 export type SimWrite = '' | 'gone' | 'gl' | 'tone' | 'move';
 /** Something that happened to a particle (see ResStep.evOn). */
@@ -998,6 +998,7 @@ uniform sampler2D uS, uC, uG, uM, uT;
 uniform int uSide, uN, uMode, uFF, uEvery, uFoodN, uBeat;
 uniform uint uFrame;
 uniform float uTc, uTurn, uDtS, uPull, uToward, uReach;
+uniform vec3 uLook;
 uniform ivec2 uTn;
 uniform vec2 uNest;
 uniform vec2 uFood[8];
@@ -1039,14 +1040,14 @@ void main(){
   float a = sp > 1e-4 ? atan(v.y, v.x) : rnd(st) * 6.28318531;
   if (uMode <= 2) {
     // Slime (and rivals, by species): turn toward the strongest smell ahead.
-    const float SA = .6, SD = 11.;
+    float SA = uLook.x, SD = uLook.y;
     float f = smell(i, p + vec2(cos(a), sin(a)) * SD);
     float l = smell(i, p + vec2(cos(a - SA), sin(a - SA)) * SD);
     float r = smell(i, p + vec2(cos(a + SA), sin(a + SA)) * SD);
     if (f >= l && f >= r) a += (rnd(st) - .5) * .1;
-    else if (l > r) a -= uTurn * .35;
-    else if (r > l) a += uTurn * .35;
-    else a += (rnd(st) - .5) * uTurn * .7;
+    else if (l > r) a -= uTurn * uLook.z;
+    else if (r > l) a += uTurn * uLook.z;
+    else a += (rnd(st) - .5) * uTurn * uLook.z * 2.;
     sp = max(sp, .9);
   } else if (uMode == 3) {
     // Mycelium: only every uEvery-th grows (a tip).
@@ -2935,6 +2936,8 @@ export class GpuSim {
       gl.uniform1f(U('uTc'), W.c);
       gl.uniform2i(U('uTn'), W.gw, W.gh);
       gl.uniform1f(U('uTurn'), Math.min(1, W.dt * 60));
+      const lk = W.look ?? [0.6, 11, 0.35];
+      gl.uniform3f(U('uLook'), lk[0], lk[1], lk[2]);
       gl.uniform1i(U('uEvery'), Math.max(1, W.every));
       gl.uniform2f(U('uNest'), W.nest[0], W.nest[1]);
       const fn = Math.min(8, W.food.length >> 1);

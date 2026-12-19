@@ -29,7 +29,7 @@ import { GENRE_FEEL } from './beatlearn.ts';
 import { GROOVE_CREDIT, closestGroove, dressFor, grooveById, grooveStyles, grooves, groovesNow, type Groove } from './grooves.ts';
 import type { SoundStudio, StudioMode, StudioTab } from './soundview.ts';
 import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLES, cycleLabel, MOVES, MOVE_GROUPS, moveAnims, snapAnims, type MoveGroup, type AnimMap, type Anim, type Wave as AWave, type Ease } from './animate.ts';
-import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
+import { FieldRender, FIELD_STYLES, STEER_STYLES, RD_PATTERNS, SandLayer } from './fieldstyles.ts';
 import { FACE_TRIS, FACE_UV } from './facemesh.ts';
 import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
 import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
@@ -2389,6 +2389,15 @@ function pileBuild(floorY: number, bowlD: number) {
 // life make children, children that are done free their slots, and brushes
 // make sounds. The particle's own place comes with the event.
 // The steering looks on the GPU: the trail they smell, from the look's grid.
+// Slime mould's look-ahead, from its sliders (fieldstyles.ts look, STEER_FS uLook).
+function slimeLook() {
+  const S = settings;
+  const L = fieldR.slimeLook;
+  L.sa = (S.slimeAngle * Math.PI) / 180;
+  L.sd = S.slimeReach;
+  L.turn = S.slimeTurn;
+  return [L.sa, L.sd, L.turn] as [number, number, number];
+}
 function resSteer(dt: number): ResSteer | null {
   const S = settings;
   if (!STEER_STYLES.has(S.render) || !resLook()) return null;
@@ -2398,7 +2407,7 @@ function resSteer(dt: number): ResSteer | null {
     const wl = wellList();
     if (wl.length) T.food = wl.flatMap((q) => [q.x * w, q.y * h]);
   }
-  return { ...T, dt: Math.min(0.1, dt / 60), every: Math.max(1, Math.round(n / 140)) };
+  return { ...T, look: slimeLook(), dt: Math.min(0.1, dt / 60), every: Math.max(1, Math.round(n / 140)) };
 }
 function resEvents() {
   const S = settings;
@@ -13387,6 +13396,8 @@ function drawSubstance(style: string, s: number, light: boolean) {
       fieldR.look = { mat: on ? Math.max(0, MATERIALS.indexOf(settings.partMaterial)) : 0, relief: settings.lightRelief, rim: on ? settings.rimAmt : 0, rimC: LIGHT_TINTS[settings.rimTint] ?? LIGHT_TINTS.cool, ao: on ? settings.aoAmt : 0, sky: sp.sky === 1 ? 1 : 0, skyA: sp.skyA, skyB: sp.skyB };
     }
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
+    const rdp = RD_PATTERNS[settings.rdPattern] ?? RD_PATTERNS.coral;
+    Object.assign(fieldR.rdLook, { f: rdp[0], k: rdp[1], speed: settings.rdSpeed });
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
     if (gpuSim.resident && glr && (resLook() || RES_SAMPLE.has(style))) {
       resSplat();
@@ -13401,6 +13412,7 @@ function drawSubstance(style: string, s: number, light: boolean) {
     // Resident: the GPU steers them (resSteer), from this grid.
     if (STEER_STYLES.has(style) && !gpuSim.resident) {
       if (style === 'ants') fieldR.targets = wellList().map((q): [number, number] => [q.x * w, q.y * h]);
+      slimeLook();
       fieldR.steer(px, py, vx, vy, n, dt);
     }
   }
@@ -17274,9 +17286,14 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Hold 1–8 and scroll, swipe or move the mouse to turn knob A–H. Tap the key alone to open its slider.', show: () => settings.numberKeys === 'knobs' },
 
   { kind: 'section', id: 'look', label: 'Style', tab: 'look',
-    lock: ['render', 'mixStyles', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphMix', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+    lock: ['render', 'mixStyles', 'slimeAngle', 'slimeReach', 'slimeTurn', 'rdPattern', 'rdSpeed', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphMix', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
     summary: () => `${label(RENDERS, settings.render)}, ${settings.count.toLocaleString()}` },
   { kind: 'select', key: 'render', label: 'Style', options: RENDERS },
+  { kind: 'range', key: 'slimeAngle', label: 'Looks aside', min: 5, max: 90, step: 1, format: (v) => `${v}°`, show: () => settings.render === 'slime' || settings.render === 'rivals' },
+  { kind: 'range', key: 'slimeReach', label: 'Looks ahead', min: 3, max: 40, step: 1, format: (v) => `${v} px`, show: () => settings.render === 'slime' || settings.render === 'rivals' },
+  { kind: 'range', key: 'slimeTurn', label: 'Turns', min: 0.05, max: 1, step: 0.05, format: pct, show: () => settings.render === 'slime' || settings.render === 'rivals' },
+  { kind: 'select', key: 'rdPattern', label: 'Pattern', options: [['coral', 'Coral'], ['spots', 'Spots'], ['stripes', 'Stripes'], ['maze', 'Maze'], ['worms', 'Worms'], ['bubbles', 'Bubbles'], ['mitosis', 'Dividing cells'], ['waves', 'Waves']], show: () => settings.render === 'turing' },
+  { kind: 'range', key: 'rdSpeed', label: 'Grows', min: 0.25, max: 3, step: 0.05, format: (v) => `${+v.toFixed(2)}×`, show: () => settings.render === 'turing' },
   { kind: 'multi', key: 'mixStyles', label: 'Mix of', options: MIXABLE, show: () => settings.render === 'mixed' },
   { kind: 'range', key: 'count', label: 'Count', min: 1, max: MAX_COUNT, step: 1 },
   { kind: 'range', key: 'fieldSoft', label: 'Softness', min: 0, max: 1, step: 0.01, format: pct, show: () => SUBSTANCES.has(settings.render) && settings.render !== 'sand' },
