@@ -203,6 +203,8 @@ export type ResParam = {
   model?: boolean;
   /** A fractal curve zooming into itself (fractals.ts fractalZoomSpec), or the Julia set (mode 4, c). */
   frac?: { mode: number; p: [number, number]; k: number; turn: number; L: number; zoom: number; c: [number, number] } | null;
+  /** A strange attractor (attractors.ts): how far along its loop (pathSet) everyone has travelled; P is (u, width off the line). */
+  path?: number;
 };
 /**
  * Colours worked out here from data the CPU sends only when it changes
@@ -1164,6 +1166,10 @@ uniform int uFrac;
 uniform vec4 uFz;
 uniform float uFL, uZoom;
 uniform sampler2D uJ;
+// A strange attractor's loop (uPathN points, x y z), travelled uPathT of the way.
+uniform sampler2D uPath;
+uniform int uPathN;
+uniform float uPathT;
 const float TAU = 6.28318531;
 bool inFrac(vec2 p){
   if (uFrac == 2) return abs(p.x) <= .9201 && abs(p.y) <= .9201;
@@ -1220,6 +1226,13 @@ vec3 home(int i, vec4 P, vec4 Q, out vec2 lit){
     if (uSpin != 0.) { float c = cos(uSpin), s = sin(uSpin); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c); }
     q *= uR;
   } else if (uKind == 2) {
+    if (uPathN > 0) {
+      vec3 jt = P.yzw;
+      float f = fract(P.x + uPathT) * float(uPathN);
+      int a = int(f) % uPathN, b = (a + 1) % uPathN;
+      P.xyz = mix(texelFetch(uPath, ivec2(a, 0), 0).xyz, texelFetch(uPath, ivec2(b, 0), 0).xyz, fract(f)) + jt;
+      Q = vec4(0.);
+    }
     float cy = cos(uYaw), sy = sin(uYaw), cp = cos(uPitch), sp = sin(uPitch);
     float x1 = P.x * cy + P.z * sy, z1 = -P.x * sy + P.z * cy;
     float y2 = P.y * cp - z1 * sp, z2 = P.y * sp + z1 * cp;
@@ -3065,6 +3078,14 @@ export class GpuSim {
     gl.uniform1i(U('uP'), 1);
     gl.uniform1i(U('uQ'), 2);
     gl.uniform1i(U('uF'), 3);
+    const path = H.kind === 2 && H.path !== undefined && H.path >= 0 && this.pathT ? this.pathT : null;
+    gl.uniform1i(U('uPathN'), path ? this.pathN : 0);
+    if (path) {
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D, path);
+      gl.uniform1i(U('uPath'), 8);
+      gl.uniform1f(U('uPathT'), H.path!);
+    }
     const md = H.model && this.mdl ? this.mdl : null;
     gl.uniform1i(U('uModel'), md ? 1 : 0);
     if (md) {
@@ -3125,6 +3146,29 @@ export class GpuSim {
     this.litOn = H.kind === 2 && (H.light > 0 || H.facing);
   }
   private hASide = 0;
+  // A strange attractor's loop (pathSet), one row of points.
+  private pathT: WebGLTexture | null = null;
+  private pathN = 0;
+  private pathFor: Float32Array | null = null;
+  /** The loop the homes travel along (x, y, z, 0 per point), sent when it changes. */
+  pathSet(P: Float32Array, N: number) {
+    if (!this.gl || this.pathFor === P) return;
+    const gl = this.gl;
+    const done = this.state();
+    if (!this.pathT || this.pathN !== N) {
+      if (this.pathT) gl.deleteTexture(this.pathT);
+      this.pathT = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, this.pathT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, N, 1);
+      this.pathN = N;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.pathT);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, 1, gl.RGBA, gl.FLOAT, P);
+    this.pathFor = P;
+    done();
+  }
   // The Julia set's points, ping-ponged (juliaSet, juliaStep).
   private jT: WebGLTexture[] | null = null;
   private jF: WebGLFramebuffer[] = [];

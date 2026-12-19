@@ -1,5 +1,6 @@
 import { random, reseed, freshSeed } from './rng.ts';
 import { Take } from './take.ts';
+import { isAttractor, attractorPath, attractorJitter, attractorFlow, attractorShift, PATH_N } from './attractors.ts';
 import { FieldGL } from './fieldgl.ts';
 import { TOP_LAYER, LAYER_ROLE, FEED } from './layerboot.ts';
 import { mountFeed } from './feed.ts';
@@ -2489,6 +2490,8 @@ function step(dt: number) {
   recordHistory();
   t += dt / 60;
   shapeT += (dt / 60) * macro.spin;
+  // Strange attractors: everyone travels on along the loop.
+  if (settings.shape === 'solid' && isAttractor(settings.shapeSolid)) attractorFlow((dt / 60) * settings.attrFlow * 0.012 * macro.speed);
   const { radius, force, pointerMode } = settings;
   // Macros move these relative to the scene.
   const friction = Math.min(0.5, settings.friction * macro.friction);
@@ -10114,6 +10117,13 @@ function paramSend(ps: NonNullable<typeof paramShape>, t: number, R: number) {
       P[q] = Math.min(G.count - 1, Math.floor(ps.u[i] * G.count));
       P[q + 1] = P[q + 2] = P[q + 3] = 0;
     }
+  } else if (ps.kind === 'solid' && isAttractor(S.shapeSolid)) {
+    // A strange attractor: where along the loop, and the width off the line.
+    gpuSim.pathSet(attractorPath(S.shapeSolid), PATH_N);
+    for (let i = 0, q = 0; i < n; i++, q += 4) {
+      P[q] = ps.u[i];
+      [P[q + 1], P[q + 2], P[q + 3]] = attractorJitter(ps.v[i]);
+    }
   } else if (ps.kind === 'solid') {
     const nrm = lightOn || facingOn;
     if (nrm) {
@@ -10194,6 +10204,7 @@ function paramGpu(ps: NonNullable<typeof paramShape>, t: number, R: number, glid
     glide,
     split,
     model: kind === 2 && !!modelG(),
+    path: kind === 2 && isAttractor(S.shapeSolid) ? attractorShift() : -1,
     frac: kind === 1 && isFractalGeo(S.shapeGeo) ? { ...fractalZoomSpec(S.shapeGeo), zoom: fracZoomZ, c: juliaNow } : null,
     spec: kind >= 3 ? { n: specN(), lay, peaks: !!S.specPeaks, cap: SPEC_CAP, gap: S.specGap, w, spin: shapeT * S.shapeSpin * 0.4, lv: spec, peak: specPeak } : undefined,
   };
@@ -17497,7 +17508,7 @@ const CONTROLS: Control[] = [
   // Music moving the light lives in the Reactions list; this says where, and what's on.
   { kind: 'note', text: 'Music can move the light too: Burn on the kick, Shine with the bass and Light follows the melody, in the Reactions list (Music or Sound › Reactions).', show: () => gpuFx.ok },
 
-  { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'fracDepth', 'fracZoom', 'fracSplit', 'juliaShape', 'juliaBass', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
+  { kind: 'section', about: 'Particles form a word, an image or a pattern.', id: 'shape', label: 'Shape', tab: 'shape', lock: ['shape', 'shapeText', 'shapeFont', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'patForm', 'patVary', 'patSeed', 'shapeSolid', 'attrFlow', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'specLayout', 'specBands', 'specGap', 'specRise', 'specFall', 'specGain', 'specPeaks', 'shapeSeq', 'shapeSeqEvery', 'shapeSeqSec', 'shapeSpin', 'fracDepth', 'fracZoom', 'fracSplit', 'juliaShape', 'juliaBass', 'imageMode', 'shapeTilt', 'shapeFacing', 'solidLight', 'shapeDrag'],
     power: { on: hasShape, off: { shape: 'none' }, start: { shape: 'text' } },
     summary: () => (settings.shape === 'none' ? 'off' : settings.shape === 'text' ? `“${settings.shapeText}”` : settings.shape === 'icon' ? label(ICON_SHAPES, settings.shapeIcon) : settings.shape === 'geo' ? label(GEO_SHAPES, settings.shapeGeo) : settings.shape === 'solid' ? label(SOLID_SHAPES, settings.shapeSolid) : settings.shape === 'pattern' ? label(PATTERNS, settings.shapePattern) : settings.shape === 'live' ? label(LIVE_SHAPES, settings.shapeLive) : label(SHAPES, settings.shape)) },
   { kind: 'select', key: 'shape', label: 'Particles form', options: SHAPES },
@@ -17519,6 +17530,7 @@ const CONTROLS: Control[] = [
   ...FILL_PATTERNS.map(([p]): Control => ({ kind: 'range', key: 'patVary', label: PATTERN_VARY[p], min: 0, max: 1, step: 0.02, format: pct, show: () => settings.shape === 'pattern' && settings.shapePattern === p })),
   { kind: 'buttons', buttons: [['New seed', () => set('patSeed', settings.patSeed + 1)]], show: () => settings.shape === 'pattern' && isFillPattern(settings.shapePattern) },
   { kind: 'select', key: 'shapeSolid', label: 'Solid', options: SOLID_SHAPES, show: () => settings.shape === 'solid' },
+  { kind: 'range', key: 'attrFlow', label: 'Flow along', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'still' : pct(v)), show: () => settings.shape === 'solid' && isAttractor(settings.shapeSolid) },
   { kind: 'buttons', buttons: [['Load a 3D model…', () => modelInput.click()]], show: () => settings.shape === 'solid' && settings.shapeSolid === 'model' },
   // The model's own moves by name (a list, since each model has its own).
   { kind: 'select', key: 'modelClip', label: 'Animation', get options(): [string, string][] { return [['0', 'Still'], ...shownClips().map((c, i): [string, string] => [String(i + 1), clipLabel(c.name, shownClips().length)])]; }, show: () => shownClips().length > 0 },
@@ -29004,6 +29016,7 @@ function takeRestart() {
   simSync();
   t = 0;
   shapeT = 0;
+  attractorFlow(-attractorShift());
   renewAcc = 0;
   waves.length = 0;
   fluid.reset();

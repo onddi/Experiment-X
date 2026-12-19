@@ -1,4 +1,5 @@
 import { rocketPoints, type ModelAnim } from './media.ts';
+import { ATTRACTOR_SOLIDS, isAttractor, attractorPoint } from './attractors.ts';
 import { FRACTAL_GEOS, FRACTAL_ICONS, isFractalGeo, fractalPoint, drawFractalIcon } from './fractals.ts';
 // Ready-made shapes for the particles: icons drawn on a canvas (then traced
 // like text), and curves and 3D solids worked out as points, so they can
@@ -597,6 +598,7 @@ export const SOLID_SHAPES: [string, string][] = [
   ['fox', 'Running fox (animated)'], ['walker', 'Walking figure (animated)'], ['horse', 'Galloping horse (animated)'],
   ['flamingo', 'Flamingo (animated)'], ['parrot', 'Parrot (animated)'], ['stork', 'Stork (animated)'],
   ['robot', 'Dancing robot (animated)'], ['cat', 'Cat (animated)'], ['owl', 'Owl (animated)'],
+  ...ATTRACTOR_SOLIDS,
   ['model', 'Your 3D model (OBJ, STL, glTF)'],
 ];
 // 3D models: surface points (x, y, z) per solid. "model" is yours (a rocket
@@ -698,6 +700,7 @@ const CRYSTALS: [V3, number, number][] = [
 /** A point on a 3D solid about 1 across, from two random numbers. */
 export function solidPoint(type: string, u: number, v: number): [number, number, number] {
   const TAU = Math.PI * 2;
+  if (isAttractor(type)) return attractorPoint(type, u, v);
   switch (type) {
     case 'fox':
     case 'walker':
