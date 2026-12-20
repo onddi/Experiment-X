@@ -4635,6 +4635,8 @@ const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['l
 const YOU_PART_STYLES: [string, string][] = [['same', 'Same as style'], ...YOU_STYLES];
 // The body can also be just its outline, so the face and head stand out.
 const YOU_BODY_STYLES: [string, string][] = [['same', 'Same as style'], ['outline', 'Outline'], ...YOU_STYLES];
+const faceFmt = (v: number) => (Math.abs(v) < 0.001 ? 'yours' : `${v > 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)}%`);
+const FACE_SHAPE_ON = () => youOn() && !avatarOn() && (youLayer('face') || youLayer('head'));
 const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Bubble'], ['egg', 'Hatching egg'], ['block', 'Cube'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice'], ['halo', 'Halo'], ['laurel', 'Laurel wreath'], ['circlet', 'Circlet'], ['veil', 'Veil'], ['visor', 'Visor'], ['plumes', 'Feather plumes'], ['shards', 'Floating shards'], ['ribbon', 'Ribbon'], ['stars', 'Constellation'], ['petals', 'Petals'], ['smoke', 'Smoke ring'], ['atom', 'Atom'], ['helm', 'Horned helm'], ['flowers', 'Flower crown'], ['phones', 'Headphones'], ['thornhalo', 'Thorn halo'], ['jelly', 'Jellyfish'], ['cloud', 'Rain cloud'], ['saturn', 'Saturn rings'], ['cranes', 'Paper cranes'], ['gears', 'Clockwork'], ['candles', 'Candle crown'], ['fireflies', 'Fireflies'], ['word', 'Orbiting word'], ['perk', 'Perky ears'], ['sun', 'Sunburst'], ['antennae', 'Antennae'], ['hair', 'Long hair'], ['mohawk', 'Mohawk'], ['braids', 'Topknot and braids'], ['beard', 'Beard'], ['collar', 'High collar'], ['scarf', 'Scarf'], ['ruff', 'Ruff'], ['pauldrons', 'Pauldrons'], ['mantle', 'Mantle'], ['wings', 'Small wings'], ['hood', 'Hood'], ['wizard', 'Wizard hat'], ['tophat', 'Top hat'], ['turban', 'Turban'], ['beanie', 'Beanie'], ['catears', 'Cat ears'], ['tv', 'TV head'], ['lantern', 'Lantern'], ['fishbowl', 'Fishbowl'], ['snowglobe', 'Snow globe'], ['pumpkin', 'Pumpkin'], ['disco', 'Disco ball'], ['lowpoly', 'Low poly'], ['voxel', 'Voxels'], ['paper', 'Folded paper'], ['balloon', 'Balloon twist'], ['knit', 'Knitted'], ['mushroom', 'Mushroom cap'], ['coral', 'Coral'], ['ivy', 'Ivy'], ['nest', "Bird's nest"], ['bonsai', 'Bonsai'], ['tentacles', 'Tentacles'], ['unicorn', 'Unicorn horn'], ['frills', 'Dragon frills'], ['crest', 'Feather crest'], ['flame', 'Flame crown'], ['waterhalo', 'Water halo'], ['storm', 'Storm cloud'], ['icespikes', 'Ice spikes'], ['eclipse', 'Eclipse'], ['blackhole', 'Black hole'], ['planets', 'Planets'], ['brain', 'Glowing brain'], ['cage', 'Wire cage']];
 const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as style'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
 // Avatars: CC0 characters from the 100Avatars set (opensourceavatars.com),
@@ -7625,6 +7627,9 @@ const FACE_LIPS = [
   [291, 375, 321, 405, 314, 17, 84, 181, 91, 146, 61, 78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308],
 ];
 let headPts: Float32Array[] = [];
+// The tracked points, eased, before Face shape bends them (headPts is after).
+let headRaw: Float32Array[] = [];
+let faceShapeSig = '';
 // Each face's expression scores (MediaPipe blendshapes, 0..1), for the Cartoon style.
 let headBlend: Record<string, number>[] = [];
 let headFrame = 0;
@@ -7632,7 +7637,7 @@ let headAt = 0;
 function headTick(now: number) {
   const faces = cam.faces;
   if (!faces.length || !cam.ready) {
-    if (headPts.length) (headPts = []), headFrame++;
+    if (headPts.length) (headPts = []), (headRaw = []), headFrame++;
     return;
   }
   // The distance grid rebuilds with each move: at most 60 times a second.
@@ -7650,7 +7655,7 @@ function headTick(now: number) {
   faces.forEach((f, slot) => {
     const N = f.x.length;
     if (N <= 454) return;
-    const prev = headPts[slot];
+    const prev = headRaw[slot];
     const fresh = !(prev && prev.length === N * 2 + 2 && same);
     const out = fresh ? new Float32Array(N * 2 + 2) : prev;
     // The face's centre (nose bridge, 168), eased; stored after the landmarks.
@@ -7671,8 +7676,61 @@ function headTick(now: number) {
     next.push(out);
   });
   headBlend = faces.map((f) => f.blend);
-  if (next.length !== headPts.length || moved > 0.75) headFrame++;
-  headPts = next;
+  const S = settings;
+  const sig = [S.faceWide, S.faceJaw, S.faceChin, S.faceNose, S.faceEyes, S.faceMouth, S.faceExag].join(',');
+  if (next.length !== headPts.length || moved > 0.75 || sig !== faceShapeSig) headFrame++;
+  faceShapeSig = sig;
+  headRaw = next;
+  headPts = sig === '0,0,0,0,0,0,0' ? next : next.map(shapeFace);
+}
+// Face shape: the tracked face bent in its own frame (x across, y up, in face
+// lengths from its centre), each part by how near a point is to it. The
+// styles, masks and head shapes are all drawn from these points.
+function shapeFace(p: Float32Array): Float32Array {
+  const S = settings;
+  const ex = S.faceExag;
+  // Exaggerate: bigger eyes, longer nose and chin, a wider mouth, a narrower jaw.
+  const wide = S.faceWide, jaw = S.faceJaw - 0.5 * ex, chin = S.faceChin + 0.7 * ex, nose = S.faceNose + 0.9 * ex, eyes = S.faceEyes + 1 * ex, mouth = S.faceMouth + 0.7 * ex;
+  const o = new Float32Array(p);
+  const tx = p[20], ty = p[21], bx = p[304], by = p[305];
+  const len = Math.hypot(tx - bx, ty - by) || 1;
+  const ux = (tx - bx) / len, uy = (ty - by) / len, rx = -uy, ry = ux;
+  const cx = (tx + bx) / 2, cy = (ty + by) / 2;
+  const loc = (q: number): [number, number] => {
+    const dx = p[q * 2] - cx, dy = p[q * 2 + 1] - cy;
+    return [(dx * rx + dy * ry) / len, (dx * ux + dy * uy) / len];
+  };
+  const mid = (a: number, b: number): [number, number] => {
+    const [ax, ay] = loc(a), [bx2, by2] = loc(b);
+    return [(ax + bx2) / 2, (ay + by2) / 2];
+  };
+  const eyeL = mid(33, 133), eyeR = mid(362, 263), noseTop = loc(168), noseTip = loc(1), mouthC = mid(13, 14);
+  const near = (x: number, y: number, c: [number, number], r: number) => Math.exp(-((x - c[0]) ** 2 + (y - c[1]) ** 2) / (r * r));
+  const N = (p.length - 2) / 2;
+  for (let q = 0; q < N; q++) {
+    let [x, y] = loc(q);
+    const x0 = x, y0 = y;
+    // Width: the whole face; jaw: the lower half, more toward the chin.
+    x *= 1 + 0.22 * wide;
+    if (y0 < 0.05) x *= 1 + 0.3 * jaw * Math.min(1, (0.05 - y0) / 0.4);
+    // Chin: the lowest points move down (or up), the jaw following.
+    if (y0 < -0.15) y -= 0.26 * chin * Math.min(1, (-0.15 - y0) / 0.35);
+    // Eyes: grown about each eye's centre.
+    for (const e of [eyeL, eyeR]) {
+      const w = near(x0, y0, e, 0.12) * 0.8 * eyes;
+      x += (x0 - e[0]) * w;
+      y += (y0 - e[1]) * w;
+    }
+    // Nose: stretched down from the bridge, so the tip goes lower.
+    const wn = near(x0, y0, [noseTip[0], (noseTop[1] + noseTip[1]) / 2], 0.16);
+    y += (y0 - noseTop[1]) * 0.8 * nose * wn;
+    x += (x0 - noseTip[0]) * 0.35 * nose * near(x0, y0, noseTip, 0.08);
+    // Mouth: wider (or narrower) about its centre.
+    x += (x0 - mouthC[0]) * 0.8 * mouth * near(x0, y0, mouthC, 0.15);
+    o[q * 2] = cx + (rx * x + ux * y) * len;
+    o[q * 2 + 1] = cy + (ry * x + uy * y) * len;
+  }
+  return o;
 }
 // Parts of a mask that stand out from the face: a lion's mane, a bull's horns
 // and nose ring, an eagle's beak, a god's laurel wreath. Anchored to the
@@ -17600,7 +17658,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'camRate'],
+  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'camRate'],
     power: { on: youOn, off: { character: false }, start: { character: true } },
     summary: () => (!youOn() ? 'off' : avatarOn() ? label(AVATAR_OPTS, settings.obsYouAvatar) : label(YOU_STYLES, settings.obsYouStyle)) },
   { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
@@ -17616,6 +17674,13 @@ const CONTROLS: Control[] = [
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
+  { kind: 'range', key: 'faceWide', label: 'Face width', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceJaw', label: 'Jaw', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceChin', label: 'Chin', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceNose', label: 'Nose', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceEyes', label: 'Eyes', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceMouth', label: 'Mouth', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceExag', label: 'Exaggerate', min: 0, max: 1, step: 0.05, format: pct, show: FACE_SHAPE_ON },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && settings.obsYouShow !== 'body' },
   { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && (settings.obsYouShow !== 'body' || bodyFaceOn()) },
   { kind: 'range', key: 'camRate', label: 'Cut-out updates per second', min: 1, max: 15, step: 1, show: () => youOn() && settings.obsYouShow === 'body' },
@@ -20935,6 +21000,8 @@ const ESSENTIALS: Record<string, (keyof Settings)[]> = {
   plife: ['plife', 'plifeKinds', 'plifeReach'],
   water: ['water', 'waterSize', 'waterThick'],
   obstacles: ['obstacles', 'obsText', 'obsShow', 'obsForce'],
+  // Character: all but Face shape, which waits under Fine-tune.
+  character: ['obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouTint', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsText', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'camRate', 'obsColour', 'obsForce'],
   pointer: ['pointerMode', 'click', 'radius', 'playTwo', 'playPinch', 'tapTwice', 'twistTwo', 'holdTwo', 'swipeThree', 'swipeOne', 'tapThree', 'thumbWall'],
   drums: ['audioKick', 'audioPulse', 'audioSpeed'],
   mcolour: ['audioHue', 'audioHueAmt', 'audioBright'],
