@@ -7727,6 +7727,10 @@ function withFace(colour: string, base: 'body' | 'head') {
     headPts.forEach((p, k) => traceHead(g, p, 'head', headGrow(), undefined, k));
     paintHead(g);
   }
+  // Under a drawn head or face, your real head's outline (hair, headphones,
+  // a hood) goes: the body stops at your chin, so the head shape and face
+  // stand on their own instead of over the bumps of your silhouette.
+  if (base === 'body' && !obGridPass && (youLayer('head') || youLayer('face'))) bodyBelowChin(g);
   if (base === 'body') youHeadBehind(g, colour);
   if (base === 'head' || settings.obsBodyFace) {
     // The face a little inside its outline, so a rim stays round it.
@@ -7740,6 +7744,31 @@ function withFace(colour: string, base: 'body' | 'head') {
 }
 // A head shape (a crown, orbits…) with the whole body: what's behind your face,
 // drawn before it; drawHeadFront adds what passes in front.
+function bodyBelowChin(g: CanvasRenderingContext2D) {
+  g.save();
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = '#000';
+  for (const p of headPts) {
+    // Up the face (chin 152 to forehead 10), and across it.
+    const cx = p[152 * 2], cy = p[152 * 2 + 1];
+    let ux = p[10 * 2] - cx, uy = p[10 * 2 + 1] - cy;
+    const L = Math.hypot(ux, uy);
+    if (!(L > 1)) continue;
+    ux /= L;
+    uy /= L;
+    const rx = -uy, ry = ux;
+    // From just under the chin, as wide as the shoulders' inner edge, up past the top of the head.
+    const bx = cx - ux * L * 0.04, by = cy - uy * L * 0.04, half = L * 1.25, up = L * 3;
+    g.beginPath();
+    g.moveTo(bx + rx * half, by + ry * half);
+    g.lineTo(bx - rx * half, by - ry * half);
+    g.lineTo(bx - rx * half + ux * up, by - ry * half + uy * up);
+    g.lineTo(bx + rx * half + ux * up, by + ry * half + uy * up);
+    g.closePath();
+    g.fill();
+  }
+  g.restore();
+}
 function youHeadBehind(g: CanvasRenderingContext2D, colour: string) {
   head3dOn = false;
   if (headShape() === 'face') return;
