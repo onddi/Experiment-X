@@ -448,6 +448,7 @@ export interface Settings {
   wellRange: number;
   placeWell: PlaceWell;
   showWells: boolean;
+  character: boolean; // Character: you (camera) on the field, alongside any obstacles
   obstacles: 'none' | 'circles' | 'text' | 'wall' | 'ring' | 'icon' | 'fractal' | 'you' | 'body' | 'head' | 'figure'; // body, head and figure: older scenes, read as You
   obsYouShow: 'body' | 'head' | 'face' | 'avatar'; // You (camera): your whole body, your head, just your face's features, or an avatar
   obsYouAvatar: string; // You (camera), Avatar: a built-in avatar's id, or 'file' (one you loaded)
@@ -1244,6 +1245,7 @@ export const DEFAULTS: Settings = {
   wellRange: 200,
   placeWell: 'off',
   showWells: true,
+  character: false,
   obstacles: 'none',
   obsIcon: 'heart',
   obsFractal: 'f-sierpinski',
