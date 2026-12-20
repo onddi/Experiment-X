@@ -31,6 +31,7 @@ import { FACE_TRIS, FACE_UV } from './facemesh.ts';
 import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
 import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
 import { renderFace, STYLE_IDS, STYLE_MOVING, STYLE_VIDEO, STYLE_FLOAT, type StyleInputs } from './facestyles.ts';
+import { buildGallery, headGallery, styleGallery, thumbStyle, type GallerySpec } from './gallery.ts';
 import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, HEAD_3D_SHOULDERS, type HeadPaint, type HeadPose } from './head3d.ts';
 import { avatarLoad, avatarRender, avatarRenderBody, avatarState, avatarError, avatarOnReady } from './avatar.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
@@ -16141,7 +16142,7 @@ type ControlBody =
   | { kind: 'mypals' }
   | { kind: 'heading'; label: string; tab: Tab }
   | { kind: 'range'; key: keyof Settings; label: string; min: number; max: number; step: number; format?: (v: number) => string; curve?: number }
-  | { kind: 'select'; key: keyof Settings; label: string; options: [string, string][]; font?: boolean; swatch?: boolean }
+  | { kind: 'select'; key: keyof Settings; label: string; options: [string, string][]; font?: boolean; swatch?: boolean; gallery?: () => GallerySpec }
   | { kind: 'toggle'; key: keyof Settings; label: string }
   | { kind: 'choice'; key: keyof Settings; label: string; options: [string, string][] }
   | { kind: 'color'; key: keyof Settings; label: string }
@@ -17727,11 +17728,11 @@ const CONTROLS: Control[] = [
   { kind: 'multi', key: 'obsYouLayers', label: 'Layers', options: YOU_LAYERS, show: () => youOn() && !avatarOn() },
   { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
   { kind: 'buttons', buttons: [['Load a VRM or GLB…', () => avatarInput.click()]], show: () => avatarOn() && settings.obsYouAvatar === 'file' },
-  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: () => youOn() && !avatarOn() },
+  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, gallery: () => styleGallery(YOU_STYLES), show: () => youOn() && !avatarOn() },
   { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
   { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
   { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_BODY_STYLES, show: () => youMixing() && youLayer('body') },
-  { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youLayer('head') },
+  { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
@@ -18253,11 +18254,11 @@ const CONTROLS: Control[] = [
   { kind: 'multi', key: 'obsYouLayers', label: 'Layers', options: YOU_LAYERS, show: () => youOn() && !avatarOn() },
   { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
   { kind: 'buttons', buttons: [['Load a VRM or GLB…', () => avatarInput.click()]], show: () => avatarOn() && settings.obsYouAvatar === 'file' },
-  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, show: () => youOn() && !avatarOn() },
+  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, gallery: () => styleGallery(YOU_STYLES), show: () => youOn() && !avatarOn() },
   { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
   { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
   { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_BODY_STYLES, show: () => youMixing() && youLayer('body') },
-  { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, show: () => youLayer('head') },
+  { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
@@ -27711,7 +27712,8 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
   // Palettes: each choice shows its colours, and so does the value.
   const fontPick = c.kind === 'select' && !!c.font;
   const swatch = c.kind === 'select' && !!c.swatch;
-  out.addEventListener('click', () => choiceMenu(out, c.label, c.options, String(src.get(c.key)), (v) => src.put(c.key, v), fontPick ? fontStyle : undefined, swatch ? paintStrip : undefined));
+  const gal = c.kind === 'select' ? c.gallery?.() : undefined;
+  out.addEventListener('click', () => (gal ? galleryMenu(out, gal, () => String(src.get(c.key)), (v) => src.put(c.key, v)) : choiceMenu(out, c.label, c.options, String(src.get(c.key)), (v) => src.put(c.key, v), fontPick ? fontStyle : undefined, swatch ? paintStrip : undefined)));
   const txt = document.createElement('i');
   out.prepend(txt);
   const strip = document.createElement('s');
@@ -27719,6 +27721,13 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
   if (swatch) {
     out.classList.add('has-strip');
     out.append(strip);
+  }
+  // A gallery's value shows its picture too.
+  const pic = document.createElement('span');
+  pic.className = 'gal-pic';
+  if (gal) {
+    out.classList.add('has-pic');
+    out.prepend(pic);
   }
   el.append(name, prev, out, next);
   return {
@@ -27730,6 +27739,7 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
         txt.style.cssText = fontStyle(String(src.get(c.key)));
       }
       if (swatch) paintStrip(strip, String(src.get(c.key)));
+      if (gal) thumbStyle(gal, String(src.get(c.key)), pic);
       el.classList.toggle('moved', src.get(c.key) !== home());
     },
   };
@@ -30205,6 +30215,24 @@ document.addEventListener('pointerdown', (e) => {
 addEventListener('scroll', (e) => {
   if (knobMenuEl?.classList.contains('choice-menu') && !knobMenuEl.contains(e.target as Node)) closeKnobMenu();
 }, true);
+// A long list of looks as a picture gallery (gallery.ts): beside the panel
+// on desktop, a sheet on phones.
+function galleryMenu(anchor: HTMLElement, spec: GallerySpec, cur: () => string, pick: (v: string) => void) {
+  closeKnobMenu();
+  const m = buildGallery(spec, cur, pick, closeKnobMenu);
+  document.body.append(m);
+  knobMenuEl = m;
+  if (innerWidth > 720) {
+    const r = anchor.getBoundingClientRect();
+    const panel = anchor.closest('aside, .panel, #panel')?.getBoundingClientRect() ?? r;
+    const mw = m.offsetWidth, mh = m.offsetHeight;
+    // Beside the panel, on the side with room; else over it.
+    const left = panel.left - mw - 12 >= 8 ? panel.left - mw - 12 : panel.right + 12 + mw <= innerWidth - 8 ? panel.right + 12 : innerWidth - mw - 8;
+    m.style.left = `${Math.max(8, left)}px`;
+    m.style.top = `${Math.max(8, Math.min(innerHeight - mh - 8, r.top - 60))}px`;
+  }
+  m.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+}
 // A setting's options as a list under its value (Studio and Deck rows).
 function choiceMenu(anchor: HTMLElement, label: string, options: [string, string][], cur: string, pick: (v: string) => void, styleOf?: (v: string) => string, stripOf?: (el: HTMLElement, v: string) => void) {
   closeKnobMenu();

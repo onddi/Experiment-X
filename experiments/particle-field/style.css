@@ -3408,3 +3408,32 @@ html:has(body.see-through) { color-scheme: normal; }
 .knob-sheet .ks-list { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; min-height: 0; }
 .knob-sheet .ks-list .rack-knob { height: 40px; }
 .u-seg button[data-v="deck"] { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+
+/* Gallery (gallery.ts): Style and Head shape as pictures, from the value in Studio. */
+.rack-row b.has-pic { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.rack-row b.has-pic i { min-width: 0; }
+.gal-pic { flex: none; width: 26px; height: 26px; border-radius: 7px; background-color: #0e0f14; box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08); }
+.gallery { position: fixed; z-index: 90; display: flex; flex-direction: column; width: min(620px, calc(100vw - 16px)); height: min(640px, calc(100vh - 16px)); padding: 12px; border-radius: 16px; background: rgb(12 12 15 / 0.96); border: 1px solid rgba(154, 168, 255, 0.3); box-shadow: 0 20px 50px rgb(0 0 0 / 0.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: var(--text); }
+.gal-head { display: flex; align-items: center; gap: 8px; }
+.gal-head b { font-size: 15px; font-weight: 600; margin-right: auto; }
+.gal-head input { width: 150px; height: 34px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--track); background: #15161b; color: var(--text); font: inherit; font-size: 13px; }
+.gal-head button { height: 34px; border: 0; border-radius: 999px; font: inherit; font-size: 13px; cursor: pointer; }
+.gal-surprise { padding: 0 14px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.gal-x { width: 34px; background: transparent; color: var(--muted); font-size: 15px; }
+.gal-tabs { flex-wrap: wrap; margin: 10px 0 8px; }
+.gal-tabs button { flex: none; padding: 0 10px; height: 30px; font-size: 12.5px; }
+.gal-tabs button.on { background: var(--accent-bg); color: var(--accent-soft); }
+.gal-grid { flex: 1; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; align-content: start; padding: 2px; }
+.gal-tile { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 0; border-radius: 12px; background: var(--tile); color: var(--label); font: inherit; font-size: 12px; text-align: center; cursor: pointer; }
+.gal-tile i { display: block; aspect-ratio: 1; border-radius: 8px; background-color: #0e0f14; }
+.gal-tile span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gal-tile:hover { background: #1b1c22; color: var(--text); }
+.gal-tile.on { box-shadow: 0 0 0 2px var(--accent); color: var(--accent-soft); }
+.gal-none { grid-column: 1 / -1; color: var(--muted); font-size: 13px; text-align: center; padding: 24px 0; }
+@media (max-width: 720px) {
+  .gallery { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: 100%; height: 78vh; border-radius: 18px 18px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .gal-head input { width: 0; flex: 1; }
+  .gal-head b { display: none; }
+  .gal-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .gal-grid { grid-template-columns: repeat(3, 1fr); }
+}
