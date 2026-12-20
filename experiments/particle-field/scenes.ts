@@ -1,5 +1,6 @@
 // Scenes and vibes: the ready-made recipes. Pure data.
 import { DEFAULTS, type Settings } from './settings.ts';
+import { SOUND_PRESETS } from './soundpresets.ts';
 
 const anim = (m: Record<string, unknown>) => JSON.stringify(m);
 export const PRESETS: [string, Partial<Settings>][] = [
@@ -550,21 +551,51 @@ const ch = (style: Settings['obsYouStyle'], head: Settings['obsYouHeadShape'], f
   character: true, obstacles: 'none', obsYouKind: 'you', obsYouLayers: head === 'face' ? 'body,face' : 'body,head,face', obsYouStyle: style, obsYouFaceStyle: 'same', obsYouBodyStyle: 'same',
   obsYouHeadShape: head, obsYouHead: 'match', obsFigureFx: fx, obsYouTint: 0, obsShow: true, obsForce: 1.4, camRate: 10, pointerMode: 'none', click: 'none', ...more,
 });
+// Each Character scene plays its own sound: a Sound preset, with a touch on top.
+const snd = (name: string, more: Partial<Settings> = {}): Partial<Settings> => ({ sndVol: 0.6, ...(SOUND_PRESETS.find(([n]) => n === name)?.[1] ?? {}), ...more });
 export const CHARACTERS: [string, Partial<Settings>][] = [
-  ['Molten crown', { ...ch('kintsugi', 'crown', 'wake'), count: 5000, size: 2.2, render: 'embers', gravity: -0.4, flow: 0.5, flowType: 'curl', flowScale: 0.004, flowSpeed: 0.3, trail: 0.85, friction: 0.03, jitter: 0.08, palette: 'ember', colorBy: 'speed', glow: true }],
-  ['Storm bringer', { ...ch('god', 'laurel', 'lightning'), count: 7000, size: 1.2, render: 'streaks', wind: 0.6, windDir: 0, gravity: 0.9, flow: 1.2, flowType: 'curl', flowScale: 0.006, flowSpeed: 0.8, speed: 1.8, trail: 0.75, friction: 0.04, jitter: 0.03, palette: 'ice', colorBy: 'speed', glow: true }],
-  ['Abyss', { ...ch('biolum', 'jelly', 'breath'), count: 5000, size: 1.6, render: 'fireflies', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, gravity: -0.05, trail: 0.8, friction: 0.05, jitter: 0.03, palette: 'deepsea', colorBy: 'speed', glow: true }],
-  ['Neon oni', { ...ch('oni', 'horns', 'echoes'), count: 6000, size: 1.2, render: 'streaks', flow: 1.6, flowScale: 0.012, flowSpeed: 1, trail: 0.7, friction: 0.05, jitter: 0.05, speed: 1.6, palette: 'neon', colorBy: 'speed', glow: true }],
-  ['Ghost signal', { ...ch('holo', 'helm', 'wake'), count: 1600, size: 2.4, render: 'glyphs', glyphSet: 'katakana', glyphPick: 'random', glyphChange: 'flicker', glyphRate: 0.02, glyphFont: 'mono', glyphScale: 1, glyphRotate: 'none', gravity: 1, flow: 0, trail: 0.88, friction: 0.03, jitter: 0, speed: 1, palette: 'toxic', colorBy: 'speed', glow: true }],
-  ['Ink spirit', { ...ch('engrave', 'smoke', 'ink'), count: 4000, size: 1.6, render: 'ink', flow: 0.8, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, trail: 0.94, friction: 0.06, jitter: 0.01, palette: 'paper', colorBy: 'speed', glow: false }],
-  ['Glass saint', { ...ch('glass', 'halo', 'moons'), count: 3000, size: 1.6, render: 'sparkles', flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, gravity: 0.08, trail: 0.7, friction: 0.04, jitter: 0.02, palette: 'gold', colorBy: 'palette', glow: true }],
-  ['Marigold night', { ...ch('calavera', 'flowers', 'heart'), count: 1200, size: 3.2, render: 'mixed', mixStyles: 'petals,circles,sparkles', glyphSet: 'shapes', flow: 0.3, flowScale: 0.004, flowSpeed: 0.3, gravity: 0.15, trail: 0, friction: 0.04, jitter: 0.06, palette: 'sunset', colorBy: 'palette', glow: false }],
-  ['Masked ball', { ...ch('masquerade', 'face', 'twin'), obsYouLayers: 'face', lifespan: 9, lifeFade: 'swell', lifeSize: 'grow', sizeVar: 0.5, count: 400, size: 3, render: 'bokeh', flow: 0.2, flowScale: 0.002, flowSpeed: 0.08, trail: 0, friction: 0.04, jitter: 0.02, palette: 'candy', colorBy: 'palette', glow: true }],
-  ['Ice sovereign', { ...ch('light', 'crystals', 'none'), count: 2200, size: 3.2, render: 'stars', gravity: 0.25, flow: 0.25, flowScale: 0.002, flowSpeed: 0.1, trail: 0.3, friction: 0.05, jitter: 0.05, speed: 0.8, palette: 'glacier', colorBy: 'palette', glow: true }],
-  ['Heat seeker', { ...ch('thermal', 'antennae', 'swarm'), count: 1400, size: 2, render: 'arrows', flock: 1, flockAlign: 1.2, flockCohesion: 1, flockSep: 0.8, flockRange: 45, flow: 0.15, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, trail: 0.55, friction: 0.01, jitter: 0.06, palette: 'infra', colorBy: 'direction', glow: true }],
-  ['Wireframe ghost', { ...ch('mesh', 'face', 'none'), obsYouFaceStyle: 'wireskull', count: 900, size: 2, render: 'links', linkDist: 90, flow: 0.1, flowSpeed: 0.1, trail: 0, friction: 0.02, jitter: 0.04, palette: 'blueprint', colorBy: 'palette', glow: true }],
-  ['Desert nomad', { ...ch('wood', 'scarf', 'sand'), count: 6000, size: 1.2, render: 'dots', wind: 0.9, windDir: 0, flow: 0.9, flowType: 'curl', flowScale: 0.006, flowSpeed: 0.8, speed: 1.5, trail: 0.8, friction: 0.04, jitter: 0.2, palette: 'desert', colorBy: 'speed', glow: false }],
-  ['Cosmic monk', { ...ch('monk', 'saturn', 'portal'), count: 300, size: 6, sizeVar: 0.8, render: 'bokeh', depth: 1, depthParallax: 0.6, flow: 0.15, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.5, trail: 0, friction: 0.04, jitter: 0.01, palette: 'cosmic', colorBy: 'palette', glow: true }],
+  // A gold-seamed king rising out of a lava lake, ash and sparks drifting up.
+  ['Molten crown', { ...ch('kintsugi', 'crown', 'emit'), count: 2600, size: 2.6, render: 'lava', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.07, speed: 0.45, gravity: -0.1, trail: 0, friction: 0.05, jitter: 0.01, palette: 'magma', colorBy: 'palette', glow: false,
+    gfxBloom: 0.8, gfxSpread: 0.6, gfxRays: 0.35, gfxTint: 'amber', gfxHaze: 0.3, gfxGrain: 0.15, gfxVignette: 0.55, ...snd('Half-time dub', { sndTimbre: 'darkpiano' }) }],
+  // A thundergod under a storm cloud: slanting rain, lightning across the screen.
+  ['Storm bringer', { ...ch('god', 'storm', 'lightning'), count: 9000, size: 1.1, render: 'rain', gravity: 1.2, wind: 0.5, windDir: 0, flow: 0.3, flowType: 'curl', flowScale: 0.004, flowSpeed: 0.5, speed: 2, trail: 0.6, friction: 0.02, jitter: 0.02, palette: 'ice', colorBy: 'speed', glow: true,
+    gfxFlare: 0.5, gfxSplit: 0.25, gfxKick: 0.9, gfxGrade: 'ocean', gfxGradeAmt: 0.4, gfxVignette: 0.6, ...snd('Drum and bass') }],
+  // Deep sea: you glow like a jellyfish over shifting caustic light on the sea floor.
+  ['Abyss', { ...ch('biolum', 'jelly', 'breath'), count: 1800, size: 2.4, render: 'caustics', flow: 0.4, flowType: 'curl', flowScale: 0.0018, flowSpeed: 0.08, speed: 0.5, trail: 0, friction: 0.05, jitter: 0.01, palette: 'deepsea', colorBy: 'palette', glow: false,
+    gfxLens: 'liquid', gfxShock: 0.6, gfxGrade: 'ocean', gfxGradeAmt: 0.5, gfxHaze: 0.4, gfxVignette: 0.7, ...snd('Fog machine', { sndTimbre: 'bubble' }) }],
+  // Neon tunnel: neon light spiralling away behind a horned oni, on an old CRT.
+  ['Neon oni', { ...ch('oni', 'horns', 'echoes'), count: 3000, size: 1.5, render: 'neon', flow: 0.9, flowType: 'spiral', flowScale: 0.003, flowSpeed: 0.3, speed: 1.4, trail: 0.7, friction: 0.03, jitter: 0.02, palette: 'synthwave', colorBy: 'radial', glow: true,
+    gfxFeedback: 'tunnel', gfxZoom: 0.6, gfxSpin: 0.2, gfxLength: 0.85, gfxSurface: 'crt', gfxCell: 6, gfxSurfMix: 0.5, gfxBloom: 0.7, gfxSplit: 0.4, ...snd('Phonk') }],
+  // A TV head lost between channels: glyph rain, VHS tracking and glitches.
+  ['Ghost signal', { ...ch('holo', 'tv', 'echoes'), count: 1600, size: 2.4, render: 'glyphs', glyphSet: 'katakana', glyphPick: 'random', glyphChange: 'flicker', glyphRate: 0.02, glyphFont: 'mono', glyphScale: 1, glyphRotate: 'none', gravity: 1, flow: 0, trail: 0.88, friction: 0.03, jitter: 0, speed: 1, palette: 'toxic', colorBy: 'speed', glow: true,
+    gfxSurface: 'vhs', gfxGlitch: 0.45, gfxGlitchOn: 'random', gfxBloom: 0.5, gfxGrain: 0.35, ...snd('Chiptune', { sndLofi: 0.5, sndLofiMode: 'radio' }) }],
+  // A sumi-e spirit: marbled ink pooling round you on rough paper.
+  ['Ink spirit', { ...ch('ink', 'smoke', 'ink'), count: 2400, size: 2.4, render: 'marbling', flow: 0.5, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'sepia', colorBy: 'palette', glow: false,
+    gfxSurface: 'paper', gfxCell: 8, gfxSurfMix: 0.7, gfxVignette: 0.5, gfxGrain: 0.25, ...snd('Koto temple') }],
+  // A glass saint in a cathedral: stained light, god rays through the window.
+  ['Glass saint', { ...ch('glass', 'halo', 'moons'), count: 260, size: 2, render: 'stained', flow: 0.15, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.04, speed: 0.25, trail: 0, friction: 0.05, jitter: 0.01, palette: 'rainbow', colorBy: 'palette', glow: false,
+    gfxRays: 0.8, gfxBloom: 0.6, gfxSpread: 0.6, gfxTint: 'gold', gfxVignette: 0.6, ...snd('Cathedral') }],
+  // Day of the dead: a kaleidoscope of marigold petals blooming round you.
+  ['Marigold night', { ...ch('calavera', 'flowers', 'heart'), count: 2200, size: 2, render: 'petals', flow: 0.25, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, gravity: 0.1, trail: 0.5, friction: 0.04, jitter: 0.03, palette: 'sunset', colorBy: 'radial', glow: true,
+    gfxLens: 'kaleido', gfxSlices: 8, gfxLensMix: 0.6, gfxBloom: 0.5, gfxVignette: 0.5, ...snd('Marimba party', { sndTimbre: 'guitar' }) }],
+  // A masked ball in a hall of mirrors: heart-shaped bokeh, reflected and spinning.
+  ['Masked ball', { ...ch('masquerade', 'face', 'twin'), obsYouLayers: 'face', count: 400, size: 3.4, sizeVar: 0.6, render: 'bokeh', bokehShape: 'heart', depth: 1, depthParallax: 0.5, depthSoft: 0.7, depthFocus: 0.5, flow: 0.2, flowScale: 0.002, flowSpeed: 0.08, trail: 0, friction: 0.04, jitter: 0.02, palette: 'club', colorBy: 'depth', glow: true,
+    gfxFeedback: 'mirror', gfxZoom: 0.55, gfxSpin: 0.3, gfxLength: 0.8, gfxBloom: 0.6, ...snd('Jazz club') }],
+  // An ice queen: frost spreading across the screen, crowned in ice spikes.
+  ['Ice sovereign', { ...ch('light', 'icespikes', 'freeze'), count: 2400, size: 2.2, render: 'frost', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'glacier', colorBy: 'palette', glow: false,
+    gfxBloom: 0.7, gfxTint: 'ice', gfxFlare: 0.3, gfxGrade: 'ocean', gfxGradeAmt: 0.3, gfxVignette: 0.5, ...snd('Northern lights') }],
+  // A predator's view: a swarm hunting you, seen through a heat camera.
+  ['Heat seeker', { ...ch('thermal', 'antennae', 'swarm'), count: 1800, size: 2, render: 'arrows', flock: 1, flockAlign: 1.2, flockCohesion: 1, flockSep: 0.8, flockRange: 45, flow: 0.15, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, trail: 0.55, friction: 0.01, jitter: 0.06, palette: 'infra', colorBy: 'direction', glow: true,
+    gfxSurface: 'thermal', gfxSurfMix: 0.6, gfxBlur: 'zoom', gfxBlurAmt: 0.3, gfxGrain: 0.25, ...snd('Acid techno') }],
+  // A ghost in the machine: a wire-caged skull in a field of magnetic lines, on an LED wall.
+  ['Wireframe ghost', { ...ch('mesh', 'cage', 'magnet'), obsYouFaceStyle: 'wireskull', count: 2400, size: 2.4, render: 'fieldlines', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.5, trail: 0, friction: 0.05, jitter: 0.01, palette: 'blueprint', colorBy: 'palette', glow: false,
+    gfxSurface: 'led', gfxCell: 7, gfxSurfMix: 0.45, gfxBloom: 0.6, ...snd('Minimal') }],
+  // A desert nomad walking through a sandstorm of a hundred thousand grains.
+  ['Desert nomad', { ...ch('wood', 'scarf', 'sand'), count: 100000, size: 0.7, render: 'ink', flow: 1, flowType: 'fluid', fluidPush: 0.5, flowScale: 0.003, flowSpeed: 0.12, wind: 0.6, windDir: 0, gravity: 0.1, jitter: 0, friction: 0.05, trail: 0.9, palette: 'desert', colorBy: 'horizontal', glow: true,
+    gfxHaze: 0.5, gfxGrade: 'sunset', gfxGradeAmt: 0.5, gfxGrain: 0.3, gfxVignette: 0.5, ...snd('Flute forest', { sndTimbre: 'duduk', sndScale: 'minor', sndKit: 'hand', sndDrums: 0.35 }) }],
+  // A monk at the edge of an eclipse, a galaxy of dust spiralling into it.
+  ['Cosmic monk', { ...ch('monk', 'eclipse', 'portal'), count: 120000, size: 0.6, render: 'sparkles', flow: 0.9, flowType: 'vortex', flowScale: 0.003, flowSpeed: 0.1, jitter: 0, friction: 0.03, trail: 0.8, palette: 'cosmic', colorBy: 'radial', glow: true,
+    gfxFeedback: 'spiral', gfxLength: 0.8, gfxBloom: 0.8, gfxSpread: 0.7, gfxVignette: 0.6, ...snd('Deep space') }],
 ];
 PRESETS.push(...CHARACTERS);
 
