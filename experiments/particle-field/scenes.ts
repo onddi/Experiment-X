@@ -544,10 +544,34 @@ export const GENERATIVE: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...GENERATIVE);
 
+// Characters: you, styled, in a world made of particles. Each pairs a
+// character look with an environment that suits it.
+const ch = (style: Settings['obsYouStyle'], head: Settings['obsYouHeadShape'], fx: Settings['obsFigureFx'], more: Partial<Settings> = {}): Partial<Settings> => ({
+  character: true, obstacles: 'none', obsYouKind: 'you', obsYouLayers: head === 'face' ? 'body,face' : 'body,head,face', obsYouStyle: style, obsYouFaceStyle: 'same', obsYouBodyStyle: 'same',
+  obsYouHeadShape: head, obsYouHead: 'match', obsFigureFx: fx, obsYouTint: 0, obsShow: true, obsForce: 1.4, camRate: 10, pointerMode: 'none', click: 'none', ...more,
+});
+export const CHARACTERS: [string, Partial<Settings>][] = [
+  ['Molten crown', { ...ch('kintsugi', 'crown', 'wake'), count: 5000, size: 2.2, render: 'embers', gravity: -0.4, flow: 0.5, flowType: 'curl', flowScale: 0.004, flowSpeed: 0.3, trail: 0.85, friction: 0.03, jitter: 0.08, palette: 'ember', colorBy: 'speed', glow: true }],
+  ['Storm bringer', { ...ch('god', 'laurel', 'lightning'), count: 7000, size: 1.2, render: 'streaks', wind: 0.6, windDir: 0, gravity: 0.9, flow: 1.2, flowType: 'curl', flowScale: 0.006, flowSpeed: 0.8, speed: 1.8, trail: 0.75, friction: 0.04, jitter: 0.03, palette: 'ice', colorBy: 'speed', glow: true }],
+  ['Abyss', { ...ch('biolum', 'jelly', 'breath'), count: 5000, size: 1.6, render: 'fireflies', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, gravity: -0.05, trail: 0.8, friction: 0.05, jitter: 0.03, palette: 'deepsea', colorBy: 'speed', glow: true }],
+  ['Neon oni', { ...ch('oni', 'horns', 'echoes'), count: 6000, size: 1.2, render: 'streaks', flow: 1.6, flowScale: 0.012, flowSpeed: 1, trail: 0.7, friction: 0.05, jitter: 0.05, speed: 1.6, palette: 'neon', colorBy: 'speed', glow: true }],
+  ['Ghost signal', { ...ch('holo', 'helm', 'wake'), count: 1600, size: 2.4, render: 'glyphs', glyphSet: 'katakana', glyphPick: 'random', glyphChange: 'flicker', glyphRate: 0.02, glyphFont: 'mono', glyphScale: 1, glyphRotate: 'none', gravity: 1, flow: 0, trail: 0.88, friction: 0.03, jitter: 0, speed: 1, palette: 'toxic', colorBy: 'speed', glow: true }],
+  ['Ink spirit', { ...ch('engrave', 'smoke', 'ink'), count: 4000, size: 1.6, render: 'ink', flow: 0.8, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, trail: 0.94, friction: 0.06, jitter: 0.01, palette: 'paper', colorBy: 'speed', glow: false }],
+  ['Glass saint', { ...ch('glass', 'halo', 'moons'), count: 3000, size: 1.6, render: 'sparkles', flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, gravity: 0.08, trail: 0.7, friction: 0.04, jitter: 0.02, palette: 'gold', colorBy: 'palette', glow: true }],
+  ['Marigold night', { ...ch('calavera', 'flowers', 'heart'), count: 1200, size: 3.2, render: 'mixed', mixStyles: 'petals,circles,sparkles', glyphSet: 'shapes', flow: 0.3, flowScale: 0.004, flowSpeed: 0.3, gravity: 0.15, trail: 0, friction: 0.04, jitter: 0.06, palette: 'sunset', colorBy: 'palette', glow: false }],
+  ['Masked ball', { ...ch('masquerade', 'face', 'twin'), obsYouLayers: 'face', lifespan: 9, lifeFade: 'swell', lifeSize: 'grow', sizeVar: 0.5, count: 400, size: 3, render: 'bokeh', flow: 0.2, flowScale: 0.002, flowSpeed: 0.08, trail: 0, friction: 0.04, jitter: 0.02, palette: 'candy', colorBy: 'palette', glow: true }],
+  ['Ice sovereign', { ...ch('light', 'crystals', 'none'), count: 2200, size: 3.2, render: 'stars', gravity: 0.25, flow: 0.25, flowScale: 0.002, flowSpeed: 0.1, trail: 0.3, friction: 0.05, jitter: 0.05, speed: 0.8, palette: 'glacier', colorBy: 'palette', glow: true }],
+  ['Heat seeker', { ...ch('thermal', 'antennae', 'swarm'), count: 1400, size: 2, render: 'arrows', flock: 1, flockAlign: 1.2, flockCohesion: 1, flockSep: 0.8, flockRange: 45, flow: 0.15, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, trail: 0.55, friction: 0.01, jitter: 0.06, palette: 'infra', colorBy: 'direction', glow: true }],
+  ['Wireframe ghost', { ...ch('mesh', 'face', 'none'), obsYouFaceStyle: 'wireskull', count: 900, size: 2, render: 'links', linkDist: 90, flow: 0.1, flowSpeed: 0.1, trail: 0, friction: 0.02, jitter: 0.04, palette: 'blueprint', colorBy: 'palette', glow: true }],
+  ['Desert nomad', { ...ch('wood', 'scarf', 'sand'), count: 6000, size: 1.2, render: 'dots', wind: 0.9, windDir: 0, flow: 0.9, flowType: 'curl', flowScale: 0.006, flowSpeed: 0.8, speed: 1.5, trail: 0.8, friction: 0.04, jitter: 0.2, palette: 'desert', colorBy: 'speed', glow: false }],
+  ['Cosmic monk', { ...ch('monk', 'saturn', 'portal'), count: 300, size: 6, sizeVar: 0.8, render: 'bokeh', depth: 1, depthParallax: 0.6, flow: 0.15, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.5, trail: 0, friction: 0.04, jitter: 0.01, palette: 'cosmic', colorBy: 'palette', glow: true }],
+];
+PRESETS.push(...CHARACTERS);
+
 // Preset families: each built around one engine feature (see the proposal doc).
-export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds' | 'generative';
+export type Family = 'all' | 'characters' | 'generative' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds';
 export const FAMILIES: [Family, string][] = [
-  ['all', 'All'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
+  ['all', 'All'], ['characters', 'Characters'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
   ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['crowds', 'Big crowds'], ['generative', 'Generative'], ['growth', 'Growth'], ['stories', 'Stories'],
 ];
 export const FAMILY_OF: Record<string, Family> = {};
@@ -574,6 +598,7 @@ for (const [fam, names] of [
   ['fractals', FRACTALS.map(([n]) => n).join(', ')],
   ['crowds', CROWDS.map(([n]) => n).join(', ')],
   ['generative', GENERATIVE.map(([n]) => n).join(', ')],
+  ['characters', CHARACTERS.map(([n]) => n).join(', ')],
 ] as [Family, string][]) for (const n of names.split(', ')) FAMILY_OF[n] = fam;
 
 // Vibes: how the music moves the particles. They only set the reaction
