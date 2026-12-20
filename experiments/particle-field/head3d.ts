@@ -30,9 +30,9 @@ export type HeadPaint = {
   word?: string; // for the orbiting word
   style?: { id: number; inp: StyleInputs }; // painted in a shared style
 };
-export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'horns', 'ears', 'crown', 'spikes', 'shatter', 'melt', 'antlers', 'orbits', 'sliced', 'crystals', 'metal', 'thorns', 'lattice', 'halo', 'laurel', 'circlet', 'veil', 'visor', 'plumes', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom', 'helm', 'flowers', 'phones', 'thornhalo', 'jelly', 'cloud', 'saturn', 'cranes', 'gears', 'candles', 'fireflies', 'word', 'perk', 'sun', 'antennae', 'hair', 'mohawk', 'braids', 'beard', 'collar', 'scarf', 'ruff', 'pauldrons', 'mantle', 'wings'];
+export const HEAD_3D_SHAPES = ['round', 'egg', 'block', 'horns', 'ears', 'crown', 'spikes', 'shatter', 'melt', 'antlers', 'orbits', 'sliced', 'crystals', 'metal', 'thorns', 'lattice', 'halo', 'laurel', 'circlet', 'veil', 'visor', 'plumes', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom', 'helm', 'flowers', 'phones', 'thornhalo', 'jelly', 'cloud', 'saturn', 'cranes', 'gears', 'candles', 'fireflies', 'word', 'perk', 'sun', 'antennae', 'hair', 'mohawk', 'braids', 'beard', 'collar', 'scarf', 'ruff', 'pauldrons', 'mantle', 'wings', 'hood', 'wizard', 'tophat', 'turban', 'beanie', 'catears', 'tv', 'lantern', 'fishbowl', 'snowglobe', 'pumpkin', 'disco', 'lowpoly', 'voxel', 'paper', 'balloon', 'knit', 'mushroom', 'coral', 'ivy', 'nest', 'bonsai', 'tentacles', 'unicorn', 'frills', 'crest', 'flame', 'waterhalo', 'storm', 'icespikes', 'eclipse', 'blackhole', 'planets', 'brain', 'cage'];
 // Shapes that move on their own, so they redraw as time passes.
-export const HEAD_3D_MOVING = ['shatter', 'melt', 'orbits', 'metal', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom', 'phones', 'jelly', 'cloud', 'saturn', 'cranes', 'gears', 'candles', 'fireflies', 'word', 'sun', 'antennae', 'hair', 'mohawk', 'braids', 'scarf', 'wings'];
+export const HEAD_3D_MOVING = ['shatter', 'melt', 'orbits', 'metal', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom', 'phones', 'jelly', 'cloud', 'saturn', 'cranes', 'gears', 'candles', 'fireflies', 'word', 'sun', 'antennae', 'hair', 'mohawk', 'braids', 'scarf', 'wings', 'fishbowl', 'snowglobe', 'lantern', 'disco', 'tentacles', 'frills', 'crest', 'flame', 'waterhalo', 'storm', 'eclipse', 'blackhole', 'planets', 'brain'];
 // Shapes framed lower and wider: they reach your neck and shoulders.
 export const HEAD_3D_LOW = ['hair', 'braids', 'collar', 'scarf', 'ruff', 'pauldrons', 'mantle', 'wings'];
 // Shapes placed by your shoulders (pose tracking).
@@ -807,7 +807,514 @@ float wings(vec3 p){
   }
   return d;
 }
+// ---- Third set: hats, whole-head swaps, materials, nature, creatures, elements, cosmic, insides ----
+vec3 hash3(float n){ return vec3(hash(n), hash(n + 17.3), hash(n + 41.9)); }
+// Face cut: the oval where your face shows through a hat, a hood or a swap.
+float faceHole(vec3 p, float z0){ return max((length((p.xy - vec2(0.0, 0.02)) / vec2(0.44, 0.58)) - 1.0) * 0.44, z0 - p.z); }
+// Hood: a cloth hood round the head, open where your face is, down to the neck.
+float hood(vec3 p){
+  vec3 e = p - vec3(0.0, 0.08, -0.44);
+  e.y -= 0.08 * smoothstep(0.2, -0.6, e.z) * smoothstep(0.2, 0.8, e.y);
+  float shell = abs(sdEll(e, vec3(0.7, 0.88, 0.76))) - 0.03;
+  float fold = 0.008 * sin(atan(e.z, e.x) * 9.0 + e.y * 6.0);
+  return max(max(shell + fold, -faceHole(p, -0.3)), -p.y - 0.85) * 0.85;
+}
+// Wizard hat: a wide brim and a tall, bent cone with a band.
+float wizard(vec3 p){
+  vec3 q = p - vec3(0.0, 0.52, -0.42);
+  q.yz = rot(q.yz, -0.12);
+  float brim = max(length(q.xz) - 0.88, abs(q.y - 0.02 * length(q.xz)) - 0.014);
+  float cone = min(sdRCone(q, vec3(0.0), vec3(0.03, 0.55, -0.04), 0.48, 0.2), sdRCone(q, vec3(0.03, 0.55, -0.04), vec3(0.34, 0.98, -0.22), 0.2, 0.012));
+  float band = max(abs(length(q.xz) - 0.47) - 0.012, abs(q.y - 0.07) - 0.05);
+  return min(min(brim, cone), band);
+}
+// Top hat: a stiff brim, a tall crown and a band.
+float tophat(vec3 p){
+  vec3 q = p - vec3(0.0, 0.5, -0.42);
+  q.yz = rot(q.yz, -0.08);
+  vec2 o = q.xz / vec2(1.0, 0.9);
+  float brim = max(length(o) - 0.74, abs(q.y - 0.05 * o.x * o.x) - 0.014);
+  float crown = max(length(o) - 0.45 - 0.03 * smoothstep(0.0, 0.8, q.y), abs(q.y - 0.4) - 0.4);
+  float band = max(abs(length(o) - 0.465) - 0.01, abs(q.y - 0.1) - 0.065);
+  return min(min(brim, crown), band);
+}
+// Turban: cloth wound round the head in tilted layers, a jewel at the front.
+float turban(vec3 p){
+  vec3 q = p - vec3(0.0, 0.3, -0.42);
+  float d = 1e9;
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    vec3 l = q - vec3(0.0, fi * 0.1, 0.0);
+    l.xy = rot(l.xy, (mod(fi, 2.0) - 0.5) * 0.22);
+    float R = 0.56 - fi * 0.075 - 0.025 * fi * fi * 0.2;
+    d = smin(d, length(vec2(length(l.xz / vec2(1.0, 1.1)) - R, l.y)) - 0.085, 0.05);
+  }
+  d = smin(d, sdEll(q - vec3(0.0, 0.42, 0.0), vec3(0.3, 0.12, 0.32)), 0.06);
+  d = min(d, length(q - vec3(0.0, 0.12, 0.6)) - 0.045);
+  return d;
+}
+// Beanie: a ribbed knit cap with a turned-up cuff and a pompom.
+float beanie(vec3 p){
+  vec3 e = p - vec3(0.0, 0.15, -0.42);
+  float an = atan(e.z, e.x);
+  float cap = max(abs(sdEll(e, vec3(0.6, 0.74, 0.68))) - 0.03 + 0.007 * sin(an * 44.0), 0.3 - p.y);
+  float cuff = max(abs(sdEll(e, vec3(0.63, 0.77, 0.71))) - 0.04 + 0.006 * sin(an * 44.0), abs(p.y - 0.36) - 0.07);
+  vec3 pp = p - vec3(0.0, 0.92, -0.42);
+  float pom = length(pp) - 0.14 - 0.015 * sin(pp.x * 60.0) * sin(pp.y * 55.0) * sin(pp.z * 50.0);
+  return min(min(cap, cuff), pom * 0.8);
+}
+// Cat ears: two pointed ears on top, a soft inner hollow.
+float catears(vec3 p){
+  vec3 q = vec3(abs(p.x), p.yz) - vec3(0.34, 0.58, -0.45);
+  q.xy = rot(q.xy, 0.28);
+  q.z *= 2.6;
+  float ear = sdRCone(q, vec3(0.0), vec3(0.0, 0.5, 0.0), 0.24, 0.015) / 2.6;
+  float inner = sdRCone(q - vec3(0.0, 0.04, 0.08), vec3(0.0), vec3(0.0, 0.42, 0.0), 0.17, 0.01) / 2.6;
+  return max(ear, -inner);
+}
+// TV head: an old set round your head, your face on its screen, two antennas.
+float tv(vec3 p){
+  vec3 b = p - vec3(0.0, 0.05, -0.42);
+  float box = sdRBox(b, vec3(0.8, 0.68, 0.56), 0.08);
+  float screen = sdRBox(b - vec3(0.0, 0.0, 0.5), vec3(0.6, 0.5, 0.4), 0.1);
+  float inside = sdRBox(b, vec3(0.72, 0.6, 0.48), 0.05);
+  float d = max(box, -min(screen, inside));
+  vec3 q = vec3(abs(p.x), p.yz);
+  d = min(d, sdRCone(q, vec3(0.1, 0.72, -0.45), vec3(0.42, 1.22, -0.55), 0.02, 0.01));
+  d = min(d, length(q - vec3(0.42, 1.22, -0.55)) - 0.035);
+  d = min(d, length(p - vec3(0.7, -0.2, 0.15)) - 0.045);
+  return d;
+}
+// Lantern: a lit cage round your head, a cap and a ring to hang it by.
+float lantern(vec3 p){
+  vec3 q = p - vec3(0.0, 0.05, -0.42);
+  float an = atan(q.z, q.x);
+  float seg = 6.2831853 / 8.0;
+  float a = an - seg * floor(an / seg + 0.5);
+  vec2 rr = vec2(cos(a), sin(a)) * length(q.xz);
+  float bars = max(length(vec2(rr.x - 0.7, rr.y)) - 0.02, abs(q.y) - 0.72);
+  float rings = min(length(vec2(length(q.xz) - 0.7, q.y - 0.72)) - 0.03, length(vec2(length(q.xz) - 0.7, q.y + 0.72)) - 0.03);
+  float cap = max(sdRCone(q, vec3(0.0, 0.72, 0.0), vec3(0.0, 1.0, 0.0), 0.74, 0.12), -(q.y - 0.73));
+  float hook = length(vec2(length(q.xy - vec2(0.0, 1.12)) - 0.1, q.z)) - 0.018;
+  return min(min(bars, rings), min(cap, hook));
+}
+// Fishbowl: a glass bowl over your head, a little fish swimming round inside.
+float bowlGlass(vec3 p){ vec3 q = p - vec3(0.0, 0.06, -0.38); return max(abs(length(q) - 0.84) - 0.012, -(q.y + 0.66)); }
+float bowlFish(vec3 p){
+  vec3 q = p - vec3(0.0, 0.2 + 0.1 * sin(uTime * 0.9), -0.38);
+  float t = uTime * 0.7;
+  q.xz = rot(q.xz, t);
+  q -= vec3(0.66, 0.0, 0.0);
+  float body = sdEll(q, vec3(0.05, 0.045, 0.1));
+  vec3 tl = q - vec3(0.0, 0.0, -0.12);
+  tl.y += 0.02 * sin(uTime * 9.0);
+  float tail = sdEll(tl, vec3(0.008, 0.05, 0.035));
+  return min(body, tail);
+}
+float fishbowl(vec3 p){ return min(bowlGlass(p), bowlFish(p)); }
+// Snow globe: a glass globe over your head on a wooden base, snow falling inside.
+float globeGlass(vec3 p){ return abs(length(p - vec3(0.0, 0.08, -0.38)) - 0.86) - 0.012; }
+float globeSnow(vec3 p){
+  float d = 1e9;
+  for (int i = 0; i < 22; i++) {
+    float fi = float(i);
+    float fall = mod(hash(fi) * 1.5 + uTime * (0.05 + 0.04 * hash(fi + 3.0)), 1.5);
+    vec3 s = vec3((hash(fi + 1.0) - 0.5) * 1.3, 0.8 - fall, -0.38 + (hash(fi + 2.0) - 0.5) * 1.2);
+    s.x += 0.05 * sin(uTime + fi);
+    if (length(s - vec3(0.0, 0.08, -0.38)) < 0.8) d = min(d, length(p - s) - 0.018);
+  }
+  return d;
+}
+float globeBase(vec3 p){ return max(length((p - vec3(0.0, -0.88, -0.38)).xz) - 0.62, abs(p.y + 0.88) - 0.1); }
+float snowglobe(vec3 p){ return min(min(globeGlass(p), globeSnow(p)), globeBase(p)); }
+// Pumpkin: a ribbed pumpkin as your head, your face in the carved front.
+float pumpkin(vec3 p){
+  vec3 e = p - vec3(0.0, 0.06, -0.46);
+  float an = atan(e.z, e.x);
+  float rib = 0.035 * abs(sin(an * 4.0));
+  float d = sdEll(e, vec3(0.8, 0.66, 0.74)) + rib;
+  d = min(d * 0.8, sdRCone(p, vec3(0.0, 0.66, -0.46), vec3(0.06, 0.88, -0.52), 0.07, 0.045));
+  return d;
+}
+// Disco ball: a mirrored ball as your head, each tile catching the light.
+float disco(vec3 p){ return length(p - vec3(0.0, 0.08, -0.46)) - 0.78; }
+// Low-poly: your head as a faceted solid.
+float lowpoly(vec3 p){
+  vec3 e = (p - vec3(0.0, 0.1, -0.46)) / vec3(0.66, 0.8, 0.72);
+  float d = -1e9;
+  for (int i = 0; i < 22; i++) {
+    vec3 n = normalize(hash3(float(i) * 3.1 + 1.0) * 2.0 - 1.0);
+    d = max(d, dot(e, n) - 0.92 - 0.06 * hash(float(i) + 5.0));
+  }
+  return d * 0.66;
+}
+// Voxels: your head built from little cubes.
+float voxel(vec3 p){
+  float s = 0.11;
+  vec3 c = (floor(p / s) + 0.5) * s;
+  float inside = sdEll(c - vec3(0.0, 0.1, -0.46), vec3(0.68, 0.8, 0.72));
+  float box = sdRBox(p - c, vec3(s * 0.5 - 0.004), 0.006);
+  float far = sdEll(p - vec3(0.0, 0.1, -0.46), vec3(0.68, 0.8, 0.72)) - s;
+  if (far > 0.0) return max(far, s * 0.3);
+  return inside < 0.0 ? box : s * 0.3;
+}
+// Folded paper: an origami head, mirrored folds with sharp creases.
+float paper(vec3 p){
+  vec3 e = p - vec3(0.0, 0.1, -0.46);
+  e.x = abs(e.x);
+  float d = -1e9;
+  d = max(d, dot(e, normalize(vec3(0.9, 0.25, 0.3))) - 0.58);
+  d = max(d, dot(e, normalize(vec3(0.55, 0.8, 0.2))) - 0.62);
+  d = max(d, dot(e, normalize(vec3(0.0, 1.0, -0.2))) - 0.72);
+  d = max(d, dot(e, normalize(vec3(0.6, 0.2, -0.8))) - 0.6);
+  d = max(d, dot(e, normalize(vec3(0.0, 0.3, -1.0))) - 0.66);
+  d = max(d, dot(e, normalize(vec3(0.7, -0.6, -0.2))) - 0.6);
+  d = max(d, dot(e, normalize(vec3(0.0, -1.0, 0.1))) - 0.7);
+  d = max(d, dot(e, normalize(vec3(0.5, 0.4, 0.8))) - 0.56);
+  d = max(d, dot(e, normalize(vec3(0.3, -0.5, 0.8))) - 0.56);
+  // Two folded points on top, like ears of paper.
+  vec3 t = e - vec3(0.3, 0.62, -0.05);
+  float ear = max(max(dot(t, normalize(vec3(1.0, 0.35, 0.0))), dot(t, normalize(vec3(-1.0, 0.35, 0.0)))), max(abs(t.z) - 0.03, -t.y - 0.05)) - 0.0;
+  ear = max(ear, t.y - 0.3);
+  return min(d, ear);
+}
+// Balloon twist: balloon loops round your head, pinched into segments.
+float balloon(vec3 p){
+  vec3 c = vec3(0.0, 0.32, -0.42);
+  float d = 1e9;
+  vec3 prev = c + vec3(0.6, 0.0, 0.0);
+  for (int i = 1; i <= 10; i++) {
+    float a = float(i) / 10.0 * 6.2831853;
+    vec3 nx = c + vec3(0.6 * cos(a), 0.0, 0.62 * sin(a));
+    vec3 m = (prev + nx) * 0.5; vec3 ax = nx - prev; float L = length(ax);
+    vec3 u = ax / L; vec3 q = p - m; float al = dot(q, u);
+    d = min(d, sdEll(vec3(length(q - u * al), al, 0.0), vec3(0.075, L * 0.55, 0.075)));
+    prev = nx;
+  }
+  for (int k = 0; k < 2; k++) {
+    vec3 pv = c + (k == 0 ? vec3(-0.6, 0.0, 0.0) : vec3(0.0, 0.0, -0.62));
+    for (int i = 1; i <= 6; i++) {
+      float a = float(i) / 6.0 * 3.14159265;
+      vec3 nx = k == 0 ? c + vec3(-0.6 * cos(a), 0.62 * sin(a), 0.0) : c + vec3(0.0, 0.62 * sin(a), -0.62 * cos(a));
+      vec3 m = (pv + nx) * 0.5; vec3 ax = nx - pv; float L = length(ax);
+      vec3 u = ax / L; vec3 q = p - m; float al = dot(q, u);
+      d = min(d, sdEll(vec3(length(q - u * al), al, 0.0), vec3(0.075, L * 0.55, 0.075)));
+      pv = nx;
+    }
+  }
+  return d * 0.8;
+}
+// Knitted: your head in chunky knit, rows of V stitches.
+float knit(vec3 p){
+  vec3 e = p - vec3(0.0, 0.1, -0.46);
+  float an = atan(e.z, e.x);
+  float u = an * 9.0;
+  float v = e.y * 16.0;
+  float st = abs(fract(u) - 0.5) * 2.0;
+  float vv = fract(v + st * 0.5);
+  float bump = 0.02 * (1.0 - abs(vv - 0.5) * 2.0);
+  return (sdEll(e, vec3(0.66, 0.8, 0.72)) - bump) * 0.8;
+}
+// Mushroom cap: a wide spotted cap over your head, gills underneath.
+float mushCap(vec3 p){
+  vec3 q = p - vec3(0.0, 0.5, -0.42);
+  float cap = sdEll(q, vec3(0.95, 0.5, 0.95));
+  float an = atan(q.z, q.x);
+  float under = q.y + 0.04 - 0.08 * length(q.xz) - 0.012 * sin(an * 60.0);
+  return max(cap, -under) * 0.85;
+}
+float mushroom(vec3 p){ return mushCap(p); }
+// Coral: branching coral growing up from your head.
+float coral(vec3 p){
+  vec3 b = vec3(0.0, 0.62, -0.46);
+  float d = sdEll(p - b, vec3(0.42, 0.12, 0.42));
+  for (int i = 0; i < 5; i++) {
+    float fi = float(i);
+    float a = fi * 1.257 + 0.3;
+    vec3 r0 = b + vec3(0.25 * cos(a), 0.02, 0.25 * sin(a));
+    vec3 r1 = r0 + vec3(0.15 * cos(a), 0.36 + 0.1 * hash(fi), 0.15 * sin(a));
+    d = smin(d, sdRCone(p, r0, r1, 0.07, 0.045), 0.05);
+    for (int k = 0; k < 2; k++) {
+      float s = k == 0 ? -1.0 : 1.0;
+      vec3 t = r1 + vec3(0.14 * cos(a + s * 0.9), 0.2 + 0.08 * hash(fi + float(k)), 0.14 * sin(a + s * 0.9));
+      d = smin(d, sdRCone(p, r1, t, 0.045, 0.03), 0.04);
+      d = min(d, length(p - t) - 0.045);
+    }
+  }
+  return d - 0.006 * sin(p.x * 70.0) * sin(p.y * 70.0) * sin(p.z * 70.0);
+}
+// Ivy: two vines winding round your head, leaves along them.
+float ivy(vec3 p){
+  float d = 1e9;
+  for (int v = 0; v < 2; v++) {
+    vec3 prev = vec3(0.0);
+    for (int i = 0; i <= 16; i++) {
+      float t = float(i) / 16.0;
+      float a = t * 7.0 + float(v) * 3.14159 + 0.4;
+      vec3 s = vec3(0.64 * cos(a), 0.85 - t * 1.2, -0.44 + 0.7 * sin(a));
+      if (i > 0) d = min(d, sdRCone(p, prev, s, 0.016, 0.016));
+      if (mod(float(i), 2.0) == 1.0) {
+        vec3 l = p - s - vec3(cos(a), 0.15, sin(a)) * 0.05;
+        l.xy = rot(l.xy, a + float(v));
+        d = min(d, sdEll(l, vec3(0.07, 0.045, 0.01)) * 0.6);
+      }
+      prev = s;
+    }
+  }
+  return d;
+}
+// Bird's nest: a nest of twigs on your head, three eggs in it.
+float nest(vec3 p){
+  vec3 q = p - vec3(0.0, 0.74, -0.44);
+  float an = atan(q.z, q.x);
+  float tw = 0.02 * sin(an * 23.0 + q.y * 40.0) + 0.015 * sin(an * 37.0 - q.y * 60.0);
+  float bowl = max(length(vec2(length(q.xz) - 0.3, q.y + 0.02)) - 0.1 - tw, -(length(q - vec3(0.0, 0.12, 0.0)) - 0.27));
+  float eggs = 1e9;
+  for (int i = 0; i < 3; i++) {
+    float a = float(i) * 2.0944 + 0.5;
+    vec3 c = q - vec3(0.11 * cos(a), 0.03, 0.11 * sin(a));
+    c.xy = rot(c.xy, 0.4 * cos(a));
+    eggs = min(eggs, sdEll(c, vec3(0.06, 0.08, 0.06)));
+  }
+  return min(bowl * 0.8, eggs);
+}
+// Bonsai: a little windswept tree growing from the top of your head.
+float bonsaiLeaves(vec3 p){
+  vec3 b = vec3(0.0, 0.62, -0.46);
+  vec3 a1 = b + vec3(0.12, 0.25, 0.0), a2 = a1 + vec3(-0.18, 0.2, 0.05), a3 = a2 + vec3(0.25, 0.15, -0.05);
+  float leaf = 1e9;
+  for (int i = 0; i < 4; i++) {
+    vec3 o = i == 0 ? a3 + vec3(0.05, 0.05, 0.0) : i == 1 ? a1 + vec3(0.38, 0.08, 0.04) : i == 2 ? a2 + vec3(-0.12, 0.04, 0.02) : a2 + vec3(0.1, 0.12, -0.1);
+    vec3 c = p - o;
+    leaf = min(leaf, sdEll(c, vec3(0.2, 0.08, 0.16)) - 0.02 * sin(c.x * 40.0) * sin(c.z * 40.0));
+  }
+  return leaf * 0.8;
+}
+float bonsai(vec3 p){
+  vec3 b = vec3(0.0, 0.62, -0.46);
+  vec3 a1 = b + vec3(0.12, 0.25, 0.0), a2 = a1 + vec3(-0.18, 0.2, 0.05), a3 = a2 + vec3(0.25, 0.15, -0.05);
+  float d = min(min(sdRCone(p, b, a1, 0.07, 0.05), sdRCone(p, a1, a2, 0.05, 0.035)), sdRCone(p, a2, a3, 0.035, 0.02));
+  d = min(d, sdRCone(p, a1, a1 + vec3(0.32, 0.06, 0.04), 0.035, 0.015));
+  return min(min(d, bonsaiLeaves(p)), sdEll(p - b, vec3(0.18, 0.05, 0.18)));
+}
+// Tentacles: from the back of your head, curling and writhing.
+float tentacles(vec3 p){
+  float d = 1e9;
+  for (int i = 0; i < 6; i++) {
+    float fi = float(i);
+    float a = -1.2 + fi * 0.48;
+    vec3 prev = vec3(0.45 * sin(a), 0.35 + 0.2 * cos(a), -0.7);
+    vec3 dir = normalize(vec3(sin(a) * 1.2, cos(a) * 0.8 + 0.3, -0.4));
+    float r = 0.075;
+    for (int k = 0; k < 7; k++) {
+      float fk = float(k);
+      dir.xy = rot(dir.xy, (0.18 + 0.12 * sin(uTime * 1.3 + fi * 1.7 + fk * 0.6)) * (mod(fi, 2.0) * 2.0 - 1.0));
+      vec3 nx = prev + dir * 0.13;
+      float r2 = r * 0.8;
+      d = min(d, sdRCone(p, prev, nx, r, r2));
+      prev = nx; r = r2;
+    }
+  }
+  return d;
+}
+// Unicorn horn: one spiralled horn from your forehead.
+float unicorn(vec3 p){
+  vec3 a = vec3(0.0, 0.42, -0.06), b = vec3(0.0, 1.12, 0.2);
+  vec3 ax = normalize(b - a);
+  vec3 q = p - a;
+  float h = dot(q, ax);
+  vec3 r = q - ax * h;
+  float an = atan(r.x, dot(r, normalize(cross(ax, vec3(1.0, 0.0, 0.0)))));
+  float d = sdRCone(p, a, b, 0.075, 0.004);
+  return d + 0.01 * sin(an + h * 55.0) * smoothstep(0.75, 0.0, h);
+}
+// Dragon frills: fans of webbing either side of your head, spreading as you talk.
+float frills(vec3 p){
+  vec3 q = vec3(abs(p.x), p.yz) - vec3(0.28, 0.0, -0.62);
+  q.xz = rot(q.xz, 0.5);
+  float spread = 0.75 + 0.35 * uVoice;
+  float an = atan(q.y, q.x);
+  float r = length(q.xy);
+  float edge = 0.5 + 0.35 * spread - 0.06 * abs(sin(an * 6.0));
+  float web = max(max(r - edge, 0.12 - r), max(abs(q.z) - 0.008, abs(an) - 1.25 * spread));
+  float seg = 0.42 * spread;
+  float sa = an - seg * floor(an / seg + 0.5);
+  vec2 sp = vec2(cos(sa), sin(sa)) * r;
+  float spine = max(length(vec2(sp.y, q.z)) - 0.014, max(r - edge - 0.04, max(0.1 - r, abs(an) - 1.3 * spread)));
+  return min(web, spine);
+}
+// Feather crest: a fan of long feathers from the back of your head.
+float crest(vec3 p){
+  float d = 1e9;
+  for (int i = 0; i < 7; i++) {
+    float fi = float(i);
+    float a = -0.75 + fi * 0.25;
+    vec3 q = p - vec3(0.0, 0.62, -0.62);
+    q.xy = rot(q.xy, a * 0.9);
+    q.yz = rot(q.yz, 0.5 + 0.06 * sin(uTime * 1.5 + fi));
+    q.y -= 0.32;
+    q.z += 0.25 * q.y * q.y;
+    d = min(d, sdEll(q, vec3(0.055, 0.34, 0.012)) * 0.5);
+  }
+  return d;
+}
+// Flame crown: tongues of fire flickering up round the top of your head.
+float flame(vec3 p){
+  vec3 q = p - vec3(0.0, 0.5, -0.42);
+  float d = 1e9;
+  for (int i = 0; i < 10; i++) {
+    float fi = float(i);
+    float a = fi * 0.6283 + 0.2;
+    float h = 0.22 + 0.12 * hash(fi) + 0.06 * sin(uTime * (5.0 + hash(fi + 2.0) * 4.0) + fi);
+    vec3 c = q - vec3(0.44 * cos(a), h * 0.6, 0.44 * sin(a));
+    c.x += 0.03 * sin(uTime * 7.0 + c.y * 12.0 + fi);
+    float w = 0.09 * smoothstep(h * 1.1, -h * 0.4, c.y);
+    d = smin(d, sdEll(c, vec3(w + 0.01, h, w + 0.01)) * 0.7, 0.06);
+  }
+  return d;
+}
+// Water halo: a ring of rippling water round your head, drops circling it.
+float waterhalo(vec3 p){
+  vec3 q = p - vec3(0.0, 0.4, -0.42);
+  q.yz = rot(q.yz, 0.3);
+  float an = atan(q.z, q.x);
+  float ring = length(vec2(length(q.xz) - 0.72, q.y)) - 0.06 - 0.02 * sin(an * 7.0 + uTime * 3.0);
+  float drops = 1e9;
+  for (int i = 0; i < 7; i++) {
+    float a = float(i) * 0.8976 + uTime * 0.8;
+    drops = min(drops, length(q - vec3(0.86 * cos(a), 0.08 * sin(uTime * 2.0 + float(i)), 0.86 * sin(a))) - 0.035);
+  }
+  return min(ring * 0.8, drops);
+}
+// Storm cloud: a dark cloud over your head, lightning flashing down past you.
+float stormCloud(vec3 p){
+  vec3 q = p - vec3(0.0, 1.0, -0.42);
+  float d = length(q) - 0.25;
+  for (int i = 0; i < 6; i++) { float a = float(i) * 1.047; d = smin(d, length(q - vec3(0.34 * cos(a), 0.04 * sin(a * 2.0), 0.24 * sin(a))) - 0.17, 0.12); }
+  return d;
+}
+float stormBolt(vec3 p){
+  float d = 1e9;
+  for (int k = 0; k < 2; k++) {
+    float fk = float(k);
+    float cyc = floor(uTime * 0.7 + fk * 0.5);
+    if (fract(uTime * 0.7 + fk * 0.5) > 0.22) continue;
+    float sx = (fk * 2.0 - 1.0) * (0.55 + 0.15 * hash(cyc + fk));
+    vec3 prev = vec3(sx * 0.6, 0.85, -0.42);
+    for (int i = 1; i <= 6; i++) {
+      float fi = float(i);
+      vec3 nx = vec3(sx + 0.12 * (hash(cyc * 7.0 + fi + fk) - 0.5) * 2.0, 0.85 - fi * 0.26, -0.42 + 0.1 * (hash(cyc + fi * 3.0) - 0.5));
+      d = min(d, sdRCone(p, prev, nx, 0.016, 0.012));
+      prev = nx;
+    }
+  }
+  return d;
+}
+float storm(vec3 p){ return min(stormCloud(p), stormBolt(p)); }
+// Ice spikes: a crown of jagged ice, clear at the tips.
+float icespikes(vec3 p){
+  vec3 q = p - vec3(0.0, 0.42, -0.42);
+  float d = abs(length(vec2(length(q.xz) - 0.5, q.y))) - 0.05;
+  for (int i = 0; i < 13; i++) {
+    float fi = float(i);
+    float a = fi * 0.4833 + 0.2 * hash(fi);
+    vec3 o = vec3(0.5 * cos(a), 0.0, 0.5 * sin(a));
+    vec3 tip = o + vec3(0.15 * cos(a) * hash(fi + 1.0), 0.22 + 0.32 * hash(fi + 2.0), 0.15 * sin(a) * hash(fi + 1.0));
+    d = min(d, sdRCone(q, o, tip, 0.06, 0.004));
+  }
+  return d;
+}
+// Eclipse: a black disc behind your head, the sun's corona flaring round it.
+float eclipse(vec3 p){
+  vec3 c = p - vec3(0.0, 0.22, -1.1);
+  float disc = max(length(c.xy) - 0.78, abs(c.z) - 0.01);
+  float an = atan(c.y, c.x);
+  float ray = 0.08 + 0.1 * pow(abs(sin(an * 7.0 + uTime * 0.3)), 6.0) + 0.04 * sin(an * 23.0 - uTime);
+  float corona = max(max(length(c.xy) - 0.8 - ray, 0.77 - length(c.xy)), abs(c.z + 0.02) - 0.006);
+  return min(disc, corona);
+}
+// Black hole: a dark sphere behind your head, a glowing disc swirling round it.
+float bhCore(vec3 p){ return length(p - vec3(0.0, 0.3, -1.2)) - 0.42; }
+float bhDisc(vec3 p){
+  vec3 q = p - vec3(0.0, 0.3, -1.2);
+  q.yz = rot(q.yz, 0.35);
+  q.xy = rot(q.xy, -0.25);
+  float r = length(q.xz);
+  return max(max(r - 1.25, 0.5 - r), abs(q.y) - 0.008 - 0.01 * (1.0 - smoothstep(0.5, 1.2, r)));
+}
+float blackhole(vec3 p){ return min(bhCore(p), bhDisc(p)); }
+// Planets: four small worlds orbiting you, one with rings.
+float planets(vec3 p){
+  vec3 q = p - vec3(0.0, 0.15, -0.42);
+  float d = 1e9;
+  for (int i = 0; i < 4; i++) {
+    float fi = float(i);
+    float R = 0.72 + fi * 0.16;
+    float t = uTime * (0.6 - fi * 0.1) + fi * 1.7;
+    vec3 o = vec3(R * cos(t), 0.0, R * sin(t));
+    o.yz = rot(o.yz, 0.25 + fi * 0.12);
+    o.xy = rot(o.xy, (fi - 1.5) * 0.15);
+    float rr = 0.08 + 0.05 * hash(fi + 4.0);
+    vec3 l = q - o;
+    d = min(d, length(l) - rr);
+    if (i == 2) { l.yz = rot(l.yz, 0.5); d = min(d, max(abs(length(l.xz) - rr * 1.9) - rr * 0.45, abs(l.y) - 0.004)); }
+  }
+  return d;
+}
+// Glowing brain: your brain showing at the top of your head, pulsing.
+float brain(vec3 p){
+  vec3 q = p - vec3(0.0, 0.5, -0.48);
+  float b = sdEll(q, vec3(0.52, 0.36, 0.62));
+  float gy = 0.025 * sin(q.x * 26.0 + 3.0 * sin(q.z * 14.0)) * sin(q.z * 22.0 + 2.0 * sin(q.y * 20.0));
+  b = max(b + gy, 0.012 - abs(q.x));
+  return max(b * 0.75, 0.25 - p.y);
+}
+// Wire cage: a hollow cage of wire round your head.
+float cage(vec3 p){
+  vec3 e = p - vec3(0.0, 0.08, -0.44);
+  float shell = abs(sdEll(e, vec3(0.72, 0.84, 0.76))) - 0.012;
+  float an = atan(e.z, e.x);
+  float seg = 6.2831853 / 14.0;
+  float mer = abs(an - seg * floor(an / seg + 0.5)) * length(e.xz) - 0.012;
+  float lat = abs(e.y - 0.16 * floor(e.y / 0.16 + 0.5)) - 0.012;
+  return max(shell, min(mer, lat)) * 0.8;
+}
 float map(vec3 p){
+  if (uShape == S_HOOD) return hood(p);
+  if (uShape == S_WIZARD) return wizard(p);
+  if (uShape == S_TOPHAT) return tophat(p);
+  if (uShape == S_TURBAN) return turban(p);
+  if (uShape == S_BEANIE) return beanie(p);
+  if (uShape == S_CATEARS) return catears(p);
+  if (uShape == S_TV) return tv(p);
+  if (uShape == S_LANTERN) return lantern(p);
+  if (uShape == S_FISHBOWL) return fishbowl(p);
+  if (uShape == S_SNOWGLOBE) return snowglobe(p);
+  if (uShape == S_PUMPKIN) return pumpkin(p);
+  if (uShape == S_DISCO) return disco(p);
+  if (uShape == S_LOWPOLY) return lowpoly(p);
+  if (uShape == S_VOXEL) return voxel(p);
+  if (uShape == S_PAPER) return paper(p);
+  if (uShape == S_BALLOON) return balloon(p);
+  if (uShape == S_KNIT) return knit(p);
+  if (uShape == S_MUSHROOM) return mushroom(p);
+  if (uShape == S_CORAL) return coral(p);
+  if (uShape == S_IVY) return ivy(p);
+  if (uShape == S_NEST) return nest(p);
+  if (uShape == S_BONSAI) return bonsai(p);
+  if (uShape == S_TENTACLES) return tentacles(p);
+  if (uShape == S_UNICORN) return unicorn(p);
+  if (uShape == S_FRILLS) return frills(p);
+  if (uShape == S_CREST) return crest(p);
+  if (uShape == S_FLAME) return flame(p);
+  if (uShape == S_WATERHALO) return waterhalo(p);
+  if (uShape == S_STORM) return storm(p);
+  if (uShape == S_ICESPIKES) return icespikes(p);
+  if (uShape == S_ECLIPSE) return eclipse(p);
+  if (uShape == S_BLACKHOLE) return blackhole(p);
+  if (uShape == S_PLANETS) return planets(p);
+  if (uShape == S_BRAIN) return brain(p);
+  if (uShape == S_CAGE) return cage(p);
   if (uShape == S_SHATTER) return shatter(p);
   if (uShape == S_MELT) return melt(p);
   if (uShape == S_ANTLERS) return antlers(p);
@@ -965,7 +1472,7 @@ void main(){
   float ao = 0.55 + 0.45 * clamp(map(p + n * 0.08) / 0.08, 0.0, 1.0);
   vec3 base = uCol;
   float shine = 0.35;
-  if (uShape == S_CRYSTALS || uShape == S_METAL || uShape == S_CIRCLET || uShape == S_SHARDS || uShape == S_GEARS || uShape == S_HELM || uShape == S_PAULDRONS || uShape == S_PHONES) shine = 0.9;
+  if (uShape == S_CRYSTALS || uShape == S_METAL || uShape == S_CIRCLET || uShape == S_SHARDS || uShape == S_GEARS || uShape == S_HELM || uShape == S_PAULDRONS || uShape == S_PHONES || uShape == S_TV || uShape == S_LANTERN || uShape == S_DISCO || uShape == S_BALLOON || uShape == S_CAGE || uShape == S_UNICORN || uShape == S_TOPHAT) shine = 0.9;
   if (uFill == 1) base = tri(p, n);
   if (uFill == 2) base = texture2D(uTex, (P - uCamMap.xy) / uCamMap.zw / uCamSize).rgb;
   vec3 col = base * (0.22 + 0.9 * diff) * ao + vec3(spec * shine) + base * fres * 0.25;
@@ -999,6 +1506,60 @@ void main(){
   if (uShape == S_THORNHALO) col *= 0.45;
   if (uShape == S_CLOUD && cloudPuff(p) < 0.01) col = mix(uCol, vec3(0.92), 0.65) * (0.55 + 0.5 * diff) + vec3(0.1) * fres;
   if (uFill == 0 && uShape == S_PETALS) col = mix(uCol, vec3(1.0), 0.2) * (0.6 + 0.55 * diff) + vec3(spec * 0.3);
+  // Third set: natural colours, lights and glass.
+  if (uFill == 0) {
+    if (uShape == S_PUMPKIN) col = mix(col, mix(vec3(1.0, 0.45, 0.08), uCol, 0.25) * (0.3 + 0.85 * diff) * ao + vec3(spec * 0.3), p.y > 0.66 ? 0.0 : 0.85);
+    if (uShape == S_PUMPKIN && p.y > 0.66) col = vec3(0.25, 0.45, 0.15) * (0.4 + 0.7 * diff);
+    if (uShape == S_MUSHROOM) {
+      vec3 q = p - vec3(0.0, 0.5, -0.42);
+      vec3 s = floor(q * 4.5);
+      float spot = smoothstep(0.32, 0.28, length(fract(q * 4.5) - 0.5)) * step(0.45, hash(dot(s, vec3(7.0, 13.0, 29.0))));
+      vec3 capc = mix(vec3(0.85, 0.12, 0.1), uCol, 0.3);
+      col = q.y < 0.0 ? vec3(0.9, 0.82, 0.7) * (0.35 + 0.5 * diff) : mix(capc, vec3(0.97), spot) * (0.3 + 0.85 * diff) * ao + vec3(spec * 0.4);
+    }
+    if (uShape == S_BONSAI || uShape == S_IVY) {
+      bool green = uShape == S_IVY || bonsaiLeaves(p) < 0.01;
+      vec3 leafc = mix(vec3(0.2, 0.55, 0.2), uCol, 0.25);
+      col = (green ? leafc : vec3(0.42, 0.28, 0.16)) * (0.3 + 0.85 * diff) * ao + vec3(spec * 0.15);
+    }
+    if (uShape == S_NEST) col = (p.y > 0.7 && length(p.xz - vec2(0.0, -0.44)) < 0.2 ? vec3(0.62, 0.8, 0.88) : vec3(0.5, 0.35, 0.2)) * (0.3 + 0.85 * diff) * ao + vec3(spec * 0.2);
+    if (uShape == S_CORAL) col = mix(vec3(1.0, 0.45, 0.45), uCol, 0.35) * (0.35 + 0.8 * diff) * ao;
+    if (uShape == S_DISCO) {
+      // Mirror tiles: each tile tilts a little and catches the light on its own.
+      vec3 q = normalize(p - vec3(0.0, 0.08, -0.46));
+      vec2 uv = vec2(atan(q.z, q.x) * 9.0, asin(q.y) * 9.0);
+      vec2 id = floor(uv);
+      float h = hash(dot(id, vec2(17.0, 59.0)));
+      float grout = smoothstep(0.06, 0.1, min(min(fract(uv.x), 1.0 - fract(uv.x)), min(fract(uv.y), 1.0 - fract(uv.y))));
+      float flash = pow(0.5 + 0.5 * sin(uTime * 2.0 + h * 40.0), 12.0);
+      col = (mix(uCol, vec3(1.0), 0.5) * (0.15 + 0.9 * h * diff) + vec3(1.0) * flash) * grout;
+    }
+    if (uShape == S_BALLOON) col = uCol * (0.3 + 0.8 * diff) + vec3(spec * spec * 2.0) + vec3(fres * 0.3);
+    if (uShape == S_FISHBOWL && bowlFish(p) < bowlGlass(p)) col = vec3(1.0, 0.5, 0.1) * (0.5 + 0.6 * diff) + vec3(spec);
+  }
+  // Lights of the third set.
+  if (uShape == S_FLAME) {
+    float h = clamp((p.y - 0.5) / 0.5, 0.0, 1.0);
+    col = mix(mix(vec3(1.0, 0.95, 0.7), vec3(1.0, 0.5, 0.1), h), mix(uCol, vec3(1.0, 0.2, 0.05), 0.4), h * h) * (1.1 - 0.4 * fres);
+  }
+  if (uShape == S_ECLIPSE) col = length((p - vec3(0.0, 0.22, -1.1)).xy) < 0.785 ? vec3(0.01) + vec3(0.3) * fres : mix(uCol, vec3(1.0, 0.95, 0.85), 0.6) * 1.3;
+  if (uShape == S_BLACKHOLE) {
+    if (bhCore(p) < bhDisc(p)) col = vec3(0.0);
+    else {
+      vec3 q = p - vec3(0.0, 0.3, -1.2);
+      float r = length(q);
+      float sw = 0.6 + 0.4 * sin(atan(q.z, q.x) * 3.0 - uTime * 2.0 + r * 12.0);
+      col = mix(vec3(1.0, 0.9, 0.7), mix(uCol, vec3(1.0, 0.4, 0.1), 0.5), smoothstep(0.5, 1.2, r)) * sw * 1.3;
+    }
+  }
+  if (uShape == S_STORM) {
+    if (stormBolt(p) < stormCloud(p)) col = vec3(0.85, 0.9, 1.0) * 1.5;
+    else col = mix(vec3(0.18, 0.2, 0.26), uCol * 0.3, 0.3) * (0.5 + 0.7 * diff) + vec3(0.7, 0.8, 1.0) * step(0.0, 0.22 - fract(uTime * 0.7)) * 0.5;
+  }
+  if (uShape == S_BRAIN) col = mix(col, mix(uCol, vec3(1.0, 0.6, 0.9), 0.4) * 1.3, 0.35 + 0.3 * sin(uTime * 3.0 - p.z * 8.0) + 0.3 * uVoice);
+  if (uShape == S_LANTERN) col += mix(uCol, vec3(1.0, 0.8, 0.4), 0.6) * 0.35 * (0.8 + 0.2 * sin(uTime * 6.0));
+  if (uShape == S_UNICORN && uFill == 0) col = mix(col, vec3(1.0, 0.9, 1.0) * (0.6 + 0.5 * diff), 0.35) + vec3(0.6, 0.4, 1.0) * fres * 0.6;
+  if (uShape == S_TV && uFill == 0) col = mix(col, vec3(0.45, 0.3, 0.18) * (0.3 + 0.85 * diff) + vec3(spec * 0.6), 0.5);
   if (uShape == S_ROUND && uFill == 0) {
     // Glass: clear face-on, bright at the rim, with the light's highlight.
     float a = clamp(0.03 + 0.7 * fres * fres + spec * spec, 0.0, 1.0);
@@ -1029,6 +1590,21 @@ void main(){
   if (uShape == S_JELLY) {
     sheer = 0.35 + 0.45 * fres + 0.3 * spec;
     col = mix(uCol, vec3(1.0), 0.35 + 0.3 * fres) * (0.6 + 0.5 * diff) + vec3(spec) + uCol * 0.3 * (0.5 + 0.5 * sin(uTime * 2.0 - p.y * 8.0));
+  }
+  // Glass of the third set: the fishbowl, the snow globe, the water halo and the ice.
+  if ((uShape == S_FISHBOWL && bowlGlass(p) <= bowlFish(p)) || (uShape == S_SNOWGLOBE && globeGlass(p) < min(globeSnow(p), globeBase(p)))) {
+    sheer = clamp(0.04 + 0.7 * fres * fres + spec * spec, 0.0, 1.0);
+    col = mix(uCol, vec3(1.0), 0.6) * (0.5 + 0.5 * diff) + vec3(spec * spec);
+  }
+  if (uShape == S_SNOWGLOBE && globeSnow(p) < globeBase(p) && globeSnow(p) < globeGlass(p)) col = vec3(1.0);
+  if (uShape == S_SNOWGLOBE && globeBase(p) < 0.01 && uFill == 0) col = vec3(0.4, 0.25, 0.14) * (0.35 + 0.8 * diff) + vec3(spec * 0.4);
+  if (uShape == S_WATERHALO) {
+    sheer = 0.35 + 0.5 * fres + 0.4 * spec;
+    col = mix(uCol, vec3(0.6, 0.85, 1.0), 0.5) * (0.5 + 0.6 * diff) + vec3(spec) + vec3(0.3) * fres;
+  }
+  if (uShape == S_ICESPIKES) {
+    sheer = 0.5 + 0.4 * fres + 0.3 * spec + 0.2 * smoothstep(0.75, 0.5, p.y);
+    col = mix(uCol, vec3(0.8, 0.95, 1.0), 0.6) * (0.5 + 0.6 * diff) + vec3(spec * 1.2) + vec3(0.4) * fres;
   }
   if (sheer < 1.0) { gl_FragColor = vec4(col * sheer, sheer); return; }
   gl_FragColor = vec4(col, 1.0);
