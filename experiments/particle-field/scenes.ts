@@ -545,6 +545,22 @@ export const GENERATIVE: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...GENERATIVE);
 
+// --- Ink & smoke: the fluid carries a dye of the palette's colours ----------------
+// Each one shows another way to build with it: what pours the dye in (a
+// point, a line, a ring, bursts), what moves the fluid (the particles' push,
+// wells, wind, gravity, rising heat) and how long the dye lasts.
+export const INKS: [string, Partial<Settings>][] = [
+  ['Incense', { ...FLUID, count: 1500, size: 0.6, render: 'dots', emitter: 'point', emitMode: 'steady', emitRate: 0.25, emitX: 0.5, emitY: 0.85, emitOut: false, launchSpeed: 0.6, launchDir: 270, launchSpread: 10, lifespan: 9, lifeFade: 'out', fluidInk: 0.5, fluidInkFade: 0.95, fluidRise: 0.35, fluidPush: 0.2, trail: 0.3, palette: 'mono', colorBy: 'age' }],
+  ['Whirlpool dye', { ...FLUID, count: 6000, size: 0.8, render: 'dots', emitter: 'ring', emitMode: 'steady', emitRate: 0.6, emitX: 0.5, emitY: 0.5, emitSize: 320, emitOut: false, launchSpeed: 0.8, launchSpread: 20, lifespan: 8, lifeFade: 'out', wells: '0.5,0.5,vortex', wellForce: 1.2, wellRange: 420, showWells: false, fluidInk: 0.85, fluidInkFade: 0.85, fluidPush: 0.9, palette: 'deepsea', colorBy: 'radial' }],
+  ['Ink curtain', { ...FLUID, count: 3000, size: 0.8, render: 'dots', emitter: 'line', emitMode: 'steady', emitRate: 0.2, emitX: 0.5, emitY: 0.03, emitSize: 900, emitOut: false, launchSpeed: 2, launchDir: 90, launchSpread: 6, lifespan: 6, lifeFade: 'out', gravity: 0.5, edges: 'bounce', fluidInk: 0.6, fluidInkFade: 0.85, fluidPush: 0.6, palette: 'sepia', colorBy: 'age' }],
+  ['Eruption', { ...FLUID, count: 6000, size: 1, render: 'embers', emitter: 'point', emitMode: 'burst', burstEvery: 2.2, burstSize: 0.3, emitX: 0.5, emitY: 0.9, emitOut: false, launchSpeed: 5, launchDir: 270, launchSpread: 40, lifespan: 4, lifeFade: 'out', gravity: 0.45, fluidInk: 0.8, fluidInkFade: 0.55, fluidRise: 0.7, fluidPush: 0.6, palette: 'magma', colorBy: 'age' }],
+  ['Crosswind chimney', { ...FLUID, count: 4000, size: 0.7, render: 'dots', emitter: 'line', emitMode: 'steady', emitRate: 0.5, emitX: 0.22, emitY: 0.92, emitSize: 40, emitOut: false, launchSpeed: 1.4, launchDir: 270, launchSpread: 12, lifespan: 7, lifeFade: 'out', wind: 0.45, windDir: 0, fluidInk: 0.6, fluidInkFade: 0.7, fluidRise: 0.45, fluidPush: 0.6, palette: 'noir', colorBy: 'age' }],
+  ['Nebula nursery', { ...FLUID, count: 5000, size: 1.1, render: 'glow', emitter: 'circle', emitMode: 'steady', emitRate: 0.4, emitX: 0.5, emitY: 0.5, emitSize: 160, emitOut: true, launchSpeed: 0.7, launchSpread: 360, lifespan: 9, lifeFade: 'swell', wells: '0.5,0.5,vortex;0.3,0.35,attract;0.7,0.65,attract', wellForce: 0.6, wellRange: 320, showWells: false, fluidInk: 0.7, fluidInkFade: 0.9, fluidPush: 0.8, palette: 'cosmic', colorBy: 'age' }],
+  ['Pulse bloom', { ...FLUID, count: 5000, size: 0.8, render: 'sparkles', emitter: 'point', emitMode: 'burst', burstEvery: 1.4, burstSize: 0.25, emitX: 0.5, emitY: 0.5, emitOut: true, launchSpeed: 4, launchSpread: 360, lifespan: 3, lifeFade: 'out', fluidInk: 0.9, fluidInkFade: 0.6, fluidPush: 0.8, palette: 'neon', colorBy: 'age' }],
+  ['Implosion', { ...FLUID, count: 6000, size: 0.8, render: 'dots', emitter: 'ring', emitMode: 'burst', burstEvery: 3, burstSize: 0.35, emitX: 0.5, emitY: 0.5, emitSize: 380, emitOut: false, launchSpeed: 3.5, launchSpread: 0, lifespan: 4, lifeFade: 'out', fluidInk: 0.85, fluidInkFade: 0.7, fluidRise: 0.2, fluidPush: 0.9, palette: 'sunset', colorBy: 'age' }],
+];
+PRESETS.push(...INKS);
+
 // Characters: you, styled, in a world made of particles. Each pairs a
 // character look with an environment that suits it.
 const ch = (style: Settings['obsYouStyle'], head: Settings['obsYouHeadShape'], fx: Settings['obsFigureFx'], more: Partial<Settings> = {}): Partial<Settings> => ({
@@ -600,10 +616,10 @@ export const CHARACTERS: [string, Partial<Settings>][] = [
 PRESETS.push(...CHARACTERS);
 
 // Preset families: each built around one engine feature (see the proposal doc).
-export type Family = 'all' | 'characters' | 'generative' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds';
+export type Family = 'all' | 'characters' | 'generative' | 'inks' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds';
 export const FAMILIES: [Family, string][] = [
   ['all', 'All'], ['characters', 'Characters'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
-  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['crowds', 'Big crowds'], ['generative', 'Generative'], ['growth', 'Growth'], ['stories', 'Stories'],
+  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['crowds', 'Big crowds'], ['generative', 'Generative'], ['inks', 'Ink & smoke'], ['growth', 'Growth'], ['stories', 'Stories'],
 ];
 export const FAMILY_OF: Record<string, Family> = {};
 for (const [fam, names] of [
@@ -628,7 +644,8 @@ for (const [fam, names] of [
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],
   ['fractals', FRACTALS.map(([n]) => n).join(', ')],
   ['crowds', CROWDS.map(([n]) => n).join(', ')],
-  ['generative', GENERATIVE.map(([n]) => n).join(', ')],
+  ['generative', GENERATIVE.filter(([, p]) => !p.fluidInk).map(([n]) => n).join(', ')],
+  ['inks', [...GENERATIVE.filter(([, p]) => p.fluidInk), ...INKS].map(([n]) => n).join(', ')],
   ['characters', CHARACTERS.map(([n]) => n).join(', ')],
 ] as [Family, string][]) for (const n of names.split(', ')) FAMILY_OF[n] = fam;
 
@@ -1005,3 +1022,4 @@ Object.assign(ADDED, Object.fromEntries(MATERIAL_SURFACES.map(([n]) => [n, '2026
 Object.assign(ADDED, Object.fromEntries(GPU_FIELDS.map(([n]) => [n, '2026-12-03T02:00'])));
 Object.assign(ADDED, Object.fromEntries(FRACTALS.map(([n]) => [n, '2026-12-06T02:30'])));
 Object.assign(ADDED, Object.fromEntries(GENERATIVE.map(([n]) => [n, '2026-12-19T20:00'])));
+Object.assign(ADDED, Object.fromEntries(INKS.map(([n]) => [n, '2026-12-21T01:45'])));
