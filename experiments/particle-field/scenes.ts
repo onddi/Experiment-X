@@ -528,7 +528,7 @@ const snd = (name: string, more: Partial<Settings> = {}): Partial<Settings> => (
 export const CHARACTERS: [string, Partial<Settings>][] = [
   // A gold-seamed king rising out of a lava lake, ash and sparks drifting up.
   ['Molten crown', { ...ch('kintsugi', 'crown', 'emit'), count: 2600, size: 2.6, render: 'lava', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.07, speed: 0.45, gravity: -0.1, trail: 0, friction: 0.05, jitter: 0.01, palette: 'magma', colorBy: 'palette', glow: false,
-    gfxBloom: 0.8, gfxSpread: 0.6, gfxRays: 0.35, gfxTint: 'amber', gfxHaze: 0.3, gfxGrain: 0.15, gfxVignette: 0.55, ...snd('Half-time dub', { sndTimbre: 'darkpiano' }) }],
+    gfxBloom: 0.45, gfxSpread: 0.6, gfxRays: 0.35, gfxTint: 'amber', gfxHaze: 0.3, gfxGrain: 0.15, gfxVignette: 0.55, ...snd('Half-time dub', { sndTimbre: 'darkpiano' }) }],
   // A thundergod under a storm cloud: slanting rain, lightning across the screen.
   ['Storm bringer', { ...ch('god', 'storm', 'lightning'), count: 9000, size: 1.1, render: 'rain', gravity: 1.2, wind: 0.5, windDir: 0, flow: 0.3, flowType: 'curl', flowScale: 0.004, flowSpeed: 0.5, speed: 2, trail: 0.6, friction: 0.02, jitter: 0.02, palette: 'ice', colorBy: 'speed', glow: true,
     gfxFlare: 0.5, gfxSplit: 0.25, gfxKick: 0.9, gfxGrade: 'ocean', gfxGradeAmt: 0.4, gfxVignette: 0.6, ...snd('Drum and bass') }],
@@ -537,7 +537,7 @@ export const CHARACTERS: [string, Partial<Settings>][] = [
     gfxLens: 'liquid', gfxShock: 0.6, gfxGrade: 'ocean', gfxGradeAmt: 0.5, gfxHaze: 0.4, gfxVignette: 0.7, ...snd('Fog machine', { sndTimbre: 'bubble' }) }],
   // Neon tunnel: neon light spiralling away behind a horned oni, on an old CRT.
   ['Neon oni', { ...ch('oni', 'horns', 'echoes'), count: 3000, size: 1.5, render: 'neon', flow: 0.9, flowType: 'spiral', flowScale: 0.003, flowSpeed: 0.3, speed: 1.4, trail: 0.7, friction: 0.03, jitter: 0.02, palette: 'synthwave', colorBy: 'radial', glow: true,
-    gfxFeedback: 'tunnel', gfxZoom: 0.6, gfxSpin: 0.2, gfxLength: 0.85, gfxSurface: 'crt', gfxCell: 6, gfxSurfMix: 0.5, gfxBloom: 0.7, gfxSplit: 0.4, ...snd('Phonk') }],
+    gfxSurface: 'crt', gfxCell: 6, gfxSurfMix: 0.5, gfxBloom: 0.7, gfxSplit: 0.4, ...snd('Phonk') }],
   // A TV head lost between channels: glyph rain, VHS tracking and glitches.
   ['Ghost signal', { ...ch('holo', 'tv', 'echoes'), count: 1600, size: 2.4, render: 'glyphs', glyphSet: 'katakana', glyphPick: 'random', glyphChange: 'flicker', glyphRate: 0.02, glyphFont: 'mono', glyphScale: 1, glyphRotate: 'none', gravity: 1, flow: 0, trail: 0.88, friction: 0.03, jitter: 0, speed: 1, palette: 'toxic', colorBy: 'speed', glow: true,
     gfxSurface: 'vhs', gfxGlitch: 0.45, gfxGlitchOn: 'random', gfxBloom: 0.5, gfxGrain: 0.35, ...snd('Chiptune', { sndLofi: 0.5, sndLofiMode: 'radio' }) }],
@@ -552,9 +552,9 @@ export const CHARACTERS: [string, Partial<Settings>][] = [
     gfxLens: 'kaleido', gfxSlices: 8, gfxLensMix: 0.6, gfxBloom: 0.5, gfxVignette: 0.5, ...snd('Marimba party', { sndTimbre: 'guitar' }) }],
   // A masked ball in a hall of mirrors: heart-shaped bokeh, reflected and spinning.
   ['Masked ball', { ...ch('masquerade', 'face', 'twin'), obsYouLayers: 'face', count: 400, size: 3.4, sizeVar: 0.6, render: 'bokeh', bokehShape: 'heart', depth: 1, depthParallax: 0.5, depthSoft: 0.7, depthFocus: 0.5, flow: 0.2, flowScale: 0.002, flowSpeed: 0.08, trail: 0, friction: 0.04, jitter: 0.02, palette: 'club', colorBy: 'depth', glow: true,
-    gfxFeedback: 'mirror', gfxZoom: 0.55, gfxSpin: 0.3, gfxLength: 0.8, gfxBloom: 0.6, ...snd('Jazz club') }],
+    gfxBloom: 0.6, gfxRays: 0.3, gfxVignette: 0.6, ...snd('Jazz club') }],
   // An ice queen: frost spreading across the screen, crowned in ice spikes.
-  ['Ice sovereign', { ...ch('light', 'icespikes', 'freeze'), count: 2400, size: 2.2, render: 'frost', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'glacier', colorBy: 'palette', glow: false,
+  ['Ice sovereign', { ...ch('light', 'icespikes', 'breath'), count: 2400, size: 2.2, render: 'frost', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'glacier', colorBy: 'palette', glow: false,
     gfxBloom: 0.7, gfxTint: 'ice', gfxFlare: 0.3, gfxGrade: 'ocean', gfxGradeAmt: 0.3, gfxVignette: 0.5, ...snd('Northern lights') }],
   // A predator's view: a swarm hunting you, seen through a heat camera.
   ['Heat seeker', { ...ch('thermal', 'antennae', 'swarm'), count: 1800, size: 2, render: 'arrows', flock: 1, flockAlign: 1.2, flockCohesion: 1, flockSep: 0.8, flockRange: 45, flow: 0.15, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, trail: 0.55, friction: 0.01, jitter: 0.06, palette: 'infra', colorBy: 'direction', glow: true,
