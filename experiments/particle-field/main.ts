@@ -1297,7 +1297,8 @@ const OB_SLOT_LOOK_KEYS = OB_SLOTS.flatMap((n) => (['Style', 'Colour', 'Alpha'] 
 function obSlot(n: ObSlot): ObPiece | null {
   const S = settings as unknown as Record<string, unknown>;
   const kind = S[obK(n, 'Kind')] as ObPiece['kind'] | 'none';
-  if (kind === 'none') return null;
+  // Extra pieces belong to Obstacles: off with it, even with your character on.
+  if (kind === 'none' || settings.obstacles === 'none') return null;
   return { kind, icon: String(S[obK(n, 'Icon')]), text: String(S[obK(n, 'Text')]), font: S[obK(n, 'Font')] as Settings['obsFont'], size: Number(S[obK(n, 'Size')]), angle: Number(S[obK(n, 'Angle')]), x: Number(S[obK(n, 'X')]), y: Number(S[obK(n, 'Y')]), spin: Number(S[obK(n, 'Spin')]), drift: Number(S[obK(n, 'Drift')]) };
 }
 const obSlotsOn = () => OB_SLOTS.filter((n) => obSlot(n));
@@ -1389,7 +1390,7 @@ function obIconTint(id: string, px: number, fill: CanvasRenderingContext2D['fill
 // only: just that obstacle (1 = the first, with its circles or silhouette).
 function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
   const S = settings;
-  if (S.obstacles === 'none') return;
+  if (S.obstacles === 'none' && !youOn()) return;
   for (const n of OB_SLOTS) {
     if (only && only !== n) continue;
     const p = obSlot(n);
@@ -1554,7 +1555,7 @@ function paintHead(g: CanvasRenderingContext2D) {
 
 function obstacleField(): ObField | null {
   const S = settings;
-  if (S.obstacles === 'none') return null;
+  if (S.obstacles === 'none' && !youOn()) return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
   const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
@@ -1648,7 +1649,7 @@ function toggleObstacle(x: number, y: number) {
 // scaled by the trail fade so it settles at the same look with any trail.
 function drawObstacles(fade: number, light: boolean) {
   drawThumb(fade, light);
-  if (settings.obstacles === 'none' || !settings.obsShow) return;
+  if ((settings.obstacles === 'none' && !youOn()) || !settings.obsShow) return;
   if (glOnly) glDirty2d = true;
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
@@ -4923,7 +4924,8 @@ function avatarLayer(): HTMLCanvasElement | null {
   });
   return A.any ? A.c : null;
 }
-const youOn = () => settings.obstacles === 'you';
+// Your character: its own switch, on alongside any obstacles.
+const youOn = () => settings.character;
 // Effects that need your face tracked, whatever Show is.
 const FACE_FX: Settings['obsFigureFx'][] = ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze', 'mood', 'moons', 'portal', 'swarm', 'heart', 'sand', 'blink', 'wink', 'kiss', 'tongue', 'quake', 'whisper'];
 // "you, head, demon": what Show and Style are, for the section's line.
@@ -4943,11 +4945,16 @@ function youStyleOfFace(): Settings['obsYouStyle'] {
 function youMigrate(): boolean {
   const S = settings;
   const o = S.obstacles;
+  if (o === 'you') {
+    // Before Character had its own switch, it was an obstacle kind.
+    Object.assign(S, { character: true, obstacles: 'none' });
+    return true;
+  }
   if (o !== 'body' && o !== 'head' && o !== 'figure') return false;
   if (o === 'figure') Object.assign(S, { obsYouShow: 'body', obsYouStyle: S.obsFigure, obsYouOpen: false, obsYouLayers: '' });
   else if (o === 'body') Object.assign(S, { obsYouShow: 'body', obsYouStyle: S.obsBodyFace ? youStyleOfFace() : 'plain', obsYouOpen: S.obsBodyFace, obsYouLayers: '' });
   else Object.assign(S, { obsYouShow: S.obsHeadParts === 'features' ? 'face' : 'head', obsYouStyle: S.obsHeadParts === 'head' ? 'plain' : youStyleOfFace(), obsYouOpen: S.obsHeadParts !== 'head', obsYouLayers: '' });
-  S.obstacles = 'you';
+  Object.assign(S, { character: true, obstacles: 'none' });
   return true;
 }
 // Show and Style, read into the settings the drawing uses.
@@ -4955,7 +4962,7 @@ let youSig = '';
 function youSync() {
   const S = settings;
   const migrated = youMigrate();
-  const sig = [S.obstacles, S.obsYouShow, S.obsYouKind, S.obsYouLayers, S.obsYouStyle, S.obsYouFaceStyle, S.obsYouBodyStyle, S.obsYouOpen, S.obsYouHead, S.obsYouHeadShape].join('|');
+  const sig = [S.character, S.obsYouShow, S.obsYouKind, S.obsYouLayers, S.obsYouStyle, S.obsYouFaceStyle, S.obsYouBodyStyle, S.obsYouOpen, S.obsYouHead, S.obsYouHeadShape].join('|');
   if (sig === youSig && !migrated) return;
   if (!youOn()) {
     youAs = null;
@@ -4986,7 +4993,7 @@ function youSync() {
       S.obsHeadParts = S.obsYouShow === 'face' ? 'features' : L.has('face') ? 'both' : 'head';
     }
   }
-  youSig = [S.obstacles, S.obsYouShow, S.obsYouKind, S.obsYouLayers, S.obsYouStyle, S.obsYouFaceStyle, S.obsYouBodyStyle, S.obsYouOpen, S.obsYouHead, S.obsYouHeadShape].join('|');
+  youSig = [S.character, S.obsYouShow, S.obsYouKind, S.obsYouLayers, S.obsYouStyle, S.obsYouFaceStyle, S.obsYouBodyStyle, S.obsYouOpen, S.obsYouHead, S.obsYouHeadShape].join('|');
   lookSync();
   headFrame++;
   if (migrated) {
@@ -4996,7 +5003,7 @@ function youSync() {
 }
 const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyCut() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose || lightHand() || lightFace());
 // Which keys can turn the camera or a tracker on or off.
-const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouBodyStyle', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
+const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'character', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouBodyStyle', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
 
 function grabCamera() {
   if (!cam.ready) return;
@@ -6335,7 +6342,7 @@ function revealTick(now: number) {
   if (now - rvAt < 120) return;
   if (shadow) return shadowTick(now);
   const live = (figureObs() && settings.obsFigure === 'camera') || (!figureObs() && settings.obsFaceSkin === 'camera');
-  const key = [settings.obstacles, bodyFrame, headFrame, settings.obsFigure, settings.obsFaceStyle, settings.obsFaceSkin, settings.obsColour, w, h, live ? Math.floor(now / 150) : 0].join('|');
+  const key = [settings.obstacles, settings.character, bodyFrame, headFrame, settings.obsFigure, settings.obsFaceStyle, settings.obsFaceSkin, settings.obsColour, w, h, live ? Math.floor(now / 150) : 0].join('|');
   if (key === rvKey) return;
   rvKey = key;
   rvAt = now;
@@ -6639,7 +6646,7 @@ const lampAt = () => [w * 0.06, h * 1.02] as const;
 const shCanvas = document.createElement('canvas');
 const SHADOW_SHADES: Rgb[] = Array.from({ length: 32 }, () => [22, 18, 30] as Rgb);
 function shadowTick(now: number) {
-  const key = ['shadow', settings.obstacles, bodyFrame, headFrame, w, h].join('|');
+  const key = ['shadow', settings.obstacles, settings.character, bodyFrame, headFrame, w, h].join('|');
   if (key === rvKey) return;
   rvKey = key;
   rvAt = now;
@@ -16922,7 +16929,7 @@ const EMIT_MODES: [string, string][] = [['steady', 'Steady stream'], ['burst', '
 const SPAWN_ON: [string, string][] = [['none', 'Off'], ['death', 'Burst when they die'], ['hit', 'Splash when they hit'], ['trail', 'A trail as they move'], ['beat', 'Bursts on the beat']];
 const HIT_WALLS: [string, string][] = [['none', 'Nothing (obstacles only)'], ['floor', 'A floor'], ['box', 'A floor and walls'], ['bowl', 'A bowl']];
 const HIT_DO: [string, string][] = [['bounce', 'Bounce'], ['slide', 'Slide'], ['stick', 'Stick'], ['pile', 'Pile up']];
-const hitOn = () => settings.hitWalls !== 'none' || (settings.hitObstacles && settings.obstacles !== 'none');
+const hitOn = () => settings.hitWalls !== 'none' || (settings.hitObstacles && (settings.obstacles !== 'none' || youOn()));
 const hasPointer = () => settings.pointerMode !== 'none';
 const hasClick = () => settings.click !== 'none';
 
@@ -17623,8 +17630,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['obstacles', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'camRate'],
-    power: { on: youOn, off: { obstacles: 'none' }, start: { obstacles: 'you' } },
+  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'camRate'],
+    power: { on: youOn, off: { character: false }, start: { character: true } },
     summary: () => (!youOn() ? 'off' : avatarOn() ? label(AVATAR_OPTS, settings.obsYouAvatar) : label(YOU_STYLES, settings.obsYouStyle)) },
   { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
   { kind: 'multi', key: 'obsYouLayers', label: 'Layers', options: YOU_LAYERS, show: () => youOn() && !avatarOn() },
@@ -17644,11 +17651,11 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'camRate', label: 'Cut-out updates per second', min: 1, max: 15, step: 1, show: () => youOn() && settings.obsYouShow === 'body' },
   { kind: 'select', key: 'obsColour', label: 'Colour', options: OB_COLOURS, show: youOn },
   { kind: 'range', key: 'obsForce', label: 'Push', min: 0.2, max: 2, step: 0.1, format: (v) => `${v.toFixed(1)}×`, show: youOn },
-  { kind: 'note', text: 'Uses the camera: it starts when you switch this on (it asks once). Your character takes the place of any Obstacles.', show: () => !youOn() },
+  { kind: 'note', text: 'Uses the camera: it starts when you switch this on (it asks once). It works alongside any Obstacles.', show: () => !youOn() },
 
   { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse'],
-    power: { on: () => settings.obstacles !== 'none' && !youOn(), off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
-    summary: () => (youOn() ? 'off' : settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
+    power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
+    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
   { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring']] },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
   { kind: 'select', key: 'obsFractal', label: 'Fractal', options: FRACTAL_ICONS, show: () => settings.obstacles === 'fractal' },
@@ -28905,7 +28912,7 @@ const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, f
 const REMIX_KEY = 'particle-field:remix';
 let remixCardList: RemixCard[] | null = null;
 // Scenes usable as donors: not ones that need your camera, a drawing or an image.
-const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && p.obstacles !== 'you' && p.obstacles !== 'body' && p.obstacles !== 'head' && p.obstacles !== 'figure' && !p.camHands && !p.poseOn;
+const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && !p.character && p.obstacles !== 'you' && p.obstacles !== 'body' && p.obstacles !== 'head' && p.obstacles !== 'figure' && !p.camHands && !p.poseOn;
 function remixCards(): RemixCard[] {
   if (remixCardList) return remixCardList;
   const cards: RemixCard[] = [];
@@ -29107,9 +29114,9 @@ function shuffle() {
       S[k] = D[k];
       keys.add(k as keyof Settings);
     }
-    if ((youOn() || settings.obstacles === 'body' || settings.obstacles === 'head' || settings.obstacles === 'figure') && !('obstacles' in patch) && !locked.has('obstacles')) {
-      settings.obstacles = 'none';
-      keys.add('obstacles');
+    if (youOn() && !('character' in patch) && patch.obstacles !== 'you' && !locked.has('character')) {
+      settings.character = false;
+      keys.add('character');
     }
     keys.add('camMode');
     // The instruments drawn over the field go too, so the new look shows
