@@ -16008,10 +16008,10 @@ function adaptQuality(dt: number, ms: number) {
 type Control = ControlBody & { show?: () => boolean };
 // Cards live on a page; pages are grouped by what you're trying to do:
 // Create the look, Perform with it, or make it React to music and camera.
-type Tab = 'presets' | 'look' | 'fx' | 'shape' | 'motion' | 'sound' | 'music' | 'camera' | 'timeline' | 'xfader' | 'knobs' | 'record' | 'links';
+type Tab = 'presets' | 'look' | 'fx' | 'shape' | 'character' | 'motion' | 'sound' | 'music' | 'camera' | 'timeline' | 'xfader' | 'knobs' | 'record' | 'links';
 type Intent = 'create' | 'perform' | 'react';
 const TABS: [Tab, string][] = [
-  ['look', 'Look'], ['fx', 'FX'], ['shape', 'Shape'], ['motion', 'Motion'],
+  ['look', 'Look'], ['fx', 'FX'], ['shape', 'Shape'], ['character', 'Character'], ['motion', 'Motion'],
   ['presets', 'Scenes'], ['timeline', 'Timeline'], ['xfader', 'Crossfader'], ['knobs', 'On-screen controls'], ['record', 'Device'],
   ['sound', 'Sound'], ['music', 'Music'], ['camera', 'Camera'], ['links', 'Connections'],
 ];
@@ -16021,6 +16021,7 @@ const TAB_ICONS: Record<Tab, string> = {
   fx: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
   shape: '<path d="M12 3.5l2.5 5.5 6 .6-4.5 4 1.3 5.9L12 16.6l-5.3 2.9L8 13.6l-4.5-4 6-.6z"/>',
   motion: '<path d="M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0"/>',
+  character: '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-4 3.8-6.2 7.5-6.2s6.7 2.2 7.5 6.2"/>',
   presets: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   timeline: '<path d="M4 6v12M20 6v12"/><rect x="7" y="9" width="5" height="6" rx="1"/><rect x="13" y="9" width="4" height="6" rx="1"/>',
   xfader: '<path d="M4 12h16"/><rect x="10" y="6.5" width="4" height="11" rx="1.2"/>',
@@ -16032,7 +16033,7 @@ const TAB_ICONS: Record<Tab, string> = {
   links: '<path d="M10.5 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1M13.5 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/>',
 };
 const INTENTS: [Intent, string, Tab[]][] = [
-  ['create', 'Edit', ['shape', 'motion', 'look', 'fx', 'sound']],
+  ['create', 'Edit', ['shape', 'character', 'motion', 'look', 'fx', 'sound']],
   ['react', 'React', ['music', 'camera', 'links']],
   ['perform', 'Play', ['presets', 'timeline', 'knobs', 'record']],
 ];
@@ -16055,6 +16056,7 @@ type Folder = { id: string; label: string; tabs: Tab[]; icon: string };
 const FOLDERS: Folder[] = [
   { id: 'scenes', label: 'Scenes', tabs: ['presets'], icon: TAB_ICONS.presets },
   { id: 'shape', label: 'Shape', tabs: ['shape'], icon: TAB_ICONS.shape },
+  { id: 'character', label: 'Character', tabs: ['character'], icon: TAB_ICONS.character },
   { id: 'motion', label: 'Motion', tabs: ['motion'], icon: TAB_ICONS.motion },
   { id: 'look', label: 'Look', tabs: ['look'], icon: TAB_ICONS.look },
   { id: 'fx', label: 'FX', tabs: ['fx'], icon: TAB_ICONS.fx },
@@ -17682,10 +17684,9 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint'],
-    power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
-    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
-  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['you', 'You (camera)']] },
+  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['obstacles', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'camRate'],
+    power: { on: youOn, off: { obstacles: 'none' }, start: { obstacles: 'you' } },
+    summary: () => (!youOn() ? 'off' : avatarOn() ? label(AVATAR_OPTS, settings.obsYouAvatar) : label(YOU_STYLES, settings.obsYouStyle)) },
   { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
   { kind: 'multi', key: 'obsYouLayers', label: 'Layers', options: YOU_LAYERS, show: () => youOn() && !avatarOn() },
   { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
@@ -17701,9 +17702,17 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && settings.obsYouShow !== 'body' },
   { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && (settings.obsYouShow !== 'body' || bodyFaceOn()) },
+  { kind: 'range', key: 'camRate', label: 'Cut-out updates per second', min: 1, max: 15, step: 1, show: () => youOn() && settings.obsYouShow === 'body' },
+  { kind: 'select', key: 'obsColour', label: 'Colour', options: OB_COLOURS, show: youOn },
+  { kind: 'range', key: 'obsForce', label: 'Push', min: 0.2, max: 2, step: 0.1, format: (v) => `${v.toFixed(1)}×`, show: youOn },
+  { kind: 'note', text: 'Uses the camera: it starts when you switch this on (it asks once). Your character takes the place of any Obstacles.', show: () => !youOn() },
+
+  { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse'],
+    power: { on: () => settings.obstacles !== 'none' && !youOn(), off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
+    summary: () => (youOn() ? 'off' : settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
+  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring']] },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
   { kind: 'select', key: 'obsFractal', label: 'Fractal', options: FRACTAL_ICONS, show: () => settings.obstacles === 'fractal' },
-  { kind: 'range', key: 'camRate', label: 'Cut-out updates per second', min: 1, max: 15, step: 1, show: () => youOn() && settings.obsYouShow === 'body' },
   { kind: 'toggle', key: 'obsPlace', label: 'Tap adds or removes circles, drag moves them', show: () => settings.obstacles === 'circles' },
   { kind: 'range', key: 'obsRadius', label: 'Circle size', min: 15, max: 220, step: 5, format: (v) => `${v}px`, show: () => settings.obstacles === 'circles' },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => settings.obstacles === 'text' },
@@ -24216,7 +24225,7 @@ function stopWatching() {
 // The scene rack: every setting the scene changed, playable, grouped by tab
 // and card. Tap a card's name to go to it.
 const OV_COLS: [string, Tab[]][] = [
-  ['Look', ['look']], ['FX', ['fx']], ['Shape', ['shape']], ['Motion', ['motion']], ['Music', ['music']], ['Camera', ['camera']],
+  ['Look', ['look']], ['FX', ['fx']], ['Shape', ['shape']], ['Character', ['character']], ['Motion', ['motion']], ['Music', ['music']], ['Camera', ['camera']],
   ['Play', ['presets', 'timeline', 'knobs', 'record', 'links']],
 ];
 function openSection(id: string) {
@@ -32856,7 +32865,7 @@ type LayerId = 'particles' | 'form' | 'motion' | 'colour' | 'depth' | 'reacts' |
 // device's, not the scene's, so it has none.
 const LAYER_OF: Record<string, LayerId | null> = {
   look: 'particles',
-  shape: 'form', place: 'form', life: 'form', camshape: 'form', spawning: 'form',
+  shape: 'form', character: 'form', place: 'form', life: 'form', camshape: 'form', spawning: 'form',
   particles: 'motion', flow: 'motion', forces: 'motion', swarm: 'motion', obstacles: 'motion', collide: 'motion',
   colour: 'colour',
   depth: 'depth',
