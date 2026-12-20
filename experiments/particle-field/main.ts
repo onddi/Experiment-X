@@ -15062,9 +15062,18 @@ function drawFrame() {
   else if (settings.render === 'links') drawLinks();
   if (res && !resSurface()) {
     // Drawn from the GPU's copy (queued above).
-  } else if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
-  else if (SCENE_STYLES.has(settings.render)) drawScene(settings.render, s, light);
-  else {
+  } else if (SUBSTANCES.has(settings.render) || SCENE_STYLES.has(settings.render)) {
+    if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
+    else drawScene(settings.render, s, light);
+    // These paint the whole field, over what was drawn before: your
+    // character goes on top again, so it isn't buried in lava or glass.
+    if (youOn() && settings.obsShow) {
+      const op = ctx.globalCompositeOperation;
+      drawObstacles(fadeA, light);
+      glTake2d('over');
+      ctx.globalCompositeOperation = op;
+    }
+  } else {
     drawBuckets(buckets, s);
     // Fading particles, drawn in a few alpha steps to keep draw calls batched.
     for (let L = 0; L < FADE_LEVELS; L++) {
