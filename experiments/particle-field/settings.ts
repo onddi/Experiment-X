@@ -496,6 +496,14 @@ export interface Settings {
   obsYouLayers: string; // You: which layers show, comma-separated: body, head, face ('' = from Show, for older scenes)
   obsYouFaceStyle: string; // You: the face's own style, or 'same' (Style)
   obsYouBodyStyle: string; // You: the body's own style, or 'same' (Style)
+  /** Face shape, -1 … 1 each (0: your own): bends the tracked face before it's drawn. */
+  faceWide: number;
+  faceJaw: number;
+  faceChin: number;
+  faceNose: number;
+  faceEyes: number;
+  faceMouth: number;
+  faceExag: number; // 0 … 1: all of the above at once, a caricature
   obsYouHeadShape: 'face' | 'round' | 'egg' | 'block' | 'horns' | 'ears' | 'crown' | 'spikes' | 'shatter' | 'melt' | 'antlers' | 'orbits' | 'sliced' | 'crystals' | 'metal' | 'thorns' | 'lattice' | 'halo' | 'laurel' | 'circlet' | 'veil' | 'visor' | 'plumes' | 'shards' | 'ribbon' | 'stars' | 'petals' | 'smoke' | 'atom' | 'helm' | 'flowers' | 'phones' | 'thornhalo' | 'jelly' | 'cloud' | 'saturn' | 'cranes' | 'gears' | 'candles' | 'fireflies' | 'word' | 'perk' | 'sun' | 'antennae' | 'hair' | 'mohawk' | 'braids' | 'beard' | 'collar' | 'scarf' | 'ruff' | 'pauldrons' | 'mantle' | 'wings' | 'hood' | 'wizard' | 'tophat' | 'turban' | 'beanie' | 'catears' | 'tv' | 'lantern' | 'fishbowl' | 'snowglobe' | 'pumpkin' | 'disco' | 'lowpoly' | 'voxel' | 'paper' | 'balloon' | 'knit' | 'mushroom' | 'coral' | 'ivy' | 'nest' | 'bonsai' | 'tentacles' | 'unicorn' | 'frills' | 'crest' | 'flame' | 'waterhalo' | 'storm' | 'icespikes' | 'eclipse' | 'blackhole' | 'planets' | 'brain' | 'cage'; // You (camera), Head: the head's outline round your face
   obsYouHead: 'plain' | 'match' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark'; // You (camera), Head: what the head round your face is made of
   obsYouOpen: boolean; // You (camera), Plain: the face cut open, its features their own obstacles
@@ -1397,6 +1405,13 @@ export const DEFAULTS: Settings = {
   obsYouBodyStyle: 'same',
   obsYouOpen: false,
   obsYouHeadShape: 'face',
+  faceWide: 0,
+  faceJaw: 0,
+  faceChin: 0,
+  faceNose: 0,
+  faceEyes: 0,
+  faceMouth: 0,
+  faceExag: 0,
   obsYouHead: 'plain',
   obsYouStyle: 'plain',
   topScene: '',
