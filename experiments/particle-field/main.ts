@@ -21,7 +21,7 @@ import { Projector } from './projector.ts';
 import { FieldSim } from './fieldsim.ts';
 import { GLSprites, ResField, ResSample, RES_SHADES, type Blend, type ResJob } from './webgl.ts';
 import { GLFx, affine, hueMatrix, type Target } from './glfx.ts';
-import { TIPS as ABOUT, LENSES } from './tips.ts';
+import { TIPS as ABOUT, LENSES, optionTip } from './tips.ts';
 import { GpuFx, type GpuFxParams, type GpuFxFrame } from './gpufx.ts';
 import { FONT_OPTS, addFontCss, fontCss, fontReady, fontStyle } from './fonts.ts';
 import type { ParticleSound, SoundParams, Layer, BeatMove, PicMove, SoundEvent, PadLayerParams, PadSound as SndPad } from './sound.ts';
@@ -2069,6 +2069,8 @@ if (import.meta.env.DEV)
       Object.assign(A, { frames: 0, res: 0, why: {}, syncs: {} });
       return out;
     },
+    // Every select and its options (for writing option tips).
+    selects: () => CONTROLS.filter((c) => c.kind === 'select' || c.kind === 'choice').map((c) => ({ key: (c as { key: string }).key, label: (c as { label: string }).label, options: (c as { options: [string, string][] }).options })),
     path: () => ({ n, resident: gpuSim.resident, sim: !!fieldR.simIn, homes: resParamNow ? resParamNow.kind : 0, gpu: simElig, on: gpuSimOn, ok: gpuSim.ok(), glOnly, look: resLook(), why: resLookWhy(), fluidGl, grid: gpuSim.fluidGrid }),
     // Replay a take: start it again and run k steady steps; a fingerprint of where everyone is.
     take: (k: number, drawn = false) => {
@@ -22930,6 +22932,23 @@ function mgFine(k: keyof Settings, draws: (() => void)[]): HTMLElement {
 function tipOn(el: HTMLElement, key: string) {
   if (ABOUT[key]) el.dataset.tip = key;
 }
+// A pick-one setting's choices: one line about the one shown (tips.ts
+// OPTION_TIPS), or, for a knob's target, about the setting it turns.
+function optTip(key: string, v: string): string | undefined {
+  if (key === 'obsFigureFx') return FX_ABOUT[v as Settings['obsFigureFx']];
+  return optionTip(key, v) ?? (KNOB_PICKS.has(key) ? ABOUT[v] : undefined);
+}
+const KNOB_PICKS = new Set(['playLeft', 'playWheel3', 'playWheel4', 'playRight', 'playWheel5', 'playTwo', 'playPinch', 'twistTwo']);
+/** Mark el to show text on hover or hold (none: no tip). */
+function tipText(el: HTMLElement, text: string | undefined) {
+  if (text) {
+    el.dataset.tip = el.dataset.tip || '-';
+    el.dataset.tipText = text;
+  } else {
+    delete el.dataset.tipText;
+    if (el.dataset.tip === '-') delete el.dataset.tip;
+  }
+}
 let tipEl: HTMLElement | null = null;
 let tipTimer = 0;
 function tipHide() {
@@ -22939,7 +22958,7 @@ function tipHide() {
 }
 function tipShow(anchor: HTMLElement) {
   tipHide();
-  const text = ABOUT[anchor.dataset.tip ?? ''];
+  const text = anchor.dataset.tipText || ABOUT[anchor.dataset.tip ?? ''];
   if (!text || !anchor.isConnected) return;
   const el = document.createElement('div');
   el.className = 'tip';
@@ -27601,7 +27620,7 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
   // Palettes: each choice shows its colours, and so does the value.
   const fontPick = c.kind === 'select' && !!c.font;
   const swatch = c.kind === 'select' && !!c.swatch;
-  out.addEventListener('click', () => choiceMenu(out, c.label, c.options, String(src.get(c.key)), (v) => src.put(c.key, v), fontPick ? fontStyle : undefined, swatch ? paintStrip : undefined));
+  out.addEventListener('click', () => choiceMenu(out, c.label, c.options, String(src.get(c.key)), (v) => src.put(c.key, v), fontPick ? fontStyle : undefined, swatch ? paintStrip : undefined, (v) => optTip(c.key, v)));
   const txt = document.createElement('i');
   out.prepend(txt);
   const strip = document.createElement('s');
@@ -27614,7 +27633,13 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
   return {
     el,
     update: () => {
-      txt.textContent = c.options.find(([k]) => k === String(src.get(c.key)))?.[1] ?? String(src.get(c.key));
+      const v = String(src.get(c.key));
+      const shown = c.options.find(([k]) => k === v)?.[1] ?? v;
+      txt.textContent = shown;
+      // Hover the value for what this choice does; the name says what the setting does, then this choice.
+      const ot = optTip(c.key, v);
+      tipText(out, ot);
+      if (ABOUT[c.key]) tipText(name, ot ? `${ABOUT[c.key]}\n${shown}: ${ot}` : ABOUT[c.key]);
       if (fontPick) {
         addFontCss();
         txt.style.cssText = fontStyle(String(src.get(c.key)));
@@ -30129,7 +30154,7 @@ addEventListener('scroll', (e) => {
   if (knobMenuEl?.classList.contains('choice-menu') && !knobMenuEl.contains(e.target as Node)) closeKnobMenu();
 }, true);
 // A setting's options as a list under its value (Studio and Deck rows).
-function choiceMenu(anchor: HTMLElement, label: string, options: [string, string][], cur: string, pick: (v: string) => void, styleOf?: (v: string) => string, stripOf?: (el: HTMLElement, v: string) => void) {
+function choiceMenu(anchor: HTMLElement, label: string, options: [string, string][], cur: string, pick: (v: string) => void, styleOf?: (v: string) => string, stripOf?: (el: HTMLElement, v: string) => void, tipOf?: (v: string) => string | undefined) {
   closeKnobMenu();
   const m = document.createElement('div');
   m.className = 'knob-menu choice-menu';
@@ -30160,6 +30185,7 @@ function choiceMenu(anchor: HTMLElement, label: string, options: [string, string
       b.classList.add('with-strip');
     }
     if (v === cur) b.classList.add('on');
+    if (tipOf) tipText(b, tipOf(v));
     b.addEventListener('click', () => {
       pick(v);
       closeKnobMenu();
