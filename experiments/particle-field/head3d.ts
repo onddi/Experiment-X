@@ -1560,10 +1560,11 @@ void main(){
   if (uShape == S_LANTERN) col += mix(uCol, vec3(1.0, 0.8, 0.4), 0.6) * 0.35 * (0.8 + 0.2 * sin(uTime * 6.0));
   if (uShape == S_UNICORN && uFill == 0) col = mix(col, vec3(1.0, 0.9, 1.0) * (0.6 + 0.5 * diff), 0.35) + vec3(0.6, 0.4, 1.0) * fres * 0.6;
   if (uShape == S_TV && uFill == 0) col = mix(col, vec3(0.45, 0.3, 0.18) * (0.3 + 0.85 * diff) + vec3(spec * 0.6), 0.5);
-  if (uShape == S_ROUND && uFill == 0) {
-    // Glass: clear face-on, bright at the rim, with the light's highlight.
+  if (uShape == S_ROUND) {
+    // Glass: clear face-on, bright at the rim, with the light's highlight;
+    // filled or styled, it's tinted glass, never a ball over your face.
     float a = clamp(0.03 + 0.7 * fres * fres + spec * spec, 0.0, 1.0);
-    vec3 g = mix(uCol, vec3(1.0), 0.5) * (0.5 + 0.5 * diff) + vec3(spec * spec);
+    vec3 g = mix(uFill == 0 && uStyle == 0 ? uCol : col, vec3(1.0), 0.5) * (0.5 + 0.5 * diff) + vec3(spec * spec);
     gl_FragColor = vec4(g * a, a);
     return;
   }
