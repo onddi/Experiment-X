@@ -133,6 +133,8 @@ export interface Settings {
   /** Reaction-diffusion: which pattern grows (a feed and kill pair) and how fast. */
   rdPattern: 'coral' | 'spots' | 'stripes' | 'maze' | 'worms' | 'bubbles' | 'mitosis' | 'waves';
   rdSpeed: number;
+  /** Reaction-diffusion: a slow band sweeps across and clears cells, so they grow back (0 off). */
+  rdRenew: number;
   /** Replay a take: lock the seed, so the same scene and seed play out the same way (steady steps). */
   seedLock: boolean;
   seed: number;
@@ -1036,6 +1038,7 @@ export const DEFAULTS: Settings = {
   slimeTurn: 0.35,
   rdPattern: 'coral',
   rdSpeed: 1,
+  rdRenew: 0,
   seedLock: false,
   seed: 1234,
   shape: 'none',

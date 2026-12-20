@@ -224,6 +224,7 @@ export const TIPS: Record<string, string> = {
   slimeTurn: 'Slime mould: how sharply a particle turns toward the stronger trail.',
   rdPattern: 'Reaction-diffusion: which pattern grows where the particles have been: coral, spots, stripes, a maze, worms, bubbles, dividing cells or waves.',
   rdSpeed: 'Reaction-diffusion: how fast the pattern grows and changes.',
+  rdRenew: 'Reaction-diffusion: a slow wave sweeps across and clears a strip, and the pattern grows back into it, so it never settles. Higher comes round more often.',
   seedLock: 'Same take every time: with this on, the scene starts from the seed and runs in steady steps, so it plays out the same way on every replay.',
   seed: 'The number the take starts from. The same number gives the same take.',
   shadow3d: 'Shadows inside the crowd: particles nearer the light shade the ones behind them, so a cloud or a 3D shape is lit on one side and dark on the other. Costs more on slow devices (the Quality card can switch it off).',

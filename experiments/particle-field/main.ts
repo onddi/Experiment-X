@@ -13181,7 +13181,9 @@ function drawSubstance(style: string, s: number, light: boolean) {
     }
     fieldR.bass = reacting() ? Math.max(audio.levels.bass, audio.levels.pulse * 0.8) : 0;
     const rdp = RD_PATTERNS[settings.rdPattern] ?? RD_PATTERNS.coral;
-    Object.assign(fieldR.rdLook, { f: rdp[0], k: rdp[1], speed: settings.rdSpeed });
+    // Renewal: the band comes round every 60 s at the least, every 12 s at the most.
+    const rdPer = 60 - 48 * settings.rdRenew;
+    Object.assign(fieldR.rdLook, { f: rdp[0], k: rdp[1], speed: settings.rdSpeed, renew: settings.rdRenew, at: settings.rdRenew > 0 ? (t / rdPer) % 1 : 0 });
     fieldR.begin(style === 'glass' ? 'wash' : (style as 'liquid'), w, h, n, shadeRgb);
     if (gpuSim.resident && glr && (resLook() || RES_SAMPLE.has(style))) {
       resSplat();
@@ -17092,7 +17094,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Hold 1–8 and scroll, swipe or move the mouse to turn knob A–H. Tap the key alone to open its slider.', show: () => settings.numberKeys === 'knobs' },
 
   { kind: 'section', id: 'look', label: 'Style', tab: 'look',
-    lock: ['render', 'mixStyles', 'slimeAngle', 'slimeReach', 'slimeTurn', 'rdPattern', 'rdSpeed', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphMix', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
+    lock: ['render', 'mixStyles', 'slimeAngle', 'slimeReach', 'slimeTurn', 'rdPattern', 'rdSpeed', 'rdRenew', 'count', 'fieldSoft', 'size', 'sizeVar', 'trail', 'motionBlur', 'bokehShape', 'causticsAmt', 'glow', 'linkDist', 'ribbonLen', 'glyphSet', 'glyphMix', 'glyphText', 'glyphPick', 'glyphChange', 'glyphRate', 'glyphFont', 'glyphScale', 'glyphRotate', 'spriteScale', 'spriteTurn', 'spriteTint', 'spriteFps', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey'],
     summary: () => `${label(RENDERS, settings.render)}, ${settings.count.toLocaleString()}` },
   { kind: 'select', key: 'render', label: 'Style', options: RENDERS },
   { kind: 'range', key: 'slimeAngle', label: 'Looks aside', min: 5, max: 90, step: 1, format: (v) => `${v}°`, show: () => settings.render === 'slime' || settings.render === 'rivals' },
@@ -17100,6 +17102,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'slimeTurn', label: 'Turns', min: 0.05, max: 1, step: 0.05, format: pct, show: () => settings.render === 'slime' || settings.render === 'rivals' },
   { kind: 'select', key: 'rdPattern', label: 'Pattern', options: [['coral', 'Coral'], ['spots', 'Spots'], ['stripes', 'Stripes'], ['maze', 'Maze'], ['worms', 'Worms'], ['bubbles', 'Bubbles'], ['mitosis', 'Dividing cells'], ['waves', 'Waves']], show: () => settings.render === 'turing' },
   { kind: 'range', key: 'rdSpeed', label: 'Grows', min: 0.25, max: 3, step: 0.05, format: (v) => `${+v.toFixed(2)}×`, show: () => settings.render === 'turing' },
+  { kind: 'range', key: 'rdRenew', label: 'Renews', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.render === 'turing' },
   { kind: 'multi', key: 'mixStyles', label: 'Mix of', options: MIXABLE, show: () => settings.render === 'mixed' },
   { kind: 'range', key: 'count', label: 'Count', min: 1, max: MAX_COUNT, step: 1 },
   { kind: 'range', key: 'fieldSoft', label: 'Softness', min: 0, max: 1, step: 0.01, format: pct, show: () => SUBSTANCES.has(settings.render) && settings.render !== 'sand' },
