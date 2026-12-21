@@ -496,11 +496,14 @@ export interface Settings {
   obsYouLayers: string; // You: which layers show, comma-separated: body, head, face ('' = from Show, for older scenes)
   obsYouFaceStyle: string; // You: the face's own style, or 'same' (Style)
   obsYouBodyStyle: string; // You: the body's own style, or 'same' (Style)
+  obsYouBodyShape: 'yours' | 'slim' | 'broad' | 'cloak' | 'ghost' | 'blocky'; // You: your silhouette, or a shape built from body tracking
+  obsYouBodyAlpha: number; // You: how strongly the body shows, 0 … 1
   /** Face shape, -1 … 1 each (0: your own): bends the tracked face before it's drawn. */
   faceWide: number;
   faceJaw: number;
   faceChin: number;
   faceNose: number;
+  faceNoseW: number;
   faceEyes: number;
   faceMouth: number;
   faceExag: number; // 0 … 1: all of the above at once, a caricature
@@ -1403,12 +1406,15 @@ export const DEFAULTS: Settings = {
   obsYouLayers: '',
   obsYouFaceStyle: 'same',
   obsYouBodyStyle: 'same',
+  obsYouBodyShape: 'yours',
+  obsYouBodyAlpha: 1,
   obsYouOpen: false,
   obsYouHeadShape: 'face',
   faceWide: 0,
   faceJaw: 0,
   faceChin: 0,
   faceNose: 0,
+  faceNoseW: 0,
   faceEyes: 0,
   faceMouth: 0,
   faceExag: 0,
