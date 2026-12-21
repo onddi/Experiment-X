@@ -568,6 +568,51 @@ export const CHARACTERS: [string, Partial<Settings>][] = [
   // A monk at the edge of an eclipse, a galaxy of dust spiralling into it.
   ['Cosmic monk', { ...ch('monk', 'eclipse', 'portal', { obsYouBodyShape: 'cloak' }), count: 120000, size: 0.6, render: 'sparkles', flow: 0.9, flowType: 'vortex', flowScale: 0.003, flowSpeed: 0.1, jitter: 0, friction: 0.03, trail: 0.8, palette: 'cosmic', colorBy: 'radial', glow: true,
     gfxFeedback: 'spiral', gfxLength: 0.8, gfxBloom: 0.8, gfxSpread: 0.7, gfxVignette: 0.6, ...snd('Deep space') }],
+  // A marble statue waking in a museum hall: dust hanging in shafts of light.
+  ['Living statue', { ...ch('marble', 'laurel', 'freeze', { obsYouBodyShape: 'broad' }), count: 1400, size: 1.4, render: 'sparkles', flow: 0.12, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.03, speed: 0.2, trail: 0, friction: 0.06, jitter: 0.01, palette: 'gold', colorBy: 'palette', glow: true,
+    gfxRays: 0.75, gfxBloom: 0.45, gfxTint: 'warm', gfxHaze: 0.25, gfxGrain: 0.2, gfxVignette: 0.65, ...snd('Cinematic') }],
+  // A chrome prophet over a pool of mercury, a halo turning above.
+  ['Chrome prophet', { ...ch('chrome', 'halo', 'magnet', { obsYouBodyShape: 'slim' }), count: 1800, size: 3, render: 'marbles', flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, speed: 0.6, trail: 0, friction: 0.05, jitter: 0.01, palette: 'mono', colorBy: 'palette', glow: false,
+    gfxBloom: 0.5, gfxSpread: 0.6, gfxFlare: 0.4, gfxVignette: 0.6, ...snd('Synthwave') }],
+  // The last candle: a wax face melting in the dark, embers rising off the flames.
+  ['Last candle', { ...ch('wax', 'candles', 'breath', { obsYouBodyShape: 'cloak' }), count: 900, size: 2, render: 'embers', gravity: -0.4, flow: 0.25, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.15, speed: 0.5, trail: 0.4, friction: 0.04, jitter: 0.04, palette: 'ember', colorBy: 'palette', glow: true,
+    gfxBloom: 0.6, gfxTint: 'amber', gfxGrain: 0.2, gfxVignette: 0.85, ...snd('Music box night') }],
+  // A volcano's heart: cracked lava skin, crowned in fire, flames all round.
+  ['Volcano heart', { ...ch('lava', 'flame', 'emit', { obsYouBodyShape: 'broad' }), count: 2600, size: 2.4, render: 'flames', gravity: -0.6, flow: 0.4, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, speed: 0.9, trail: 0.3, friction: 0.03, jitter: 0.03, palette: 'magma', colorBy: 'speed', glow: true,
+    gfxBloom: 0.55, gfxHaze: 0.5, gfxKick: 0.7, gfxVignette: 0.6, ...snd('Trap haze') }],
+  // A comic book hero: Ben-Day dots, bold lines, a splash page that pops on each clap.
+  ['Comic hero', { ...ch('popart', 'crest', 'clap', { obsYouBodyShape: 'broad' }), count: 700, size: 4, render: 'halftone', flow: 0.5, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, speed: 1, trail: 0, friction: 0.04, jitter: 0.02, palette: 'risograph', colorBy: 'radial', glow: false,
+    gfxSurface: 'riso', gfxSurfMix: 0.5, gfxVignette: 0.3, ...snd('Electro') }],
+  // A page from a sketchbook: you in pencil, hatched lines drifting off the paper.
+  ['Sketchbook', { ...ch('sketch', 'face', 'paint'), count: 2200, size: 1.6, render: 'sketch', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0.6, friction: 0.05, jitter: 0.01, palette: 'paper', colorBy: 'palette', glow: false,
+    gfxSurface: 'paper', gfxCell: 8, gfxSurfMix: 0.6, gfxGrain: 0.2, ...snd('Lo-fi study') }],
+  // A forest guardian: bark and moss under antlers, fireflies gathering at dusk.
+  ['Forest guardian', { ...ch('treespirit', 'antlers', 'swarm', { obsYouBodyShape: 'cloak' }), count: 700, size: 2.2, render: 'fireflies', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.35, trail: 0.3, friction: 0.05, jitter: 0.04, palette: 'forest', colorBy: 'palette', glow: true,
+    gfxBloom: 0.6, gfxRays: 0.35, gfxTint: 'green', gfxHaze: 0.3, gfxVignette: 0.7, ...snd('Kalimba campfire') }],
+  // The hive mind: compound eyes, a colony tunnelling round you.
+  ['Hive mind', { ...ch('insect', 'antennae', 'gaze', { obsYouBodyShape: 'slim' }), count: 3000, size: 1.6, render: 'termites', flow: 0.2, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.8, trail: 0.5, friction: 0.04, jitter: 0.05, palette: 'toxic', colorBy: 'palette', glow: true,
+    gfxSplit: 0.2, gfxGrade: 'acid', gfxGradeAmt: 0.3, gfxVignette: 0.7, ...snd('Footwork') }],
+  // An android dreaming: a visor and an LED band, data lines threading the dark.
+  ['Android dream', { ...ch('android', 'visor', 'contour', { obsYouBodyShape: 'blocky' }), count: 1600, size: 1.6, render: 'links', flow: 0.4, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, speed: 0.6, trail: 0, friction: 0.04, jitter: 0.02, palette: 'cyber', colorBy: 'palette', glow: true,
+    gfxBloom: 0.5, gfxSurface: 'led', gfxCell: 6, gfxSurfMix: 0.3, gfxVignette: 0.6, ...snd('Night drive') }],
+  // A star child: a galaxy for skin, planets orbiting, a portal opening in your hands.
+  ['Star child', { ...ch('galaxy', 'planets', 'portal', { obsYouBodyShape: 'ghost' }), count: 6000, size: 1, render: 'stars', flow: 0.6, flowType: 'vortex', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0.6, friction: 0.03, jitter: 0, palette: 'cosmic', colorBy: 'radial', glow: true,
+    gfxBloom: 0.7, gfxSpread: 0.7, gfxVignette: 0.6, ...snd('Chillwave') }],
+  // The tomb awakens: bandaged, eyes glowing, a sandstorm pouring out of the dark.
+  ['Tomb awakens', { ...ch('mummy', 'collar', 'dissolve', { obsYouBodyShape: 'slim' }), count: 60000, size: 0.8, render: 'sand', gravity: 0.3, wind: 0.5, windDir: 180, flow: 0.5, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.8, trail: 0.4, friction: 0.04, jitter: 0.01, palette: 'desert', colorBy: 'horizontal', glow: false,
+    gfxHaze: 0.4, gfxGrade: 'sunset', gfxGradeAmt: 0.4, gfxGrain: 0.3, gfxVignette: 0.75, ...snd('Cinematic', { sndTimbre: 'duduk', sndScale: 'minor' }) }],
+  // Fight night: a wrestling mask under the lights, confetti bursting on each clap.
+  ['Fight night', { ...ch('luchador', 'face', 'clap', { obsYouBodyShape: 'broad' }), count: 1200, size: 2.6, render: 'shards', gravity: 0.6, flow: 0.3, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, speed: 1.2, trail: 0, friction: 0.03, jitter: 0.04, palette: 'club', colorBy: 'palette', glow: true,
+    gfxFlare: 0.5, gfxBloom: 0.5, gfxRays: 0.4, gfxVignette: 0.5, ...snd('Cumbia') }],
+  // A pixel hero in a game world: blocky, chunky pixels raining as coins.
+  ['Pixel hero', { ...ch('pixel', 'voxel', 'grab', { obsYouBodyShape: 'blocky' }), count: 900, size: 4, render: 'bigpixels', gravity: 0.5, flow: 0.2, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.8, trail: 0, friction: 0.04, jitter: 0.02, palette: 'synthwave', colorBy: 'palette', glow: false,
+    gfxSurface: 'crt', gfxCell: 5, gfxSurfMix: 0.3, gfxBloom: 0.3, ...snd('Arcade') }],
+  // A cubist portrait in a gallery at night: angular planes all round.
+  ['Gallery night', { ...ch('cubist', 'face', 'mood'), count: 220, size: 2, render: 'lowpoly', flow: 0.2, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.04, speed: 0.3, trail: 0, friction: 0.05, jitter: 0.01, palette: 'terracotta', colorBy: 'palette', glow: false,
+    gfxGrain: 0.25, gfxVignette: 0.5, ...snd('Bossa nova') }],
+  // A garden after rain, painted in watercolour: petals washing past.
+  ['Watercolour garden', { ...ch('watercolour', 'flowers', 'rain', { obsYouBodyShape: 'slim' }), count: 1600, size: 2.6, render: 'brush', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0.4, friction: 0.05, jitter: 0.02, palette: 'pastel', colorBy: 'palette', glow: false,
+    gfxSurface: 'paper', gfxCell: 8, gfxSurfMix: 0.5, ...snd('Harp garden') }],
 ];
 PRESETS.push(...CHARACTERS);
 
