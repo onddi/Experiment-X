@@ -554,8 +554,8 @@ export const CHARACTERS: [string, Partial<Settings>][] = [
   ['Masked ball', { ...ch('masquerade', 'face', 'twin'), obsYouLayers: 'face', count: 400, size: 3.4, sizeVar: 0.6, render: 'bokeh', bokehShape: 'heart', depth: 1, depthParallax: 0.5, depthSoft: 0.7, depthFocus: 0.5, flow: 0.2, flowScale: 0.002, flowSpeed: 0.08, trail: 0, friction: 0.04, jitter: 0.02, palette: 'club', colorBy: 'depth', glow: true,
     gfxBloom: 0.6, gfxRays: 0.3, gfxVignette: 0.6, ...snd('Jazz club') }],
   // An ice queen: frost spreading across the screen, crowned in ice spikes.
-  ['Ice sovereign', { ...ch('light', 'icespikes', 'breath'), count: 2400, size: 2.2, render: 'frost', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'glacier', colorBy: 'palette', glow: false,
-    gfxBloom: 0.7, gfxTint: 'ice', gfxFlare: 0.3, gfxGrade: 'ocean', gfxGradeAmt: 0.3, gfxVignette: 0.5, ...snd('Northern lights') }],
+  ['Ice sovereign', { ...ch('xray', 'icespikes', 'breath'), count: 2400, size: 2.2, render: 'frost', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'glacier', colorBy: 'palette', glow: false,
+    gfxBloom: 0.25, gfxTint: 'ice', gfxGrade: 'ocean', gfxGradeAmt: 0.3, gfxVignette: 0.5, ...snd('Northern lights') }],
   // A predator's view: a swarm hunting you, seen through a heat camera.
   ['Heat seeker', { ...ch('thermal', 'antennae', 'swarm'), count: 1800, size: 2, render: 'arrows', flock: 1, flockAlign: 1.2, flockCohesion: 1, flockSep: 0.8, flockRange: 45, flow: 0.15, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, trail: 0.55, friction: 0.01, jitter: 0.06, palette: 'infra', colorBy: 'direction', glow: true,
     gfxSurface: 'thermal', gfxSurfMix: 0.6, gfxBlur: 'zoom', gfxBlurAmt: 0.3, gfxGrain: 0.25, ...snd('Acid techno') }],
