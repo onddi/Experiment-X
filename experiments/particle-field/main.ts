@@ -1437,21 +1437,14 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
       g.drawImage(figureImage(String(g.fillStyle)), 0, 0, w, h);
       return;
     }
-    g.save();
-    g.translate(toSx(0), toSy(0));
-    g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
     if (!bodyFaceOn() || !headPts.length) {
       const st = styledBody(String(g.fillStyle));
-      if (st) {
-        g.restore();
-        g.drawImage(st, 0, 0, w, h);
-        return;
-      }
-      g.drawImage(bodyMask(String(g.fillStyle)), 0, 0);
+      g.save();
+      if (!obGridPass) g.globalAlpha *= settings.obsYouBodyAlpha;
+      g.drawImage(st ?? youBodyMask(String(g.fillStyle)), 0, 0, w, h);
       g.restore();
       return;
     }
-    g.restore();
     g.drawImage(withFace(String(g.fillStyle), 'body'), 0, 0, w, h);
   } else if (youAs === 'head') {
     // Your head (or its features) from face tracking, where the camera shows you on screen.
@@ -4755,7 +4748,7 @@ let linkFlash = 0;
 const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || FACE_FX.includes(figFx()) || linkNeed.face || lightFace();
 const handsTracked = () => ['magnet', 'grab', 'paint', 'clap', 'lightning'].includes(figFx()) || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
 // A styled whole body uses your skeleton for its form.
-const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose || (youOn() && settings.obsYouShow === 'body' && youBodyStyle() !== 'plain') || avatarOn() || HEAD_3D_SHOULDERS.includes(headShape());
+const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose || (youOn() && settings.obsYouShow === 'body' && youBodyStyle() !== 'plain') || (youLayer('body') && settings.obsYouBodyShape !== 'yours') || avatarOn() || HEAD_3D_SHOULDERS.includes(headShape());
 // You (camera): which of the three ways it's drawn (the silhouette, the
 // head, or the styled figure), worked out from Show and Style by youSync.
 let youAs: 'body' | 'head' | 'figure' | null = null;
@@ -6058,6 +6051,95 @@ function bodyMask(colour: string) {
   return e.c;
 }
 
+// The body you're drawn with, on screen: your own silhouette, or a shape built
+// from body tracking's bones (slim, broad, a cloak, a ghost's wisp, blocks), so
+// characters don't all share your outline. Under a head or face, your real head
+// (hair, headphones, a hood) is cut off at the chin.
+const BODY_SHAPES: [Settings['obsYouBodyShape'], string][] = [['yours', 'Yours'], ['slim', 'Slim'], ['broad', 'Broad'], ['cloak', 'Cloak'], ['ghost', 'Ghost'], ['blocky', 'Blocky']];
+const youBodyCache = new Map<string, { key: string; c: HTMLCanvasElement }>();
+function youBodyMask(colour: string): HTMLCanvasElement {
+  const shape = youOn() && !avatarOn() ? settings.obsYouBodyShape : 'yours';
+  const cut = !obGridPass && (youLayer('head') || youLayer('face'));
+  const key = [bodyFrame, headFrame, cam.poseAt, shape, cut, w, h].join('|');
+  let e = youBodyCache.get(colour);
+  if (!e) {
+    if (youBodyCache.size > 8) youBodyCache.clear();
+    youBodyCache.set(colour, (e = { key: '', c: document.createElement('canvas') }));
+  }
+  if (e.key === key) return e.c;
+  e.key = key;
+  const c = e.c;
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d')!;
+  const bones = shape === 'yours' ? undefined : bodyBones();
+  g.fillStyle = g.strokeStyle = colour;
+  if (!bones) {
+    const m = cam.body;
+    if (m) {
+      g.save();
+      g.translate(toSx(0), toSy(0));
+      g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+      g.drawImage(bodyMask(colour), 0, 0);
+      g.restore();
+    }
+  } else {
+    // bones: [0] torso, [1] shoulders' line, then hips, neck and limbs.
+    const [t, sh] = bones;
+    const SW = Math.hypot(sh[2] - sh[0], sh[3] - sh[1]);
+    const line = (b: number[], k: number, cap: CanvasLineCap = 'round') => {
+      g.lineCap = cap;
+      g.lineWidth = Math.max(1, b[4] * 2 * k);
+      g.beginPath();
+      g.moveTo(b[0], b[1]);
+      g.lineTo(b[2], b[3]);
+      g.stroke();
+    };
+    // Down the body, from the shoulders' middle.
+    const mx = (sh[0] + sh[2]) / 2, my = (sh[1] + sh[3]) / 2;
+    let dx = t[2] - mx, dy = t[3] - my;
+    const dl = Math.hypot(dx, dy) || 1;
+    dx /= dl;
+    dy /= dl;
+    const rx = -dy, ry = dx;
+    if (shape === 'slim') bones.forEach((b, i) => line(b, i === 0 ? 0.62 : 0.6));
+    else if (shape === 'broad') bones.forEach((b, i) => line(b, i === 0 ? 1.55 : i === 1 ? 2.2 : 1.7));
+    else if (shape === 'blocky') bones.forEach((b, i) => line(b, i === 0 ? 1.15 : 1.1, 'square'));
+    else if (shape === 'cloak' || shape === 'ghost') {
+      // A cloak falls from the shoulders, wider and wider, off the screen;
+      // a ghost narrows to a wavering tail. Neither has arms or legs.
+      const far = Math.max(w, h) * 1.5, wob = performance.now() / 600;
+      const half = SW * 0.62;
+      g.beginPath();
+      g.moveTo(mx + rx * half - dx * SW * 0.08, my + ry * half - dy * SW * 0.08);
+      if (shape === 'cloak') {
+        g.lineTo(mx + rx * (half + far * 0.45) + dx * far, my + ry * (half + far * 0.45) + dy * far);
+        g.lineTo(mx - rx * (half + far * 0.45) + dx * far, my - ry * (half + far * 0.45) + dy * far);
+      } else {
+        const L = dl * 1.9;
+        for (let k = 0; k <= 12; k++) {
+          const f = k / 12, sway = Math.sin(wob + f * 5) * SW * 0.18 * f;
+          const wd = half * (1 - f) * (1 - f * 0.2);
+          g.lineTo(mx + rx * (wd + sway) + dx * L * f, my + ry * (wd + sway) + dy * L * f);
+        }
+        for (let k = 12; k >= 0; k--) {
+          const f = k / 12, sway = Math.sin(wob + f * 5) * SW * 0.18 * f;
+          const wd = half * (1 - f) * (1 - f * 0.2);
+          g.lineTo(mx - rx * (wd - sway) + dx * L * f, my - ry * (wd - sway) + dy * L * f);
+        }
+      }
+      g.lineTo(mx - rx * half - dx * SW * 0.08, my - ry * half - dy * SW * 0.08);
+      g.closePath();
+      g.fill();
+      // Round shoulders and the neck.
+      line(sh, 1.6);
+      line([mx, my, mx - dx * SW * 0.4, my - dy * SW * 0.4, SW * 0.14], 1.2);
+    }
+  }
+  if (cut) bodyBelowChin(g);
+  return c;
+}
+
 // What the shared styles read: colour, time, your expression and the camera.
 function styleInputs(colour: string, slot = 0): StyleInputs {
   const bl = headBlend[slot] ?? {};
@@ -6092,17 +6174,13 @@ function styledBody(colour: string): HTMLCanvasElement | null {
   const m = cam.body;
   if (!mode || !m || obGridPass) return null;
   const moving = BODY_MOVING.includes(mode);
-  const key = [bodyFrame, headFrame, cam.poseAt, mode, colour, w, h, moving ? Math.floor(performance.now() / 50) : 0, styleTick()].join('|');
+  const key = [bodyFrame, headFrame, cam.poseAt, mode, colour, w, h, moving ? Math.floor(performance.now() / 50) : 0, styleTick(), settings.obsYouBodyShape, youLayer('head') || youLayer('face')].join('|');
   if (styledCache.key === key) return styledCache.ok ? styledCache.c : null;
   styledCache.key = key;
   bodyMaskScreen.width = Math.max(1, Math.round(w));
   bodyMaskScreen.height = Math.max(1, Math.round(h));
   const bg = bodyMaskScreen.getContext('2d')!;
-  bg.save();
-  bg.translate(toSx(0), toSy(0));
-  bg.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
-  bg.drawImage(bodyMask('#fff'), 0, 0);
-  bg.restore();
+  bg.drawImage(youBodyMask('#fff'), 0, 0);
   const p = headPts[0];
   let fr = { cx: w / 2, cy: h * 0.3, S: h * 0.2, ux: 0, uy: -1 };
   if (p) {
@@ -7679,7 +7757,7 @@ function figureFxTick(now: number) {
 const faceCuts = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function withFace(colour: string, base: 'body' | 'head') {
   // The distance grid's copy is plain shapes: never the one to show.
-  const key = [obGridPass, base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, styleTick() + (base === 'head' ? headLook() + headShape() + headTick3d() : `${headShape()}${headTick3d()}${settings.obsBodyFace}${bodyStyle()}${BODY_MOVING.includes(bodyStyle() ?? '') ? Math.floor(performance.now() / 50) : ''}`), w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  const key = [obGridPass, base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, styleTick() + (base === 'head' ? headLook() + headShape() + headTick3d() : `${headShape()}${headTick3d()}${settings.obsBodyFace}${bodyStyle()}${BODY_MOVING.includes(bodyStyle() ?? '') ? Math.floor(performance.now() / 50) : ''}${settings.obsYouBodyShape}${settings.obsYouBodyAlpha}${cam.poseAt}`), w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
   let e = faceCuts.get(colour);
   if (!e) {
     if (faceCuts.size > 8) faceCuts.clear();
@@ -7694,14 +7772,10 @@ function withFace(colour: string, base: 'body' | 'head') {
   g.fillStyle = colour;
   const grow = base === 'head' ? settings.obsHead : 1;
   const st = base === 'body' ? styledBody(colour) : null;
+  if (base === 'body' && !obGridPass) g.globalAlpha = settings.obsYouBodyAlpha;
   if (st) g.drawImage(st, 0, 0, w, h);
   else if (base === 'body') {
-    const m = cam.body!;
-    g.save();
-    g.translate(toSx(0), toSy(0));
-    g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
-    g.drawImage(bodyMask(colour), 0, 0);
-    g.restore();
+    g.drawImage(youBodyMask(colour), 0, 0, w, h);
     if (youBodyStyle() === 'outline' && !obGridPass) {
       // Outline: only a line round you, a few pixels in from your edge.
       const t = document.createElement('canvas');
@@ -7733,7 +7807,7 @@ function withFace(colour: string, base: 'body' | 'head') {
   // Under a drawn head or face, your real head's outline (hair, headphones,
   // a hood) goes: the body stops at your chin, so the head shape and face
   // stand on their own instead of over the bumps of your silhouette.
-  if (base === 'body' && !obGridPass && (youLayer('head') || youLayer('face'))) bodyBelowChin(g);
+  g.globalAlpha = 1;
   if (base === 'body') youHeadBehind(g, colour);
   if (base === 'head' || settings.obsBodyFace) {
     // The face a little inside its outline, so a rim stays round it.
@@ -7762,9 +7836,14 @@ function bodyBelowChin(g: CanvasRenderingContext2D) {
     const rx = -uy, ry = ux;
     // From just under the chin, as wide as the shoulders' inner edge, up past the top of the head.
     const bx = cx - ux * L * 0.04, by = cy - uy * L * 0.04, half = L * 1.25, up = L * 3;
+    // The bottom edge slopes down past the neck, so hair over the shoulders
+    // goes too and the shoulders keep a natural slope instead of a flat top.
+    const neck = L * 0.32, drop = L * 0.5;
     g.beginPath();
-    g.moveTo(bx + rx * half, by + ry * half);
-    g.lineTo(bx - rx * half, by - ry * half);
+    g.moveTo(bx + rx * half - ux * drop, by + ry * half - uy * drop);
+    g.lineTo(bx + rx * neck, by + ry * neck);
+    g.lineTo(bx - rx * neck, by - ry * neck);
+    g.lineTo(bx - rx * half - ux * drop, by - ry * half - uy * drop);
     g.lineTo(bx - rx * half + ux * up, by - ry * half + uy * up);
     g.lineTo(bx + rx * half + ux * up, by + ry * half + uy * up);
     g.closePath();
@@ -7867,11 +7946,11 @@ function headTick(now: number) {
   });
   headBlend = faces.map((f) => f.blend);
   const S = settings;
-  const sig = [S.faceWide, S.faceJaw, S.faceChin, S.faceNose, S.faceEyes, S.faceMouth, S.faceExag].join(',');
+  const sig = [S.faceWide, S.faceJaw, S.faceChin, S.faceNose, S.faceNoseW, S.faceEyes, S.faceMouth, S.faceExag].join(',');
   if (next.length !== headPts.length || moved > 0.75 || sig !== faceShapeSig) headFrame++;
   faceShapeSig = sig;
   headRaw = next;
-  headPts = sig === '0,0,0,0,0,0,0' ? next : next.map(shapeFace);
+  headPts = sig === '0,0,0,0,0,0,0,0' ? next : next.map(shapeFace);
 }
 // Face shape: the tracked face bent in its own frame (x across, y up, in face
 // lengths from its centre), each part by how near a point is to it. The
@@ -7915,6 +7994,8 @@ function shapeFace(p: Float32Array): Float32Array {
     const wn = near(x0, y0, [noseTip[0], (noseTop[1] + noseTip[1]) / 2], 0.16);
     y += (y0 - noseTop[1]) * 0.8 * nose * wn;
     x += (x0 - noseTip[0]) * 0.35 * nose * near(x0, y0, noseTip, 0.08);
+    // Nose width: the nostrils and bridge wider (or narrower) about the nose's middle line.
+    x += (x0 - noseTip[0]) * 0.75 * S.faceNoseW * near(x0, y0, [noseTip[0], noseTip[1] + 0.04], 0.11);
     // Mouth: wider (or narrower) about its centre.
     x += (x0 - mouthC[0]) * 0.8 * mouth * near(x0, y0, mouthC, 0.15);
     o[q * 2] = cx + (rx * x + ux * y) * len;
@@ -17719,7 +17800,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'camRate'],
+  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceNoseW', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'camRate'],
     power: { on: youOn, off: { character: false }, start: { character: true } },
     summary: () => (!youOn() ? 'off' : avatarOn() ? label(AVATAR_OPTS, settings.obsYouAvatar) : label(YOU_STYLES, settings.obsYouStyle)) },
   { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
@@ -17730,6 +17811,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
   { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
   { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_BODY_STYLES, show: () => youMixing() && youLayer('body') },
+  { kind: 'select', key: 'obsYouBodyShape', label: 'Body shape', options: BODY_SHAPES, show: () => youLayer('body') },
+  { kind: 'range', key: 'obsYouBodyAlpha', label: 'Body opacity', min: 0.1, max: 1, step: 0.05, format: pct, show: () => youLayer('body') },
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
@@ -17738,7 +17821,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'faceWide', label: 'Face width', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
   { kind: 'range', key: 'faceJaw', label: 'Jaw', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
   { kind: 'range', key: 'faceChin', label: 'Chin', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
-  { kind: 'range', key: 'faceNose', label: 'Nose', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceNose', label: 'Nose length', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceNoseW', label: 'Nose width', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
   { kind: 'range', key: 'faceEyes', label: 'Eyes', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
   { kind: 'range', key: 'faceMouth', label: 'Mouth', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
   { kind: 'range', key: 'faceExag', label: 'Exaggerate', min: 0, max: 1, step: 0.05, format: pct, show: FACE_SHAPE_ON },
@@ -18243,6 +18327,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
   { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
   { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_BODY_STYLES, show: () => youMixing() && youLayer('body') },
+  { kind: 'select', key: 'obsYouBodyShape', label: 'Body shape', options: BODY_SHAPES, show: () => youLayer('body') },
+  { kind: 'range', key: 'obsYouBodyAlpha', label: 'Body opacity', min: 0.1, max: 1, step: 0.05, format: pct, show: () => youLayer('body') },
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
@@ -20991,7 +21077,7 @@ const ESSENTIALS: Record<string, (keyof Settings)[]> = {
   water: ['water', 'waterSize', 'waterThick'],
   obstacles: ['obstacles', 'obsText', 'obsShow', 'obsForce'],
   // Character: all but Face shape, which waits under Fine-tune.
-  character: ['obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouTint', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsText', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'camRate', 'obsColour', 'obsForce'],
+  character: ['obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouTint', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadShape', 'obsYouHead', 'obsText', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'camRate', 'obsColour', 'obsForce'],
   pointer: ['pointerMode', 'click', 'radius', 'playTwo', 'playPinch', 'tapTwice', 'twistTwo', 'holdTwo', 'swipeThree', 'swipeOne', 'tapThree', 'thumbWall'],
   drums: ['audioKick', 'audioPulse', 'audioSpeed'],
   mcolour: ['audioHue', 'audioHueAmt', 'audioBright'],
@@ -26631,7 +26717,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
