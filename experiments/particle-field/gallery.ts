@@ -40,9 +40,12 @@ export function styleGallery(options: [string, string][]): GallerySpec {
       ['Characters', ['angel', 'demon', 'god', 'monk', 'oni', 'lion', 'eagle', 'bull', 'skull', 'gold']],
       ['Light and energy', ['light', 'dark', 'thermal', 'holo', 'biolum', 'xray', 'glitch']],
       ['Craft', ['kintsugi', 'glass', 'engrave', 'wood', 'stitch', 'mosaic', 'aztec', 'brush', 'ink']],
+      ['Materials', ['marble', 'porcelain', 'chrome', 'wax', 'lava', 'clay']],
       ['Graphic', ['type', 'moire', 'circuit', 'mirror']],
-      ['Masks and paint', ['tribal', 'venetian', 'noh', 'plague', 'kabuki', 'gasmask', 'calavera', 'doll', 'wireskull']],
-      ['Accessories', ['domino', 'masquerade', 'butterfly', 'opera', 'shades', 'monocle', 'goggles', 'bandana', 'jaw', 'chains']],
+      ['Art', ['sketch', 'popart', 'watercolour', 'cubist', 'pixel', 'blueprint', 'chalk']],
+      ['Creatures', ['reptile', 'insect', 'treespirit', 'android', 'galaxy']],
+      ['Masks and paint', ['tribal', 'venetian', 'noh', 'plague', 'kabuki', 'gasmask', 'calavera', 'doll', 'wireskull', 'luchador', 'warpaint', 'mummy']],
+      ['Accessories', ['domino', 'masquerade', 'butterfly', 'opera', 'shades', 'monocle', 'goggles', 'bandana', 'jaw', 'chains', 'jewels']],
     ],
   };
 }
