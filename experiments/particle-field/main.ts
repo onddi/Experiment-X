@@ -2178,7 +2178,9 @@ function fluidStep(dt: number, kick: number) {
   const p = pointer;
   const cap = (v: number) => Math.max(-30, Math.min(30, v));
   const ptr: { x: number; y: number; dx: number; dy: number; r: number; k?: number }[] = [];
-  if (fluidPtr.x > -1e3 && p.x > -1e3 && (p.active || p.down)) ptr.push({ x: p.x, y: p.y, dx: cap(p.x - fluidPtr.x), dy: cap(p.y - fluidPtr.y), r: S.radius * 0.6 });
+  // Stir: how hard the pointer pushes the water (0 off) and how wide (0 follows Radius).
+  const stirR = S.fluidStirSize > 0 ? S.fluidStirSize : S.radius * 0.6;
+  if (S.fluidStir > 0 && fluidPtr.x > -1e3 && p.x > -1e3 && (p.active || p.down)) ptr.push({ x: p.x, y: p.y, dx: cap(p.x - fluidPtr.x), dy: cap(p.y - fluidPtr.y), r: stirR, k: S.fluidStir });
   fluidPtr = { x: p.active || p.down ? p.x : -1e4, y: p.y };
   const hs = handsOn() && !isPaint() ? cam.hands : [];
   for (let k = 0; k < 2; k++) {
@@ -17700,7 +17702,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Keep fresh quietly fades a few particles out and back in somewhere new, so currents and forces can\'t gather everything into a few lines over time. Off with a shape, an emitter or a lifespan, which renew particles already.', show: () => settings.renew > 0 },
   { kind: 'select', key: 'edges', label: 'Off-screen', options: [['wrap', 'Wrap to the other side'], ['enter', 'Re-enter with the flow'], ['bounce', 'Bounce off the edges']] },
 
-  { kind: 'section', about: 'Invisible currents that carry the particles.', id: 'flow', label: 'Flow', tab: 'motion', lock: ['flow', 'flowType', 'flowScale', 'flowSpeed', 'flowOctaves', 'fluidPush', 'fluidInk', 'fluidInkFade', 'fluidRise'],
+  { kind: 'section', about: 'Invisible currents that carry the particles.', id: 'flow', label: 'Flow', tab: 'motion', lock: ['flow', 'flowType', 'flowScale', 'flowSpeed', 'flowOctaves', 'fluidPush', 'fluidInk', 'fluidInkFade', 'fluidRise', 'fluidStir', 'fluidStirSize'],
     power: { on: hasFlow, off: { flow: 0 }, start: { flow: 0.6, flowType: 'curl' } },
     summary: () => (hasFlow() ? `${(label(FLOW_TYPES, settings.flowType).split(' (')[0] || settings.flowType).toLowerCase()} ${settings.flow.toFixed(2)}` : 'off') },
   { kind: 'range', key: 'flow', label: 'Strength', min: 0, max: 2, step: 0.05, format: (v) => (v === 0 ? 'off' : v.toFixed(2)) },
@@ -17712,6 +17714,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'fluidInk', label: 'Ink', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => hasFlow() && settings.flowType === 'fluid' },
   { kind: 'range', key: 'fluidInkFade', label: 'Ink lasts', min: 0, max: 1, step: 0.05, format: (v) => `${+(0.5 * Math.pow(40, v)).toFixed(1)} s`, show: () => hasFlow() && settings.flowType === 'fluid' && settings.fluidInk > 0 },
   { kind: 'range', key: 'fluidRise', label: 'Heat rises', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => hasFlow() && settings.flowType === 'fluid' },
+  { kind: 'range', key: 'fluidStir', label: 'Stir', min: 0, max: 3, step: 0.05, format: (v) => (v === 0 ? 'off' : `${+v.toFixed(2)}×`), show: () => hasFlow() && settings.flowType === 'fluid' },
+  { kind: 'range', key: 'fluidStirSize', label: 'Stir size', min: 0, max: 400, step: 5, format: (v) => (v === 0 ? 'auto' : `${v}px`), show: () => hasFlow() && settings.flowType === 'fluid' && settings.fluidStir > 0 },
   { kind: 'note', text: 'Ink and heat run on the GPU: this device steps the fluid on the CPU, so they stay off.', show: () => hasFlow() && settings.flowType === 'fluid' && (settings.fluidInk > 0 || settings.fluidRise > 0) && !fluidGl },
   { kind: 'range', key: 'flowOctaves', label: 'Octaves', min: 1, max: 6, step: 1, format: (v) => (v <= 1 ? 'smooth' : `${Math.round(v)}`), show: () => hasFlow() && settings.flowType === 'fractal' },
 

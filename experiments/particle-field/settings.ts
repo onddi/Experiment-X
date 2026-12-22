@@ -124,6 +124,10 @@ export interface Settings {
   fluidInkFade: number;
   /** Fluid flow: heat rises. The particles and their ink warm the fluid, which lifts (smoke, fire). */
   fluidRise: number;
+  /** Fluid: how hard your pointer (and hands) stir it, 0 off, 1 as before. */
+  fluidStir: number;
+  /** Fluid: the stir's size in px; 0 follows the pointer's Radius. */
+  fluidStirSize: number;
   /** Strange attractor shapes: how fast the particles travel along the curve (0 still). */
   attrFlow: number;
   /** Slime mould (and rival slimes): where each looks ahead (degrees either side, px ahead) and how hard it turns. */
@@ -1047,6 +1051,8 @@ export const DEFAULTS: Settings = {
   fluidInk: 0,
   fluidInkFade: 0.5,
   fluidRise: 0,
+  fluidStir: 1,
+  fluidStirSize: 0,
   attrFlow: 0.35,
   slimeAngle: 34,
   slimeReach: 11,

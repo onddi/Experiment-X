@@ -217,6 +217,8 @@ export const TIPS: Record<string, string> = {
   gravity: 'Pulls everything down (or up when negative).',
   fluidInk: 'Fluid: each particle leaves a little of its colour in the water, and the fluid carries it off, like ink dropped in water. Needs the GPU.',
   fluidInkFade: 'How long the ink stays before it clears.',
+  fluidStir: 'Fluid: how hard moving your pointer or finger stirs the water. Off leaves the fluid to itself; high swirls it into eddies with every move.',
+  fluidStirSize: 'Fluid: how wide a stir reaches round your pointer. Auto follows the pointer’s Radius.',
   fluidRise: 'Fluid: heat rises. Where the particles and their ink are, the fluid warms and lifts, so it climbs in plumes like smoke or flames.',
   attrFlow: 'Strange attractors: how fast the particles travel along the curve. 0 holds them still.',
   slimeAngle: 'Slime mould: how far to each side every particle smells ahead. Narrow makes long straight veins, wide makes a tight mesh.',
