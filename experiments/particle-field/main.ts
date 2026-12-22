@@ -4558,7 +4558,7 @@ let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
 const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || FACE_FX.includes(figFx()) || linkNeed.face || lightFace();
-const handsTracked = () => ['magnet', 'grab', 'paint', 'clap', 'lightning'].includes(figFx()) || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
+const handsTracked = () => youLayer('body') || ['magnet', 'grab', 'paint', 'clap', 'lightning'].includes(figFx()) || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
 // A styled whole body uses your skeleton for its form.
 const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose || (youOn() && settings.obsYouShow === 'body' && youBodyStyle() !== 'plain') || (youLayer('body') && settings.obsYouBodyShape !== 'yours') || avatarOn() || HEAD_3D_SHOULDERS.includes(headShape());
 // You (camera): which of the three ways it's drawn (the silhouette, the
@@ -5872,7 +5872,7 @@ const youBodyCache = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function youBodyMask(colour: string): HTMLCanvasElement {
   const shape = youOn() && !avatarOn() ? settings.obsYouBodyShape : 'yours';
   const cut = !obGridPass && (youLayer('head') || youLayer('face'));
-  const key = [bodyFrame, headFrame, cam.poseAt, shape, cut, w, h, settings.obsYouHeadKeep, settings.obsYouCutAt, settings.obsYouCutSoft].join('|');
+  const key = [bodyFrame, headFrame, cam.poseAt, cam.handsAt, shape, cut, w, h, settings.obsYouHeadKeep, settings.obsYouCutAt, settings.obsYouCutSoft].join('|');
   let e = youBodyCache.get(colour);
   if (!e) {
     if (youBodyCache.size > 8) youBodyCache.clear();
@@ -5983,7 +5983,7 @@ function youBodyMask(colour: string): HTMLCanvasElement {
   // Built shapes have no fingers: the hands come from your own silhouette,
   // round each hand's points from body tracking.
   const P = cam.poses[0], m = cam.body;
-  if (bones && P && m && P.x.length > 22) {
+  if (bones && P && m && P.x.length > 22 && !cam.hands.length) {
     g.save();
     g.beginPath();
     for (const [w, a, b2, t] of [[15, 17, 19, 21], [16, 18, 20, 22]]) {
@@ -6000,8 +6000,57 @@ function youBodyMask(colour: string): HTMLCanvasElement {
     g.drawImage(bodyMask(colour), 0, 0);
     g.restore();
   }
+  // Hands from hand tracking: every finger as its own rounded segment, so
+  // they read as hands, not the camera silhouette's mittens.
+  if (cam.hands.length && !obGridPass) detailedHands(g, shape === 'yours');
   if (cut) bodyBelowChin(g);
   return c;
+}
+const FINGERS = [[0, 1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
+function detailedHands(g: CanvasRenderingContext2D, overSilhouette: boolean) {
+  for (const hd of cam.hands) {
+    if (hd.score < 0.5 || hd.x.length < 21) continue;
+    const X = (i: number) => toSx(hd.x[i]), Y = (i: number) => toSy(hd.y[i]);
+    const H = Math.hypot(X(9) - X(0), Y(9) - Y(0));
+    if (!(H > 4)) continue;
+    let cx = 0, cy = 0;
+    for (const i of [0, 5, 9, 13, 17]) (cx += X(i) / 5), (cy += Y(i) / 5);
+    if (overSilhouette) {
+      // The silhouette's blob of a hand goes; the arm up to the wrist stays.
+      g.save();
+      g.globalCompositeOperation = 'destination-out';
+      g.beginPath();
+      g.arc(cx + (cx - X(0)) * 0.35, cy + (cy - Y(0)) * 0.35, H * 1.25, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+      // …and the forearm back into it.
+      const ax = X(0) - (X(9) - X(0)) * 1.4, ay = Y(0) - (Y(9) - Y(0)) * 1.4;
+      g.lineCap = 'round';
+      g.lineWidth = H * 0.55;
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.lineTo(X(0), Y(0));
+      g.stroke();
+    }
+    g.lineCap = g.lineJoin = 'round';
+    // The palm.
+    g.beginPath();
+    [0, 1, 5, 9, 13, 17].forEach((i, k) => (k ? g.lineTo(X(i), Y(i)) : g.moveTo(X(i), Y(i))));
+    g.closePath();
+    g.lineWidth = H * 0.2;
+    g.fill();
+    g.stroke();
+    // The fingers, thinner toward the tips.
+    FINGERS.forEach((f, n) => {
+      for (let k = 0; k < f.length - 1; k++) {
+        g.lineWidth = H * (n === 0 ? 0.22 : 0.18) * (1 - k * 0.12);
+        g.beginPath();
+        g.moveTo(X(f[k]), Y(f[k]));
+        g.lineTo(X(f[k + 1]), Y(f[k + 1]));
+        g.stroke();
+      }
+    });
+  }
 }
 
 // What the shared styles read: colour, time, your expression and the camera.
