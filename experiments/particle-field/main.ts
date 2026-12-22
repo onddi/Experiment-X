@@ -5917,35 +5917,50 @@ function youBodyMask(colour: string): HTMLCanvasElement {
     if (shape === 'slim') bones.forEach((b, i) => line(b, i === 0 ? 0.62 : 0.6));
     else if (shape === 'broad') bones.forEach((b, i) => line(b, i === 0 ? 1.55 : i === 1 ? 2.2 : 1.7));
     else if (shape === 'blocky') bones.forEach((b, i) => line(b, i === 0 ? 1.15 : 1.1, 'square'));
-    else if (shape === 'cloak' || shape === 'ghost') {
-      // A cloak falls from the shoulders, wider and wider, off the screen;
-      // a ghost narrows to a wavering tail. Neither has arms or legs.
-      const far = Math.max(w, h) * 1.5, wob = performance.now() / 600;
-      const half = SW * 0.62;
+    else if (shape === 'cloak') {
+      // A cloak: falls from the shoulders, flaring wider and wider off the
+      // screen, with a tall pointed collar standing up behind the neck. No arms.
+      const far = Math.max(w, h) * 1.5, half = SW * 0.62;
       g.beginPath();
       g.moveTo(mx + rx * half - dx * SW * 0.08, my + ry * half - dy * SW * 0.08);
-      if (shape === 'cloak') {
-        g.lineTo(mx + rx * (half + far * 0.45) + dx * far, my + ry * (half + far * 0.45) + dy * far);
-        g.lineTo(mx - rx * (half + far * 0.45) + dx * far, my - ry * (half + far * 0.45) + dy * far);
-      } else {
-        const L = dl * 1.9;
-        for (let k = 0; k <= 12; k++) {
-          const f = k / 12, sway = Math.sin(wob + f * 5) * SW * 0.18 * f;
-          const wd = half * (1 - f) * (1 - f * 0.2);
-          g.lineTo(mx + rx * (wd + sway) + dx * L * f, my + ry * (wd + sway) + dy * L * f);
-        }
-        for (let k = 12; k >= 0; k--) {
-          const f = k / 12, sway = Math.sin(wob + f * 5) * SW * 0.18 * f;
-          const wd = half * (1 - f) * (1 - f * 0.2);
-          g.lineTo(mx - rx * (wd - sway) + dx * L * f, my - ry * (wd - sway) + dy * L * f);
-        }
-      }
+      g.lineTo(mx + rx * (half + far * 0.55) + dx * far, my + ry * (half + far * 0.55) + dy * far);
+      g.lineTo(mx - rx * (half + far * 0.55) + dx * far, my - ry * (half + far * 0.55) + dy * far);
       g.lineTo(mx - rx * half - dx * SW * 0.08, my - ry * half - dy * SW * 0.08);
       g.closePath();
       g.fill();
-      // Round shoulders and the neck.
-      line(sh, 1.6);
-      line([mx, my, mx - dx * SW * 0.4, my - dy * SW * 0.4, SW * 0.14], 1.2);
+      // The collar: two points rising beside the jaw.
+      for (const sd of [1, -1]) {
+        g.beginPath();
+        g.moveTo(mx + rx * sd * SW * 0.12, my + ry * sd * SW * 0.12);
+        g.lineTo(mx + rx * sd * SW * 0.55 - dx * SW * 0.05, my + ry * sd * SW * 0.55 - dy * SW * 0.05);
+        g.lineTo(mx + rx * sd * SW * 0.42 - dx * SW * 0.62, my + ry * sd * SW * 0.42 - dy * SW * 0.62);
+        g.closePath();
+        g.fill();
+      }
+    } else if (shape === 'ghost') {
+      // A ghost: a rounded hump over the shoulders, narrowing quickly to a
+      // long wavering tail that ends on screen. No arms.
+      const wob = performance.now() / 500, half = SW * 0.5, L = SW * 2.2;
+      const pts: [number, number][] = [];
+      for (let k = 0; k <= 20; k++) {
+        const f = k / 20, sway = Math.sin(wob + f * 6) * SW * 0.28 * f * f;
+        const wd = half * Math.pow(1 - f, 1.6) + SW * 0.02;
+        pts.push([mx + rx * (wd + sway) + dx * L * f, my + ry * (wd + sway) + dy * L * f]);
+      }
+      for (let k = 20; k >= 0; k--) {
+        const f = k / 20, sway = Math.sin(wob + f * 6) * SW * 0.28 * f * f;
+        const wd = half * Math.pow(1 - f, 1.6) + SW * 0.02;
+        pts.push([mx - rx * (wd - sway) + dx * L * f, my - ry * (wd - sway) + dy * L * f]);
+      }
+      g.beginPath();
+      pts.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath();
+      g.fill();
+      // The hump: a round top over the shoulders.
+      g.beginPath();
+      g.ellipse(mx, my, half, SW * 0.32, Math.atan2(ry, rx), 0, Math.PI * 2);
+      g.fill();
+      line([mx, my, mx - dx * SW * 0.4, my - dy * SW * 0.4, SW * 0.12], 1);
     }
   }
   // Built shapes have no fingers: the hands come from your own silhouette,
@@ -6068,7 +6083,7 @@ function bodyBones(): number[][] | undefined {
 const figureCache = new Map<string, { key: string; c: HTMLCanvasElement }>();
 function figureImage(colour: string) {
   const kind = settings.obsFigure;
-  const key = [obGridPass, bodyFrame, headFrame, kind, settings.obsFaceStyle, settings.obsFaceSkin, settings.obsBodyFace, headShape(), headTick3d(), headLook(), w, h, kind === 'camera' ? Math.floor(performance.now() / 33) : BODY_MOVING.includes(kind) ? Math.floor(performance.now() / 50) : 0, styleTick()].join('|');
+  const key = [obGridPass, bodyFrame, headFrame, kind, settings.obsYouBodyAlpha, settings.obsYouBodyShape, settings.obsYouHeadKeep, settings.obsYouCutAt, settings.obsYouCutSoft, settings.obsFaceStyle, settings.obsFaceSkin, settings.obsBodyFace, headShape(), headTick3d(), headLook(), w, h, kind === 'camera' ? Math.floor(performance.now() / 33) : BODY_MOVING.includes(kind) ? Math.floor(performance.now() / 50) : 0, styleTick()].join('|');
   const ck = `${obGridPass}|${colour}`;
   let e = figureCache.get(ck);
   if (!e) {
@@ -6117,7 +6132,9 @@ function figureImage(colour: string) {
     bg.scale(camMap.sc * camMap.mir, camMap.sc);
     bg.drawImage(cam.video, 0, 0);
     bg.restore();
+    if (!obGridPass) g.globalAlpha = settings.obsYouBodyAlpha;
     g.drawImage(body, 0, 0);
+    g.globalAlpha = 1;
     return c;
   }
   if (kind === 'thermal') {
@@ -6142,14 +6159,18 @@ function figureImage(colour: string) {
     }
     sg.putImageData(id, 0, 0);
     g.imageSmoothingEnabled = true;
+    if (!obGridPass) g.globalAlpha = settings.obsYouBodyAlpha;
     g.drawImage(sm, 0, 0, c.width, c.height);
+    g.globalAlpha = 1;
     figFace(g, colour);
     return c;
   }
   if (wings) wingsAt(false);
   const st = styledBody(colour);
   if (st) {
+    if (!obGridPass) g.globalAlpha = settings.obsYouBodyAlpha;
     g.drawImage(st, 0, 0, w, h);
+    g.globalAlpha = 1;
     figFace(g, colour);
     return c;
   }
