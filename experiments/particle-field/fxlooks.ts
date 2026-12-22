@@ -44,4 +44,9 @@ export const FX_LOOKS: [string, Partial<Settings>][] = [
   ['Infinite mirror', { gfxFeedback: 'mirror', gfxLength: 0.9, gfxZoom: 0.5, gfxBloom: 0.5, gfxVignette: 0.4 }],
   ['Rorschach', { gfxLens: 'mirrorx', gfxGrade: 'mono', gfxGradeAmt: 1, gfxContrast: 0.6, gfxPoster: 3 }],
   ['Lo-fi tape', { gfxSurface: 'vhs', gfxPoster: 6, gfxSat: -0.3, gfxBlur: 'motion', gfxBlurAmt: 0.15, gfxGrain: 0.5, gfxVignette: 0.5 }],
+  ['Mandala', { gfxFeedback: 'kaleido', gfxFeedSeg: 8, gfxZoom: 0.4, gfxSpin: 0.3, gfxLength: 0.9, gfxFeedHue: 0.3, gfxBloom: 0.6, gfxVignette: 0.4 }],
+  ['Rainbow tunnel', { gfxFeedback: 'prism', gfxZoom: 0.6, gfxSpin: 0.2, gfxFlow: 1, gfxLength: 0.92, gfxBloom: 0.6, gfxSpread: 0.5 }],
+  ['Datamosh', { gfxFeedback: 'mosh', gfxFlow: 1.2, gfxLength: 0.95, gfxSplit: 0.3, gfxGrain: 0.2 }],
+  ['Sandstorm', { gfxFeedback: 'dissolve', gfxFlow: 1, gfxLength: 0.93, gfxGrade: 'sunset', gfxGradeAmt: 0.5, gfxGrain: 0.3 }],
+  ['Rising smoke', { gfxFeedback: 'drift', gfxFeedAngle: 90, gfxFlow: 0.8, gfxWarp: 0.5, gfxFeedSoft: 0.4, gfxLength: 0.95, gfxHaze: 0.3 }],
 ];
