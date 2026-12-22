@@ -24305,7 +24305,7 @@ function renderControls() {
   controls.append(stats);
   const keys = document.createElement('p');
   keys.className = 'stats';
-  keys.textContent = 'Click or hold on the field. Keys: hold 1–8 and scroll to turn a field knob (or play your scenes, see Field knobs) · Space pause · A gather · E explode · S scatter · D shuffle · F shuffle the music vibe · Enter type a word · T tap tempo (Shift+T back to the music) · V record a clip · H hide panel · ⌘K or / find a setting · I debug info.';
+  keys.textContent = 'Click or hold on the field. Keys: hold 1–8 and scroll to turn a field knob (or play your scenes, see Field knobs) · Space pause · A gather · E explode · S scatter · D shuffle (hold: with a new sound) · F shuffle the music vibe · Enter type a word · T tap tempo (Shift+T back to the music) · V record a clip · H hide panel · ⌘K or / find a setting · I debug info.';
   controls.append(keys);
 }
 
@@ -30700,9 +30700,9 @@ const uRec = (): [string, string, () => void, string?] => [recorder.on ? 'Stop r
 // Shuffle comes first, right after the view switch, so it keeps one spot
 // whatever else shows (see uPlace).
 const U_TRAY_DESK: Record<UView, () => [string, string, () => void, string?][]> = {
-  stage: () => [['Shuffle (D) · double click: sound · hold: both', ICONS.shuffle, shuffleTap, 'primary'], ...(hasShape() ? [['Arrange the shape', ARRANGE_ICON, () => toggleArrange(true), ''] as [string, string, () => void, string]] : []), ...uStudio(), ...(recorder.on ? [uRec()] : []), uPause(), uMore()],
+  stage: () => [['Shuffle (D) · double click: sound · hold (or hold D): both', ICONS.shuffle, shuffleTap, 'primary'], ...(hasShape() ? [['Arrange the shape', ARRANGE_ICON, () => toggleArrange(true), ''] as [string, string, () => void, string]] : []), ...uStudio(), ...(recorder.on ? [uRec()] : []), uPause(), uMore()],
   deck: () => [['Shuffle (D)', ICONS.shuffle, () => undoable(() => shuffle()), 'primary'], [xf.on ? 'One scene' : 'Crossfade', svg('<path d="M4 12h16"/><rect x="10" y="6.5" width="4" height="11" rx="1.2"/>'), uCrossfade, xf.on ? 'on label' : 'label'], uPause(), uMore()],
-  studio: () => [['Shuffle (D) · double click: sound · hold: both', ICONS.shuffle, shuffleTap, 'primary'], ...(hasShape() ? [['Arrange the shape', ARRANGE_ICON, () => toggleArrange(true), ''] as [string, string, () => void, string]] : []), uPause(), uMore()],
+  studio: () => [['Shuffle (D) · double click: sound · hold (or hold D): both', ICONS.shuffle, shuffleTap, 'primary'], ...(hasShape() ? [['Arrange the shape', ARRANGE_ICON, () => toggleArrange(true), ''] as [string, string, () => void, string]] : []), uPause(), uMore()],
   build: () => [['Shuffle (D)', ICONS.shuffle, () => undoable(() => shuffle()), 'primary'], uPause(), uMore()],
 };
 let uSig = '';
@@ -32602,7 +32602,8 @@ window.addEventListener('keydown', (e) => {
   else if (k === 'a' || k === 'g') toggleGather();
   else if (k === 's') scatter();
   else if (k === 'e') explode();
-  else if (k === 'd' || k === 'r') undoable(() => shuffle());
+  else if (k === 'd') shufKeyDown(e);
+  else if (k === 'r') undoable(() => shuffle());
   else if (k === 'b') buildDropNow();
   // F, next to D: a random music vibe, as Surprise me in the Vibe card.
   else if (k === 'f') surpriseVibe(vibeLead === 'any' ? undefined : vibeLead);
@@ -32714,6 +32715,30 @@ addEventListener('blur', () => {
   numKnob = null;
   numBig.classList.remove('show');
   document.body.classList.remove('num-turning');
+});
+
+// D works like the Shuffle button: a tap shuffles the scene when you let go,
+// holding it half a second shuffles the scene and the sound together.
+let shufKey: { code: string; t: number; held: boolean } | null = null;
+function shufKeyDown(e: KeyboardEvent) {
+  if (e.repeat || shufKey) return;
+  const k = { code: e.code, t: 0, held: false };
+  k.t = window.setTimeout(() => {
+    k.held = true;
+    shuffleSound(true);
+  }, 500);
+  shufKey = k;
+}
+window.addEventListener('keyup', (e) => {
+  if (!shufKey || e.code !== shufKey.code) return;
+  const k = shufKey;
+  shufKey = null;
+  clearTimeout(k.t);
+  if (!k.held) undoable(() => shuffle());
+});
+window.addEventListener('blur', () => {
+  if (shufKey) clearTimeout(shufKey.t);
+  shufKey = null;
 });
 
 // Holding a number key plays its preset only while held: let go after
