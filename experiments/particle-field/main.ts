@@ -19878,7 +19878,7 @@ const TL_SETS: [string, TlClip[]][] = [
   // Built on the newer engine: attractors, fluid ink, slime, reaction-diffusion,
   // particle life, fractals and FX feedback, each joined the way it flows best.
   ['Strange attractors', [clip('Lorenz butterfly', 8, 'fade'), clip('Aizawa apple', 8, 'morph'), clip('Thomas knot', 8, 'whirl'), clip('Halvorsen bloom', 8, 'morph'), clip('Dadras wings', 8, 'gather'), clip('Nosé–Hoover torus', 8, 'vslow')]],
-  ['First life', [clip('Ink drop', 8, 'fade'), clip('Whirlpool dye', 8, 'slow'), clip('Slime network', 8, 'morph'), clip('Turing spots', 8, 'wipe'), clip('Dividing cells', 8, 'grow'), clip('Cell colonies', 8, 'morph'), clip('Primordial soup', 16, 'gather')]],
+  ['First life', [clip('Ink drop', 8, 'fade'), clip('Slime network', 8, 'slow'), clip('Turing spots', 8, 'wipe'), clip('Dividing cells', 8, 'slow'), clip('Cell colonies', 8, 'morph'), clip('Primordial soup', 16, 'gather')]],
   ['Fractal dive', [clip('Growing snowflake', 8, 'fade'), clip('Fern dive', 8, 'morph'), clip('Fractal tree', 8, 'slow'), clip('Through the triangle', 8, 'whirl'), clip('Carpet dive', 8, 'shatter'), clip('Julia bass', 8, 'morph')]],
   ['Feedback trip', [clip('Hyperspace', 4, 'flash'), clip('Mirror dimension', 4, 'whirl'), clip('Candle melt', 4, 'morph'), clip('Silent film', 4, 'wipe'), clip('Long exposure', 8, 'freeze'), clip('Hyperspace', 4, 'implode')]],
 ];
