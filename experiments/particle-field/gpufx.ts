@@ -8,7 +8,9 @@ import { SHOW_PTS, SHOW_RINGS, type ShowFx } from './showinst.ts';
 
 export type GpuFxParams = {
   bloom: number; spread: number; split: number; rays: number; /** 0 keeps the rings, 1 fills them into a smooth beam. */ raySmooth: number; flare: number; tint: [number, number, number];
-  feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
+  feedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose' | 'kaleido' | 'prism' | 'drift' | 'ripple' | 'dissolve' | 'mosh'; zoom: number; spin: number; flow: number; length: number; warp: number; warpBy: 'noise' | 'field';
+  /** Feedback centre (0–1, y up), drift direction (degrees), colour shift per pass (0–1), softening (0–1), kaleido mirrors. */
+  feedAt: [number, number]; feedAngle: number; feedHue: number; feedSoft: number; feedSeg: number;
   lens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom' | 'fractal';
   lensSize: number; bend: number; shock: number; slices: number; lensMix: number; count: number; /** Infinite zoom: 1 travels in, -1 out. */ zoomDir: number;
   surface: 'off' | 'led' | 'halftone' | 'ascii' | 'crt' | 'thermal' | 'mosaic' | 'stitch' | 'lego' | 'vhs' | 'oil' | 'neon' | 'riso' | 'paper' | 'linocut'; cell: number; surfMix: number;
@@ -27,7 +29,7 @@ export type GpuFxFrame = { t: number; kick: number; kickF: number; kickL: number
 
 const LENS_ID = { off: 0, glass: 1, shock: 2, kaleido: 3, liquid: 4, fisheye: 5, sort: 6, twirl: 7, pinch: 8, bulge: 9, tilt: 10, mirrorx: 11, mirrory: 12, quad: 13, repeat: 14, wave: 15, fan: 16, shatter: 17, zoom: 18, fractal: 19 } as const;
 const SURF_ID = { off: 0, led: 1, halftone: 2, ascii: 3, crt: 4, thermal: 5, mosaic: 6, stitch: 7, lego: 8, vhs: 9, oil: 10, neon: 11, riso: 12, paper: 13, linocut: 14 } as const;
-const FEED_ID = { off: 0, tunnel: 1, smear: 2, mirror: 3, melt: 4, spiral: 5, spread: 6, expose: 7 } as const;
+const FEED_ID = { off: 0, tunnel: 1, smear: 2, mirror: 3, melt: 4, spiral: 5, spread: 6, expose: 7, kaleido: 8, prism: 9, drift: 10, ripple: 11, dissolve: 12, mosh: 13 } as const;
 const BLUR_ID = { off: 0, zoom: 1, spin: 2, motion: 3 } as const;
 const GRADE_ID = { off: 0, sunset: 1, ocean: 2, acid: 3, mono: 4, scene: 5 } as const;
 // ASCII glyphs, darkest to brightest.
@@ -75,9 +77,18 @@ void main(){ o = texture(uSrc, vUv); }`;
 // Pass 1 (only with feedback on): the picture mixed with the last frame.
 const FS_FEED = COMMON + `
 uniform sampler2D uSrc, uPrev; uniform int uMode, uWarpBy; uniform float uZoom, uSpin, uFlow, uLen, uKick, uWarp; uniform vec3 uBgC;
+uniform vec2 uC; uniform float uAngle, uHue, uSoft, uSeg;
 float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
   return mix(mix(hash(i), hash(i + vec2(1., 0.)), f.x), mix(hash(i + vec2(0., 1.)), hash(i + vec2(1.)), f.x), f.y); }
 float lumN(vec2 uv){ return dot(texture(uSrc, uv).rgb, vec3(.3, .55, .15)); }
+// Zoom and turn round the feedback centre.
+vec2 turnC(vec2 uv, float a, float z){ vec2 p = uv - uC; p.x *= asp(); float c = cos(a), s = sin(a); p = mat2(c, s, -s, c) * p / z; p.x /= asp(); return p + uC; }
+// The last frame, softened a little when asked, so trails blur as they age.
+vec4 rd(vec2 q){
+  if (uSoft <= 0.) return texture(uPrev, q);
+  vec2 e = (.6 + uSoft * 2.4) / uRes;
+  return (texture(uPrev, q) * 2. + texture(uPrev, q + vec2(e.x, 0.)) + texture(uPrev, q - vec2(e.x, 0.)) + texture(uPrev, q + vec2(0., e.y)) + texture(uPrev, q - vec2(0., e.y))) / 6.;
+}
 void main(){
   vec4 now = texture(uSrc, vUv);
   vec4 prev;
@@ -96,21 +107,61 @@ void main(){
     }
     uv += d * uWarp * (uWarpBy == 1 ? .015 : .03) * (1. + uKick);
   }
-  float z = 1. + (uZoom + uKick * .5) * .05;
-  if (uMode == 7) prev = texture(uPrev, uv);
-  else if (uMode == 1) prev = texture(uPrev, turn(uv, uSpin * .05, z));
-  else if (uMode == 3) prev = texture(uPrev, turn(vec2(1. - uv.x, uv.y), uSpin * .05, z));
-  else if (uMode == 5) { prev = texture(uPrev, turn(uv, uSpin * .05, z)); prev.rgb = max(hueTurn(prev.rgb, .05 + uKick * .1), 0.); }
+  // Zoom below 0 pushes out instead of pulling in; the beat pushes the same way.
+  float z = 1. + (uZoom + uKick * .5 * (uZoom < 0. ? -1. : 1.)) * .05;
+  float sp = uSpin * .05;
+  if (uMode == 7) prev = rd(uv);
+  else if (uMode == 1) prev = rd(turnC(uv, sp, z));
+  else if (uMode == 3) prev = rd(turnC(vec2(2. * uC.x - uv.x, uv.y), sp, z));
+  else if (uMode == 5) { prev = rd(turnC(uv, sp, z)); prev.rgb = max(hueTurn(prev.rgb, .05 + uKick * .1), 0.); }
   else if (uMode == 6) {
     vec2 e = (1.2 + uFlow * 1.5 + uKick * 2.) / uRes;
-    prev = (texture(uPrev, uv + vec2(e.x, 0.)) + texture(uPrev, uv - vec2(e.x, 0.)) + texture(uPrev, uv + vec2(0., e.y)) + texture(uPrev, uv - vec2(0., e.y))) * .25;
+    prev = (rd(uv + vec2(e.x, 0.)) + rd(uv - vec2(e.x, 0.)) + rd(uv + vec2(0., e.y)) + rd(uv - vec2(0., e.y))) * .25;
   } else if (uMode == 4) {
     float col = .35 + .65 * fract(sin(floor(uv.x * uRes.x / 3.) * 12.9898) * 43758.5453);
-    prev = texture(uPrev, uv + vec2(0., .004 * (uFlow + uKick) * col));
+    prev = rd(uv + vec2(0., .004 * (uFlow + uKick) * col));
+  } else if (uMode == 8) {
+    // Kaleido: each pass the old frame comes back turned by one wedge, so
+    // every trail repeats round the centre like a mandala. Corners that turn
+    // in from off screen stay dark instead of smearing the edge.
+    vec2 q = turnC(uv, 6.2831853 / max(2., uSeg) + sp, z);
+    vec2 inb = step(0., q) * step(q, vec2(1.));
+    prev = rd(q) * inb.x * inb.y;
+  } else if (uMode == 9) {
+    // Prism: red, green and blue zoom by different amounts, so trails split
+    // into rainbow fringes as they fall into the tunnel.
+    float k = .004 * (.5 + uFlow + uKick);
+    prev = rd(turnC(uv, sp, z));
+    prev.r = rd(turnC(uv, sp, z * (1. + k))).r;
+    prev.b = rd(turnC(uv, sp, z / (1. + k))).b;
+  } else if (uMode == 10) {
+    // Drift: trails slide one way, like wind or a falling sky.
+    vec2 dir = vec2(cos(radians(uAngle)), sin(radians(uAngle)));
+    prev = rd(uv - dir * (.0008 + .003 * uFlow) * (1. + uKick * 2.) * vec2(1. / asp(), 1.));
+  } else if (uMode == 11) {
+    // Ripple: the tunnel with rings running out from the centre.
+    vec2 p = uv - uC; p.x *= asp();
+    float r = length(p), wv = sin(r * 45. - uT * 3.) * .012 * (.3 + uFlow + uKick);
+    prev = rd(turnC(uv, sp, z * (1. + wv)));
+  } else if (uMode == 12) {
+    // Dissolve: every pixel of the old frame jumps a random step, so trails
+    // crumble into dust.
+    vec2 px = floor(uv * uRes);
+    vec2 j = vec2(hash(px + fract(uT) * 91.), hash(px.yx - fract(uT * 1.3) * 57.)) - .5;
+    prev = rd(uv + j * (2. + uFlow * 4. + uKick * 8.) / uRes);
+  } else if (uMode == 13) {
+    // Mosh: blocks of the old frame slide each their own way and switch now
+    // and then, like a broken video stream.
+    vec2 cell = floor(uv * uRes / 24.);
+    float tick = floor(uT * 1.5), h = hash(cell + tick * 7.13);
+    vec2 v = (vec2(hash(cell * 1.7 + tick), hash(cell * 2.3 - tick)) - .5) * step(.35, h);
+    prev = rd(uv - v * .006 * (.3 + uFlow + uKick * 2.));
   } else {
     vec2 v = vec2(sin(uv.y * 7. + uT * .4), cos(uv.x * 6. - uT * .3)) * .0035 * (uFlow + uKick);
-    prev = texture(uPrev, uv - v);
+    prev = rd(uv - v);
   }
+  // Colour shift: every pass turns the trail's colour a little round the wheel.
+  if (uHue > 0.) prev.rgb = max(hueTurn(prev.rgb, uHue * .12), 0.);
   // Long exposure: light adds up (a screen blend), so moving lights paint
   // lines and still ones glow brighter, like a camera's open shutter.
   // Only the light above the background adds up, so the background stays put.
@@ -1132,6 +1183,11 @@ export class GpuFx {
       gl.uniform1f(u('feed.uWarp'), P.warp);
       gl.uniform1i(u('feed.uWarpBy'), P.warpBy === 'field' ? 1 : 0);
       gl.uniform1f(u('feed.uKick'), F.kickF);
+      gl.uniform2f(u('feed.uC'), P.feedAt[0], P.feedAt[1]);
+      gl.uniform1f(u('feed.uAngle'), P.feedAngle);
+      gl.uniform1f(u('feed.uHue'), P.feedHue);
+      gl.uniform1f(u('feed.uSoft'), P.feedSoft);
+      gl.uniform1f(u('feed.uSeg'), P.feedSeg);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       this.flip = 1 - this.flip;
       input = next.t;

@@ -442,7 +442,7 @@ export const LENSES: [id: string, label: string, keys: string[]][] = [
   ['movement', 'Movement', ['speed', 'friction', 'jitter', 'flow', 'flowType', 'flowScale', 'flowSpeed', 'gravity', 'wind', 'windDir', 'flock', 'flockAlign', 'flockCohesion', 'flockSep', 'flockRange', 'space', 'spaceDist', 'predators', 'predLook', 'predChase', 'predCatch', 'predSpeed', 'predFear', 'edges', 'hitWalls', 'hitDo', 'hitBounce', 'hitFriction', 'hitFloor', 'hitObstacles', 'spawnOn', 'spawnCount', 'spawnSpeed', 'spawnLife', 'launchSpeed', 'launchDir', 'launchSpread', 'audioSpeed', 'audioFlow', 'audioSway', 'audioEnergyShake', 'audioStutter', 'audioGravFlip', 'audioFlowSpeed']],
   ['shape', 'Shape', ['shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapePattern', 'patScale', 'shapeSolid', 'modelClip', 'modelSpeed', 'modelBeat', 'shapeLive', 'shapeSize', 'shapeX', 'shapeY', 'shapeAngle', 'shapeTilt', 'shapeFacing', 'shapeSpin', 'shapeSeq', 'shapeCycle', 'drawOutline', 'entrance', 'entranceTime', 'homeStrength', 'obstacles', 'obsText', 'emitX', 'emitY', 'emitSize', 'audioWordPulse', 'audioLetterHop', 'audioEnergyWords', 'audioBuildScatter']],
   ['view', 'View', ['audioKaleido', 'lensMirror', 'lensTiles', 'lensZoom', 'lensZoomDir', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'depth', 'depthParallax', 'audioCam', 'audioBassZoom', 'audioSpin', 'audioPan', 'audioRoll', 'audioDolly', 'audioCuts', 'audioFlip', 'viewZoom', 'viewRot']],
-  ['fx', 'FX', ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxSurface', 'gfxCell', 'gfxKick', 'gfxRays', 'gfxRaySmooth', 'gfxLensMix', 'gfxFollow', 'gfxCount', 'gfxZoomDir', 'gfxSurfMix', 'gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxFlare', 'gfxTint', 'gfxBloomKick', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxDisplace', 'gfxHaze', 'gfxEcho', 'gfxEchoDelay', 'gfxEchoSpread', 'gfxGlitch', 'gfxGlitchOn', 'gfxGlitchBlock', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt']],
+  ['fx', 'FX', ['gfxBloom', 'gfxSpread', 'gfxSplit', 'gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxFeedAt', 'gfxFeedAngle', 'gfxFeedHue', 'gfxFeedSoft', 'gfxFeedSeg', 'gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxSurface', 'gfxCell', 'gfxKick', 'gfxRays', 'gfxRaySmooth', 'gfxLensMix', 'gfxFollow', 'gfxCount', 'gfxZoomDir', 'gfxSurfMix', 'gfxGrade', 'gfxGradeAmt', 'gfxGrain', 'gfxVignette', 'gfxFlare', 'gfxTint', 'gfxBloomKick', 'gfxPoster', 'gfxHueCycle', 'gfxInvertDrop', 'gfxDisplace', 'gfxHaze', 'gfxEcho', 'gfxEchoDelay', 'gfxEchoSpread', 'gfxGlitch', 'gfxGlitchOn', 'gfxGlitchBlock', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt']],
   ['music', 'Music', ['audioIntensity', 'audioKick', 'audioPulse', 'audioBeat', 'audioSnare', 'audioHats', 'audioHits', 'audioSub', 'audioDrop', 'audioDropBuild', 'audioBands', 'audioHue', 'audioBright', 'audioCam', 'audioSpin', 'audioTunnel', 'audioSway', 'audioWordsOn', 'audioSpeed', 'audioFlow', 'audioBassThrob', 'audioTrailEnergy']],
 ];
 TIPS.hueShift = 'Turns every colour round the colour wheel. Animate it for colour cycles.';
@@ -558,6 +558,11 @@ Object.assign(TIPS, {
   // FX: feedback and echoes
   gfxFeedback: 'Each frame is drawn over the last one, moved a little: tunnels, smears, swirls. Long exposure adds the light up like an open camera shutter, so moving particles paint lines of light.',
   gfxZoom: 'How much each feedback frame zooms: in pulls into a tunnel, out pushes away.',
+  gfxFeedAt: 'Where the feedback zooms, turns and folds from: the middle, or your finger.',
+  gfxFeedAngle: 'Which way Drift pushes the trails.',
+  gfxFeedHue: 'Turns the trails a little round the colour wheel on every pass, so they fade through rainbows.',
+  gfxFeedSoft: 'Blurs the trails a little on every pass, so older ones go soft and hazy.',
+  gfxFeedSeg: 'How many mirrored wedges Kaleido folds the trails into.',
   gfxSpin: 'How much each feedback frame turns, for spirals.',
   depthOrbit: 'The camera swings slowly round the cloud and back, so near particles sweep across the far ones. Needs 3D depth.',
   depthFocus: 'Where the picture is sharp, from far away to near. Particles in front of it and behind it go soft, like a camera lens focused there.',
@@ -961,6 +966,12 @@ export const OPTION_TIPS: Record<string, Record<string, string>> = {
     melt: 'Trails drip in columns, each at its own speed, as if melting.',
     spread: 'Trails blur outward in every direction, like ink bleeding.',
     expose: 'Like a long camera exposure: light builds up into trails.',
+    kaleido: 'The last frame folds into mirrored wedges every pass, growing a mandala.',
+    prism: 'A tunnel where red, green and blue zoom apart, so trails split into rainbow fringes.',
+    ripple: 'A tunnel with rings running out through the trails, like a drop in water.',
+    drift: 'Trails slide one way, like smoke in the wind. Pick the way with Direction.',
+    dissolve: 'Trails crumble into dust as they fade.',
+    mosh: 'Blocks of the trails slide about, like a broken video stream.',
   },
   partMaterial: {
     matte: 'Soft, even shading with no shine, like chalk.',
