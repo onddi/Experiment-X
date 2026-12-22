@@ -10026,7 +10026,7 @@ function buildParamShape() {
     tx[k] = o[0];
     ty[k] = o[1];
   }
-  const owner = matchNearest(tx, ty);
+  const owner = matchHomes(tx, ty);
   const u = new Float32Array(n);
   const v = new Float32Array(n);
   for (let k = 0; k < n; k++) {
@@ -10613,8 +10613,7 @@ function buildShape() {
   }
   // A live picture (camera or video) re-shapes several times a second: the
   // quick match keeps up where the careful one would eat the frame.
-  // The careful match takes seconds at very high counts: past 40k the quick one.
-  const owner = liveShape || n > 40000 ? matchCurve(tx, ty) : matchNearest(tx, ty);
+  const owner = liveShape ? matchCurve(tx, ty) : matchHomes(tx, ty);
   shapeInfo = { targets: pts.length, ms: performance.now() - tShape };
   for (let t = 0; t < n; t++) {
     hx[owner[t]] = tx[t];
@@ -10922,6 +10921,18 @@ function matchCurve(tx: Float32Array, ty: Float32Array, fx: ArrayLike<number> = 
   const owner = new Int32Array(m);
   for (let r = 0; r < m; r++) owner[b[r]] = a[r];
   return owner;
+}
+
+// The careful match grows with the count and with how far the new shape is
+// from the old (a second or more for 40k particles between two attractors),
+// and it runs in the frame the scene changes, so the picture froze. Past a
+// few thousand the quick match along a space-filling curve: still short,
+// even paths, in a few ms.
+const MATCH_CAREFUL_MAX = 6000;
+function matchHomes(tx: Float32Array, ty: Float32Array): Int32Array {
+  if (tx.length <= MATCH_CAREFUL_MAX) return matchNearest(tx, ty);
+  simSync();
+  return matchCurve(tx, ty);
 }
 
 // Pairs each particle with a target spot so the total travel is small:
@@ -18783,10 +18794,17 @@ function morphTo(target: Settings, morphSec = settings.morph) {
     }
     glideHomes = { ms: dur, fromFree: S.shape === 'none' };
   }
+  // An obstacle that wasn't there fades in with its pull, instead of popping up.
+  if (S.obstacles === 'none' && T.obstacles !== 'none' && typeof T.obsAlpha === 'number') {
+    from.obsAlpha = 0;
+    to.obsAlpha = T.obsAlpha as number;
+    S.obsAlpha = 0;
+  }
   // New attractor points or obstacles: their pull grows over the morph.
   if ((['wells', 'obstacles', 'obsCircles', 'obsText'] as const).some((k) => instant.has(k)) && (T.wells || T.obstacles !== 'none')) forceIn = { start: now, dur };
   // Styles and modes can't glide, so the old picture fades out over the new.
-  if ([...instant].some((k) => LOOK_SWITCHES.has(k))) pictureFade(Math.min(2.5, Math.max(0.6, morphSec * 0.4)));
+  // Short: the overlay is a still of the old picture, so a long one reads as a freeze.
+  if ([...instant].some((k) => LOOK_SWITCHES.has(k))) pictureFade(Math.min(1, Math.max(0.6, morphSec * 0.4)));
   const palChanged = instant.has('palette') || instant.has('customColors') || instant.has('customBg') || instant.has('palBg');
   if (palChanged) palMix = { from: shadeRgb.slice(), fromBg: bgNow(), start: now, dur, tick: 0 };
   for (const k of instant) S[k] = T[k];
@@ -19875,11 +19893,12 @@ const TL_SETS: [string, TlClip[]][] = [
   ['Sea and shore', [clip('Beach at dusk', 8, 'fade'), clip('Undersea', 8, 'slow'), clip('Reef', 8, 'morph'), clip('Caustic pool', 8, 'wipe'), clip('Water glass', 8, 'slow'), clip('Open ocean', 16, 'vslow')]],
   ['Print shop', [clip('Ink sketchbook', 8, 'fade'), clip('Woodblock', 8, 'wipe'), clip('Riso poster', 8, 'wipe'), clip('Cut-out heart', 4, 'gather'), clip('Clay figures', 8, 'morph'), clip('Light through words', 8, 'slow')]],
   ['City night', [clip('Hexagon city lights', 8, 'fade'), clip('Speed blur', 4, 'cut'), clip('Miniature city', 8, 'morph'), clip('Neon sign', 4, 'flash'), clip('Long exposure', 8, 'slow'), clip('Chrome at dusk', 8, 'vslow')]],
-  // Built on the newer engine: attractors, fluid ink, slime, reaction-diffusion,
-  // particle life, fractals and FX feedback, each joined the way it flows best.
-  ['Strange attractors', [clip('Lorenz butterfly', 8, 'fade'), clip('Aizawa apple', 8, 'morph'), clip('Thomas knot', 8, 'whirl'), clip('Halvorsen bloom', 8, 'morph'), clip('Dadras wings', 8, 'gather'), clip('Nosé–Hoover torus', 8, 'vslow')]],
-  ['First life', [clip('Ink drop', 8, 'fade'), clip('Slime network', 8, 'slow'), clip('Turing spots', 8, 'wipe'), clip('Dividing cells', 8, 'slow'), clip('Cell colonies', 8, 'morph'), clip('Primordial soup', 16, 'gather')]],
-  ['Fractal dive', [clip('Growing snowflake', 8, 'fade'), clip('Fern dive', 8, 'morph'), clip('Fractal tree', 8, 'slow'), clip('Through the triangle', 8, 'whirl'), clip('Carpet dive', 8, 'shatter'), clip('Julia bass', 8, 'morph')]],
+  // Built on the newer engine: attractors, slime, reaction-diffusion, particle
+  // life, fractals and FX feedback. The first three glide slowly from scene to
+  // scene; Feedback trip is a club set and cuts on the beat.
+  ['Strange attractors', [clip('Lorenz butterfly', 8, 'slow'), clip('Aizawa apple', 8, 'slow'), clip('Thomas knot', 8, 'vslow'), clip('Halvorsen bloom', 8, 'slow'), clip('Dadras wings', 8, 'slow'), clip('Nosé–Hoover torus', 8, 'vslow')]],
+  ['First life', [clip('Ink drop', 8, 'slow'), clip('Slime network', 8, 'slow'), clip('Turing spots', 8, 'vslow'), clip('Dividing cells', 8, 'slow'), clip('Cell colonies', 8, 'slow'), clip('Primordial soup', 16, 'vslow')]],
+  ['Fractal dive', [clip('Growing snowflake', 8, 'slow'), clip('Fern dive', 8, 'slow'), clip('Fractal tree', 8, 'slow'), clip('Through the triangle', 8, 'vslow'), clip('Carpet dive', 8, 'slow'), clip('Julia bass', 8, 'slow')]],
   ['Feedback trip', [clip('Hyperspace', 4, 'flash'), clip('Mirror dimension', 4, 'whirl'), clip('Candle melt', 4, 'morph'), clip('Silent film', 4, 'wipe'), clip('Long exposure', 8, 'freeze'), clip('Hyperspace', 4, 'implode')]],
 ];
 // The Sets tab's families. Stories tell one thing from start to end; the
@@ -20017,6 +20036,8 @@ function tlGo(i: number) {
     tlShownAt = performance.now();
     if (tl.knobs === 'reset') for (const [mk] of MACROS) (settings as unknown as Record<string, number>)[mk] = 0.5;
     const go = (morph: number) => {
+      // Quiet while the new shape forms (its whoosh comes as it settles).
+      sndQuietUntil = performance.now() + Math.max(1500, morph * 1000 + 500);
       // The timeline's steps aren't kept for Previous scene.
       histMute = true;
       setTimeout(() => (histMute = false));
@@ -28645,6 +28666,9 @@ let sndScanEl: HTMLElement | null = null;
 // The instruments, drawn faintly: a line per string (flashing as it rings) and the step column.
 let sndGuides: HTMLElement | null = null;
 let sndSceneSig = '';
+// A timeline set changes scene without the Accents (strum, whoosh, boom):
+// a set is one piece, and a sting on every change breaks it.
+let sndQuietUntil = 0;
 let sndSpeed = 0;
 let sndShapeSig = '';
 // Which notes the song plays most, for playing along in its key.
@@ -29055,6 +29079,7 @@ function soundTick(dt: number) {
   const held = thumb.held;
   // A new scene (strum) or a shape forming (whoosh).
   const sceneSig = currentMine?.name ?? lastSceneName;
+  const sndQuiet = performance.now() < sndQuietUntil;
   const scene = !!sceneSig && sceneSig !== sndSceneSig && sndSceneSig !== '';
   sndSceneSig = sceneSig || sndSceneSig;
   const shapeSig = settings.shape === 'none' ? '' : `${settings.shape}|${settings.shapeText}|${settings.shapeIcon}|${settings.shapeGeo}|${settings.shapeSolid}`;
@@ -29073,14 +29098,14 @@ function soundTick(dt: number) {
     snd.frame({
       dt: Math.min(0.1, dt), n, w, h, px, py, ox, oy, tone, dead,
       born: sndBorn,
-      scene,
-      shape: shape && !scene,
+      scene: scene && !sndQuiet,
+      shape: shape && !scene && !sndQuiet,
       speed: sndSpeed,
       spread,
       hits: sndHitQ,
       touch: { x: held ? thumb.x : pointer.x, y: held ? thumb.y : pointer.y, down: held || pointer.down },
       fingers: sndFingers(),
-      thump: sndThump,
+      thump: sndQuiet ? 0 : sndThump,
       pulse: musicOn ? L.pulse : 0,
       bpm: L.bpm,
       musicOn,
