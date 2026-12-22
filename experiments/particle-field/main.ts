@@ -6151,6 +6151,23 @@ function youBodyMask(colour: string): HTMLCanvasElement {
       line([mx, my, mx - dx * SW * 0.4, my - dy * SW * 0.4, SW * 0.12], 1);
     }
   }
+  // Built shapes with no head or face layer on top get a head of their own,
+  // at your nose from body tracking: a block for Blocky, round for the rest.
+  const P0 = cam.poses[0];
+  if (bones && !youLayer('head') && !youLayer('face') && P0 && P0.v[0] > 0.4) {
+    const sh = bones[1], SW = Math.hypot(sh[2] - sh[0], sh[3] - sh[1]);
+    const nx = toSx(P0.x[0]), ny = toSy(P0.y[0]);
+    const ang = Math.atan2(sh[3] - sh[1], sh[2] - sh[0]);
+    const k = shape === 'broad' ? 1.1 : shape === 'slim' ? 0.85 : 1;
+    g.save();
+    g.translate(nx, ny);
+    g.rotate(ang + (Math.cos(ang) < 0 ? Math.PI : 0));
+    g.beginPath();
+    if (shape === 'blocky') g.roundRect(-SW * 0.3 * k, -SW * 0.42 * k, SW * 0.6 * k, SW * 0.62 * k, SW * 0.06);
+    else g.ellipse(0, -SW * 0.08 * k, SW * 0.27 * k, SW * 0.36 * k, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
   // Built shapes have no fingers: the hands come from your own silhouette,
   // round each hand's points from body tracking.
   const P = cam.poses[0], m = cam.body;
