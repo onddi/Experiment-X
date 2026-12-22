@@ -1190,6 +1190,252 @@ export const GENRES: Genre[] = [
       { name: 'Haze', from: 'Chillwave', sound: 'Chillwave', kit: 'tape' },
     ],
   },
+  // House, deeper and dustier: the House family (styles.ts).
+  {
+    // Warm and late: soft kicks, shuffled hats, a bass that leaves room; minor-seventh chords.
+    id: 'deephouse', name: 'Deep house', bpm: 122, swing: 0.2, kit: '909', bass: 'deep', fill: 'drop', beats: [
+      { name: 'Deep', k: 'X...X...X...X...', c: '....x.......x...', h: '..x...x...x...x.', r: '...o......o.....', b: '..b...b.f.....b.' },
+      { name: 'Late night', k: 'X...X...X...X...', r: '....x.......x..o', h: 'o.xoo.xoo.xoo.xo', b: 'b.....b...b..f..', bpm: 120 },
+      { name: 'Soulful', k: 'X...X...X...X...', c: '....X.......X...', h: 'x.xxx.xxx.xxx.xx', p: '..x.....x.x.....', b: 'b..b..b...b.u.b.' },
+      { name: 'Shuffle', k: 'X...X...X...X...', s: '....o.......o...', h: '.x.x.x.x.x.x.x.x', r: '......o.......o.', b: '..b..b....b..b..', bpm: 124 },
+    ],
+    versions: [{ name: 'Sunrise', from: 'Soulful', sound: 'Vibes café', bass: 'fingered', pat: 'walk' }],
+  },
+  {
+    // House through a worn tape: muffled kicks, dusty hats, chords that wobble.
+    id: 'lofihouse', name: 'Lo-fi house', bpm: 118, swing: 0.2, kit: 'tape', bass: 'round', fill: 'drop', beats: [
+      { name: 'Dusty', k: 'X...X...X...X...', c: '....x.......x...', h: '..x...x...x...x.', b: 'b.....b...b.....' },
+      { name: 'VHS', k: 'X...X...X...X...', s: '....x.......x...', h: 'xoxoxoxoxoxoxoxo', b: '..b...b...b...b.', bpm: 120 },
+      { name: 'Bedroom', k: 'X...X...X...X..x', r: '....o.......o...', h: '..x.o.x...x.o.x.', p: '.......?.......?', b: 'b..b......b.....', bpm: 115 },
+    ],
+    versions: [{ name: 'Faded', from: 'Dusty', sound: 'Fog machine', bpm: 112 }],
+  },
+  {
+    // Chicago, late 80s: a 909 and a squelching acid line climbing out of the filter.
+    id: 'acidhouse', name: 'Acid house', bpm: 124, swing: 0.1, kit: '909', bass: 'acid', fill: 'roll', beats: [
+      { name: 'Acid', k: 'X...X...X...X...', c: '....X.......X...', h: '..x...x...x...x.', b: 'b.ub.bf.b.ubu.bf' },
+      { name: 'Jack', k: 'X...X...X...X...', c: '....X..x....X...', h: 'xxoxxxoxxxoxxxox', b: 'bb.ub.b.bb.ub.bu' },
+      { name: 'Squelch', k: 'X...X...X...X...', h: 'x.x.x.x.x.x.x.x.', p: '...x.....x......', b: '.bub.~bf.bub.~bu', bpm: 126 },
+    ],
+    versions: [{ name: 'Warehouse acid', from: 'Squelch', sound: 'Acid techno', bpm: 130, kit: 'techno' }],
+  },
+  {
+    // Long, slowly opening tracks: a rolling bass, plucked arpeggios, a pad that swells over bars.
+    id: 'proghouse', name: 'Progressive house', bpm: 124, swing: 0, kit: 'punchy', bass: 'synth', fill: 'roll', beats: [
+      { name: 'Rolling', k: 'X...X...X...X...', c: '....x.......x...', h: '..x...x...x...x.', r: '......o.......o.', b: '.bbb.bbb.bbb.bbb' },
+      { name: 'Sunset', k: 'X...X...X...X...', c: '....x.......x...', h: 'xoxoxoxoxoxoxoxo', o: '..x...x...x...x.', b: '..bb..bb..bb..bb' },
+      { name: 'Breakdown', h: '....x.......x...', r: '..............o.', b: 'B...............' },
+    ],
+    versions: [{ name: 'Northern', from: 'Sunset', sound: 'Northern lights', pat: 'offbeat' }],
+  },
+  {
+    // Afro house: a deep four-to-the-floor under congas, shakers and chants.
+    id: 'afrohouse', name: 'Afro house', bpm: 122, swing: 0.1, kit: 'afroperc', bass: 'deep', fill: 'toms', beats: [
+      { name: 'Afro house', k: 'X...X...X...X...', p: '..x..x....x..x..', h: '..x...x...x...x.', r: '...x......x.....', b: '..b..b..b..b..b.' },
+      { name: 'Tribal', k: 'X...X...X...X...', t: '..x...x.x..x..x.', p: 'x..x..x.x..x..x.', h: 'xoxoxoxoxoxoxoxo', b: 'b.....b...b.....' },
+      { name: 'Organic', k: 'X...X...X...X...', p: '..x.x..x..x.x..x', h: '..o...o...o...o.', c: '....x.......x...', b: '..b...b..b....b.', bpm: 120, kit: 'hand' },
+      { name: 'Desert', k: 'X...X...X...X...', r: '..x..x....x..x..', h: '..x...x...x...x.', t: '..............o.', b: 'b..b..b...b..b..', bpm: 118 },
+    ],
+    versions: [{ name: 'Campfire house', from: 'Organic', sound: 'Kalimba campfire' }],
+  },
+  // More garage: the UK garage family.
+  {
+    // Night buses and rain: skippy 2-step drums half-buried in crackle, pitched voices, a deep sub.
+    id: 'futuregarage', name: 'Future garage', bpm: 130, swing: 0.35, kit: 'vinyl', bass: 'sub', fill: 'drop', beats: [
+      { name: 'Night bus', k: 'X......x..X.....', s: '....X.......X...', h: '..x.o.x?..x.o.x?', r: '.......o......o.', b: 'B.........b.....' },
+      { name: 'Rain step', k: 'X.........x..x..', s: '....X.......X..o', h: 'o?o?o?o?o?o?o?o?', b: 'B.....b.........' },
+      { name: 'Ghost', k: 'X.....x...X.....', s: '....x.......X...', h: '..x...x?..x...x?', p: '......?.......?.', b: 'B.........f.....', bpm: 134 },
+    ],
+    versions: [{ name: 'Fog step', from: 'Rain step', sound: 'Fog machine' }],
+  },
+  {
+    // London, around 2009: house tempo with soca and afro drums, rimshots everywhere.
+    id: 'ukfunky', name: 'UK funky', bpm: 128, swing: 0.15, kit: 'punchy', bass: 'synth', fill: 'toms', beats: [
+      { name: 'Funky', k: 'X...X...X...X...', r: '..x..x....x..x.x', h: '..x...x...x...x.', p: 'x..x..x.x..x....', b: 'b..b..b...b..b..' },
+      { name: 'Tribal funky', k: 'X..xX...X..xX...', t: '...x......x...x.', p: '.x..x.x..x..x.x.', c: '....x.......x...', b: '..b...b...b..b..' },
+      { name: 'Bassline funky', k: 'X...X...X...X...', c: '....X.......X...', h: 'xoxoxoxoxoxoxoxo', r: '...x.....x......', b: 'b.ub.ub.b.ub.ub.' },
+    ],
+  },
+  // More disco: the Disco family.
+  {
+    // Disco slowed and widened: analog synths, a filtered bass, cosmic delays.
+    id: 'nudisco', name: 'Nu-disco', bpm: 116, swing: 0.1, kit: 'linn', bass: 'juno', fill: 'toms', beats: [
+      { name: 'Nu-disco', k: 'X...X...X...X...', c: '....X.......X...', h: 'xoxoxoxoxoxoxoxo', o: '..x...x...x...x.', b: 'b..bu..bb..bu..b' },
+      { name: 'Cosmic', k: 'X...X...X...X...', s: '....x.......x...', h: '..x...x...x...x.', p: '...?......?.....', b: 'b.u.b.u.b.u.b.u.', bpm: 112 },
+      { name: 'Balearic', k: 'X.......X.......', c: '....x.......x...', h: 'x.x.x.x.x.x.x.x.', p: '..x...x...x...x.', b: 'b...b.u.b...b.u.', bpm: 108 },
+    ],
+    versions: [{ name: 'Midnight cruise', from: 'Cosmic', sound: 'Night drive' }],
+  },
+  {
+    // Italo disco: a sequenced octave bass, a drum machine, bright synth hooks.
+    id: 'italo', name: 'Italo disco', bpm: 120, swing: 0, kit: 'linn', bass: 'synth', fill: 'toms', beats: [
+      { name: 'Italo', k: 'X...X...X...X...', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'bubububububububu' },
+      { name: 'Sequencer', k: 'X...X...X...X...', c: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'bbubbbubbbubbbub' },
+      { name: 'Space', k: 'X...X...X...X...', s: '....X.......X...', h: '..x...x...x...x.', t: '..............xx', b: 'b.u.b.u.f.u.f.u.', bpm: 116 },
+    ],
+    versions: [{ name: 'Neon', from: 'Sequencer', sound: 'Synthwave' }],
+  },
+  {
+    // Filtered disco loops and a pumping side-chain, the filter opening across the bar.
+    id: 'frenchhouse', name: 'French house', bpm: 124, swing: 0.1, kit: '909', bass: 'fingered', fill: 'roll', beats: [
+      { name: 'Filter', k: 'X...X...X...X...', c: '....X.......X...', h: '..x...x...x...x.', o: '..X...X...X...X.', b: 'b.bb.bb.b.bb.bb.' },
+      { name: 'Pump', k: 'X...X...X...X...', c: '....x.......x...', h: 'xoxoxoxoxoxoxoxo', b: '..b...b...b...b.' },
+      { name: 'Robot', k: 'X...X...X...X...', c: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', p: '..x.....x.x.....', b: 'b..b..b.b..b..u.', bpm: 120 },
+    ],
+  },
+  // More breaks: the Breaks family.
+  {
+    // Big beat: fat, slow breaks with a distorted bass and acid squeals.
+    id: 'bigbeat', name: 'Big beat', bpm: 112, swing: 0.05, kit: 'rave', bass: 'fuzz', fill: 'roll', beats: [
+      { name: 'Big beat', k: 'X.........X.X...', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', o: '..............X.', b: 'B.........b.b...' },
+      { name: 'Stomp', k: 'X..X......X.....', s: '....X..o....X...', h: 'xxxxxxxxxxxxxxxx', b: 'B..b......B.....', bpm: 116 },
+      { name: 'Acid break', k: 'X.x.......x.....', s: '....X..o.o..X..o', h: 'x.x.x.x.x.x.x.x.', b: 'b.ub.bf.b.ub.u.f', bpm: 120 },
+    ],
+    versions: [{ name: 'Rave break', from: 'Acid break', sound: 'Acid techno', bass: 'acid' }],
+  },
+  {
+    // Glitch hop: hip-hop tempo, stuttered and bit-crushed, a wobbling FM bass.
+    id: 'glitchhop', name: 'Glitch hop', bpm: 105, swing: 0.15, kit: 'glitch', bass: 'fm', fill: 'glitch', beats: [
+      { name: 'Glitch hop', k: 'X......x..X.....', s: '....X.......X...', h: 'x.x3x.x.x.x3x.x.', b: 'B......b..b.....' },
+      { name: 'Stutter', k: 'X.x.......X..x..', s: '....X..2....X...', h: 'xox.xox.xox.4ox.', p: '......!.......!.', b: 'B.b.......b..b..' },
+      { name: 'Wonky', k: 'X.......x.x.....', s: '.....X.......X..', h: 'x.xx.x.xx.x.x.xx', b: 'B.......b.b.....', bpm: 96 },
+    ],
+  },
+  // More techno: the Techno family.
+  {
+    // Melodic techno: a driving four-four under long arpeggios and minor chords that open slowly.
+    id: 'melodictechno', name: 'Melodic techno', bpm: 122, swing: 0, kit: 'techno', bass: 'moog', fill: 'roll', beats: [
+      { name: 'Melodic', k: 'X...X...X...X...', c: '....x.......x...', h: '..x...x...x...x.', r: '......o.......o.', b: '.bbb.bbb.bbb.bbb' },
+      { name: 'Afterglow', k: 'X...X...X...X...', h: 'xoxoxoxoxoxoxoxo', p: '.......?.......?', b: '..b...b...b...b.' },
+      { name: 'Arp roll', k: 'X...X...X...X...', c: '....x.......x...', h: '..x...x...x...x.', o: '..o...o...o...o.', b: '.bfb.bfb.bfb.bfb', bpm: 124 },
+      { name: 'Breakdown', h: '....o.......o...', b: 'B...............' },
+    ],
+    versions: [{ name: 'Stargazer', from: 'Afterglow', sound: 'Deep space', pat: 'hold' }],
+  },
+  {
+    // Detroit: drum machines and strings, soul in the machine.
+    id: 'detroittechno', name: 'Detroit techno', bpm: 128, swing: 0.05, kit: '909', bass: 'moog', fill: 'roll', beats: [
+      { name: 'Motor city', k: 'X...X...X...X...', c: '....x.......x...', h: 'x.xxx.xxx.xxx.xx', p: '..x.....x.x.....', b: 'b..b..b...b..b..' },
+      { name: 'Strings', k: 'X...X...X...X...', c: '....X.......X...', h: '..x...x...x...x.', r: '...x......x.....', b: '..b...b...b..fb.' },
+      { name: 'Electric', k: 'X......X..X.....', c: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'b......b..b..b..', bpm: 130, kit: 'electro' },
+    ],
+  },
+  // More D&B: the D&B family.
+  {
+    // Jungle: chopped breaks at full tilt, a rolling sub, reggae in the bones.
+    id: 'jungle', name: 'Jungle', bpm: 165, swing: 0, kit: 'jungle', bass: 'sub', fill: 'roll', beats: [
+      { name: 'Amen', k: 'X.X.......XX....', s: '....X..o.o..X..o', h: 'x.x.x.x.x.x.x.x.', b: 'B.........B.....' },
+      { name: 'Ragga', k: 'X.x...x...x.....', s: '....X..o.o..X..o', h: 'x?x?x?x?x?x?x?x?', r: '..x...x...x...x.', b: 'B..b..b.B.....b.' },
+      { name: 'Rollage', k: 'X.........X..x..', s: '....X..o....X.o.', h: 'xoxoxoxoxoxoxoxo', t: '.............xx.', b: 'B.b.....B.b.....' },
+      { name: 'Atmos jungle', k: 'X.........x.....', s: '....X..o....X...', h: 'o.o.o.o.o.o.o.o.', b: 'B.......f.......', bpm: 160 },
+    ],
+    versions: [{ name: 'Dub jungle', from: 'Ragga', sound: 'Dub echoes', bass: 'round' }],
+  },
+  {
+    // Atmospheric D&B: soft breaks at 172 under washes of pad and electric piano, a sub that sings.
+    id: 'atmosdnb', name: 'Atmospheric', bpm: 172, swing: 0, kit: 'jungle', bass: 'sub', fill: 'roll', beats: [
+      { name: 'Atmos', k: 'X.........x.....', s: '....x.......x...', h: 'o.o.o.o.o.o.o.o.', r: '......o.......o.', b: 'B.........f.....' },
+      { name: 'Intelligent', k: 'X.........X.....', s: '....X..o....X...', h: 'x?x?x?x?x?x?x?x?', b: 'B.......b.f.....' },
+      { name: 'Drift', k: 'X...............', s: '....o.......o...', h: '..o...o...o...o.', b: 'B...............', bpm: 170 },
+    ],
+    versions: [{ name: 'Glass rain', from: 'Atmos', sound: 'Rain on glass', pat: 'hold' }],
+  },
+  {
+    // Melodic dubstep (Dubstep family): half-time drums, a heavy sub, big emotional chords and leads.
+    id: 'melodicdub', name: 'Melodic dubstep', bpm: 150, swing: 0, kit: 'punchy', bass: 'reese', fill: 'drop', beats: [
+      { name: 'Melodic', k: 'X.........X.....', s: '........X.......', h: 'x.x.x.x.x.x.x.x.', b: 'B.....b...b.....' },
+      { name: 'Soar', k: 'X......x..X.....', s: '........X.......', h: '..x...x...x...x.', c: '........x.......', b: 'B.........B..b..' },
+      { name: 'Chill step', k: 'X.........x.....', s: '........X.......', h: 'o.o.o.o.o.o.o.o.', r: '..o.......o.....', b: 'B.........f.....', bpm: 140, kit: 'dub' },
+    ],
+    versions: [{ name: 'Aurora', from: 'Chill step', sound: 'Northern lights', bass: 'sub', pat: 'hold' }],
+  },
+  // More synthwave: the Synthwave family.
+  {
+    // 80s synth-pop: gated snares, bright pads, a bass in eighths.
+    id: 'synthpop', name: 'Synth-pop', bpm: 118, swing: 0, kit: 'linn', bass: 'synth', fill: 'toms', beats: [
+      { name: 'Synth-pop', k: 'X.......X.X.....', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'b.b.b.b.b.b.b.b.' },
+      { name: 'New wave', k: 'X...X...X...X...', s: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'bbbbbbbbbbbbbbbb', bpm: 128 },
+      { name: 'Gated', k: 'X.....x.X.......', s: '....X.......X...', h: '..x...x...x...x.', t: '............xxx.', b: 'b.....b.b.....b.', bpm: 110 },
+    ],
+  },
+  {
+    // Dreamwave: synthwave slowed and softened, all chorus and reverb.
+    id: 'dreamwave', name: 'Dreamwave', bpm: 90, swing: 0, kit: 'linn', bass: 'juno', fill: 'drop', beats: [
+      { name: 'Dreamwave', k: 'X.......X.......', s: '....X.......X...', h: '..x...x...x...x.', b: 'B.......b.......' },
+      { name: 'Sunset drive', k: 'X.......X.x.....', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'b.b.b.b.b.b.b.b.', bpm: 96 },
+      { name: 'Slow glide', k: 'X...............', s: '........X.......', h: 'o...o...o...o...', b: 'B.......~.......', bpm: 84 },
+    ],
+    versions: [{ name: 'Mall glow', from: 'Slow glide', sound: 'Vaporwave', kit: 'tape' }],
+  },
+  // More psy: the Psytrance family.
+  {
+    // Goa: the 90s beach parties: acid lines, eastern scales, a twisting lead.
+    id: 'goa', name: 'Goa', bpm: 142, swing: 0, kit: 'psy', bass: 'acid', fill: 'roll', beats: [
+      { name: 'Goa', k: 'X...X...X...X...', c: '....x.......x...', o: '..X...X...X...X.', b: '.bub.bub.bub.bub' },
+      { name: 'Sunrise', k: 'X...X...X...X...', h: '..x...x...x...x.', p: '....x.......x...', o: '......x.......x.', b: '.bbb.bbb.bbb.bbb' },
+      { name: 'Twisted', k: 'X...X...X...X...', h: 'xoxxxoxxxoxxxoxx', t: '.............2..', b: '.bfb.bub.bfb.b~b', bpm: 145 },
+    ],
+    versions: [{ name: 'Temple', from: 'Sunrise', sound: 'Koto temple', bass: 'pulse' }],
+  },
+  {
+    // Progressive psy: slower and deeper, a rolling bass and long hypnotic builds.
+    id: 'progpsy', name: 'Progressive psy', bpm: 136, swing: 0, kit: 'psy', bass: 'pulse', fill: 'roll', beats: [
+      { name: 'Progressive', k: 'X...X...X...X...', h: '..x...x...x...x.', r: '......x.......x.', b: '..bb..bb..bb..bb' },
+      { name: 'Deep forest', k: 'X...X...X...X...', h: '..x...x...x...x.', p: '..?..?...?..?...', t: '...o......o.....', b: '.bbb.bbb.bbb.bbb' },
+      { name: 'Groove', k: 'X...X...X...X...', c: '....x.......x...', h: 'x.xxx.xxx.xxx.xx', b: '.b.b.bbb.b.b.bbb', bpm: 134 },
+    ],
+  },
+  {
+    // Suomisaundi: Finnish freeform psy: wonky, playful, full of squelch and odd turns.
+    id: 'suomi', name: 'Suomisaundi', bpm: 148, swing: 0.06, kit: 'glitch', bass: 'acid', fill: 'glitch', beats: [
+      { name: 'Suomisaundi', k: 'X...X...X...X...', h: '..x.?.x...x.?.xx', p: '...x.?....x..?..', r: '.o.....o..o.....', t: '.............2..', b: '.bbb.b~b.bbb.ubf' },
+      { name: 'Sauna', k: 'X...X...X...X..x', h: '..x...x..x..x...', p: '.?...?.x...?...x', b: '.bub.b.b.bbb.~bu', bpm: 150 },
+      { name: 'Forest party', k: 'X...X...X...X...', h: 'xoxxxoxxxoxxxoxx', t: '......o.......2.', r: '...o.......o....', b: '.bbb.bbb.bfb.bub', bpm: 146 },
+    ],
+  },
+  {
+    // Moombahton (Latin family): house slowed to 108, a dembow under it, fat synth stabs.
+    id: 'moombahton', name: 'Moombahton', bpm: 108, swing: 0, kit: '808', bass: 'dist808', fill: 'drop', beats: [
+      { name: 'Moombahton', k: 'X...X...X...X...', s: '...x..x....x..x.', h: 'x.x.x.x.x.x.x.x.', b: 'B..b..b.B..b..b.' },
+      { name: 'Moombahsoul', k: 'X...X...X...X...', r: '...x..x....x..x.', h: '..x...x...x...x.', p: '..x.....x.x.....', b: 'B.....b.B.....b.', bpm: 104, kit: 'latin' },
+      { name: 'Tribal', k: 'X...X...X...X...', s: '...x..x....x..x.', t: 'x..x..x.x..x..x.', h: 'xxxxxxxxxxxxxxxx', b: 'B..b..b.B..b..u.', bpm: 110 },
+    ],
+  },
+  {
+    // Wave (Rap family): slow trap drums under ghostly vocal pads, gliding 808s and lots of air.
+    id: 'wave', name: 'Wave', bpm: 140, swing: 0, kit: 'trap', bass: '808', fill: 'drop', beats: [
+      { name: 'Wave', k: 'X.........X.....', c: '........X.......', h: 'x.x.x.x.x.x.x.x.', b: 'B.........~.....' },
+      { name: 'Ghost', k: 'X......x..x.....', c: '........X.......', h: '..x...x...x...x.', r: '......o.......o.', b: 'B......b..~.....' },
+      { name: 'Undertow', k: 'X...............', s: '........X.......', h: 'x?x?x?x?x?x?x?x?', b: 'B.......~.......', bpm: 130 },
+    ],
+  },
+  // Other genres with the same dreamy, electronic pull.
+  {
+    // Future bass: half-time trap drums under huge, side-chained supersaw chords.
+    id: 'futurebass', name: 'Future bass', bpm: 150, swing: 0, kit: 'trap', bass: 'juno', fill: 'hats', beats: [
+      { name: 'Future bass', k: 'X.........X.....', c: '........X.......', h: 'x.x.x.x.x.x.x.x.', b: 'B.........b.....' },
+      { name: 'Kawaii', k: 'X......x..X.....', c: '........X.......', h: 'x.x.x.x3x.x.x.x3', p: '..x.......x.....', b: 'B.....b...b..u..', bpm: 160 },
+      { name: 'Swell', k: 'X...............', c: '........X.......', h: '..x...x...x...x.', b: 'B...............', bpm: 140 },
+    ],
+    versions: [{ name: 'Pastel', from: 'Kawaii', sound: 'Hyperpop' }],
+  },
+  {
+    // Dream pop and shoegaze: hazy guitars drowned in reverb and chorus, soft drums.
+    id: 'dreampop', name: 'Dream pop', bpm: 92, swing: 0.05, kit: 'band', bass: 'picked', fill: 'toms', beats: [
+      { name: 'Dream pop', k: 'X.......X.X.....', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'b.......b.......' },
+      { name: 'Shoegaze', k: 'X...X...X...X...', s: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', y: 'X...............', b: 'bbbbbbbbbbbbbbbb', bpm: 120 },
+      { name: 'Slowcore', k: 'X...............', s: '........X.......', h: 'x...x...x...x...', b: 'B.......b.......', bpm: 70 },
+    ],
+    versions: [{ name: 'Cathedral haze', from: 'Slowcore', sound: 'Cathedral' }],
+  },
+  {
+    // Motorik: the krautrock beat, steady as a road, under drones and repeating synths.
+    id: 'motorik', name: 'Motorik', bpm: 128, swing: 0, kit: 'vintage', bass: 'picked', fill: 'toms', beats: [
+      { name: 'Motorik', k: 'X...X.X.X...X.X.', s: '....X.......X...', h: 'x.x.x.x.x.x.x.x.', b: 'bbbbbbbbbbbbbbbb' },
+      { name: 'Kosmische', k: 'X.......X.......', h: 'xoxoxoxoxoxoxoxo', p: '....o.......o...', b: 'b.b.b.b.b.b.b.b.', bpm: 120, kit: 'rhythmbox' },
+      { name: 'Highway', k: 'X...X...X...X...', s: '....X.......X...', h: 'xxxxxxxxxxxxxxxx', b: 'b.bbb.bbb.bbb.bb', bpm: 140 },
+    ],
+  },
   // Ambient with a pulse: soft beats under the drift. Their styles let the field
   // lead the drummer (Follow the field high), so the beat breathes with the picture.
   {
