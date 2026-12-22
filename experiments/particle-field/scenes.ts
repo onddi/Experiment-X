@@ -569,8 +569,8 @@ export const CHARACTERS: [string, Partial<Settings>][] = [
   ['Cosmic monk', { ...ch('monk', 'eclipse', 'portal', { obsYouBodyShape: 'cloak' }), count: 120000, size: 0.6, render: 'sparkles', flow: 0.9, flowType: 'vortex', flowScale: 0.003, flowSpeed: 0.1, jitter: 0, friction: 0.03, trail: 0.8, palette: 'cosmic', colorBy: 'radial', glow: true,
     gfxFeedback: 'spiral', gfxLength: 0.8, gfxBloom: 0.8, gfxSpread: 0.7, gfxVignette: 0.6, ...snd('Deep space') }],
   // A marble statue waking in a museum hall: dust hanging in shafts of light.
-  ['Living statue', { ...ch('marble', 'laurel', 'freeze', { obsYouBodyShape: 'broad' }), count: 1400, size: 1.4, render: 'sparkles', flow: 0.12, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.03, speed: 0.2, trail: 0, friction: 0.06, jitter: 0.01, palette: 'gold', colorBy: 'palette', glow: true,
-    gfxRays: 0.75, gfxBloom: 0.45, gfxTint: 'warm', gfxHaze: 0.25, gfxGrain: 0.2, gfxVignette: 0.65, ...snd('Cinematic') }],
+  ['Living statue', { ...ch('marble', 'laurel', 'wake'), count: 1400, size: 1.4, render: 'sparkles', flow: 0.12, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.03, speed: 0.2, trail: 0, friction: 0.06, jitter: 0.01, palette: 'gold', colorBy: 'palette', glow: true,
+    gfxRays: 0.4, gfxBloom: 0.12, gfxHaze: 0.15, gfxGrain: 0.2, gfxVignette: 0.65, gfxExposure: -0.25, ...snd('Cinematic') }],
   // A chrome prophet over a pool of mercury, a halo turning above.
   ['Chrome prophet', { ...ch('chrome', 'halo', 'gravity', { obsYouBodyShape: 'slim' }), obsYouLayers: 'head,face', count: 1800, size: 3, render: 'marbles', flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, speed: 0.6, trail: 0, friction: 0.05, jitter: 0.01, palette: 'mono', colorBy: 'palette', glow: false,
     gfxBloom: 0.5, gfxSpread: 0.6, gfxFlare: 0.4, gfxVignette: 0.6, ...snd('Synthwave') }],
