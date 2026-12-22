@@ -652,7 +652,7 @@ export const CHARACTERS: [string, Partial<Settings>][] = [
   ['Fight night', { ...ch('luchador', 'face', 'slowmo', { obsYouBodyShape: 'broad' }), count: 1200, size: 2.6, render: 'shards', gravity: 0.6, flow: 0.3, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, speed: 1.2, trail: 0, friction: 0.03, jitter: 0.04, palette: 'club', colorBy: 'palette', glow: true,
     gfxFlare: 0.5, gfxBloom: 0.5, gfxRays: 0.4, gfxVignette: 0.5, gfxLens: 'shock', gfxShock: 0.8, ...snd('Cumbia') }],
   // A pixel hero in a game world: blocky, chunky pixels raining as coins.
-  ['Pixel hero', { ...ch('pixel', 'voxel', 'beat', { obsYouBodyShape: 'blocky' }), obsYouLayers: 'body', count: 900, size: 4, render: 'bigpixels', gravity: 0.5, flow: 0.2, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.8, trail: 0, friction: 0.04, jitter: 0.02, palette: 'synthwave', colorBy: 'palette', glow: false,
+  ['Pixel hero', { ...ch('pixel', 'voxel', 'beat', { obsYouBodyShape: 'blocky' }), count: 900, size: 4, render: 'bigpixels', gravity: 0.5, flow: 0.2, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.8, trail: 0, friction: 0.04, jitter: 0.02, palette: 'synthwave', colorBy: 'palette', glow: false,
     gfxSurface: 'crt', gfxCell: 5, gfxSurfMix: 0.3, gfxBloom: 0.3, gfxLens: 'repeat', gfxCount: 3, ...snd('Arcade') }],
   // A cubist portrait in a gallery at night: angular planes all round.
   ['Gallery night', { ...ch('cubist', 'face', 'mood'), obsYouLayers: 'face', count: 220, size: 2, render: 'lowpoly', flow: 0.2, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.04, speed: 0.3, trail: 0, friction: 0.05, jitter: 0.01, palette: 'terracotta', colorBy: 'palette', glow: false,
