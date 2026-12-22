@@ -2058,6 +2058,49 @@ if (import.meta.env.DEV)
       settings.morph = m;
       return true;
     },
+    // Transitions: a scene the way the library plays it (with the Morph),
+    // a ready-made set from its first clip, and the crossfader.
+    play: (name: string) => {
+      const p = PRESETS.find(([k]) => k === name)?.[1];
+      if (!p) return false;
+      playPreset(name, p);
+      return true;
+    },
+    set: (name: string) => {
+      const s = TL_SETS.find(([k]) => k === name);
+      if (!s) return false;
+      tl.clips = s[1].map((c) => ({ ...c }));
+      tl.set = name;
+      tlSetOn(true);
+      tlGo(0);
+      return true;
+    },
+    next: () => tlGo(tlIdx + 1),
+    // One timeline transition into a scene, as a set would play it.
+    via: (how: TlHow, name: string) => {
+      const p = PRESETS.find(([k]) => k === name)?.[1];
+      if (!p) return false;
+      tlTransition(how, (morph) => {
+        apply(p, !ownSound(p), { now: true, morph });
+        lastSceneName = name;
+      });
+      return true;
+    },
+    xf: (a: string, b: string, pos: number) => {
+      xf.a = { name: a };
+      xf.b = { name: b };
+      if (!xf.on) xfSetOn(true);
+      xfLast = -1;
+      settings.xfPos = pos;
+    },
+    xfPos: (v: number) => (settings.xfPos = v),
+    xfOff: () => xf.on && xfSetOn(false),
+    target: (name: string) => {
+      const p = PRESETS.find(([k]) => k === name)?.[1];
+      return p ? JSON.parse(JSON.stringify(sceneTarget(fitToScreen(upgradeShape(p)), true))) : null;
+    },
+    settings: () => JSON.parse(JSON.stringify(settings)),
+    busy: () => ({ morph: !!morphState, fx: tlFx?.how ?? '', pal: !!palMix, dip: xfDip, pending: !!pendingLook }),
     audit: () => {
       const A = auditNow();
       const out = JSON.parse(JSON.stringify(A));
@@ -18440,7 +18483,7 @@ function playPreset(name: string, p: Partial<Settings>) {
   lastPresetFamily = FAMILY_OF[name] ?? null;
   // A scene made with its own Sound (Lit by the beat) brings it and its
   // reactions along, like your own scenes do; the rest leave yours alone.
-  apply(p, !SND_KEYS.some((k) => k in p));
+  apply(p, !ownSound(p));
   lastSceneName = name;
   // The image pattern needs a picture: ask for one (this runs in the click).
   if (p.shape === 'image' && !shapeImage && !shapeMedia) {
@@ -18449,6 +18492,10 @@ function playPreset(name: string, p: Partial<Settings>) {
   } else if (p.shape === 'drawing' && !drawStrokes.length && !drawMode) toggleDraw();
   else showToast(name);
 }
+
+// A scene made with its own Sound brings it (and its music cards) along,
+// wherever it plays: the library, a timeline set or the crossfader.
+const ownSound = (p: Partial<Settings>) => SND_KEYS.some((k) => k in p);
 
 const BLANK_SCENE: Partial<Settings> = { count: 900, size: 1.6, speed: 0.6, jitter: 0.02, flow: 0, trail: 0.5, glow: false, depth: 0, palette: 'mono', shape: 'none', emitter: 'none' };
 
@@ -18685,6 +18732,18 @@ let homeGlide: { fx: Float32Array; fy: Float32Array; tx: Float32Array; ty: Float
 let forceIn: { start: number; dur: number } | null = null;
 let sndErrSeen: unknown = null;
 const MORPH_PICKS = new Set<keyof Settings>(['sndBeat']);
+// Worked out from other settings, so never glided: the particle-life Pull
+// slider shows one rule of plifeRules, and gliding it rewrote that rule.
+const MORPH_DERIVED = new Set<string>(['plifePull']);
+// Switches that change the whole picture at once (style, shape, the FX
+// surface, lens and feedback, materials, the sky, your figure…). A morph
+// crossfades the picture over them and the crossfader dips round them.
+const LOOK_SWITCHES = new Set<string>([
+  'render', 'mixStyles', 'glyphSet', 'glyphMix', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter',
+  'gfxSurface', 'gfxLens', 'gfxFeedback', 'gfxGrade', 'gfxTint', 'gfxBlur', 'gfxGlitchOn', 'partMaterial', 'skyMode', 'lightFrom', 'bokehShape',
+  'character', 'obstacles', 'obsYouStyle', 'obsYouHead', 'obsYouHeadShape', 'obsYouBodyShape', 'obsYouLayers', 'obsFigureFx', 'anim',
+  'rdPattern', 'maskMode', 'maskFx', 'mirrorWorld', 'specLayout',
+]);
 function morphTo(target: Settings, morphSec = settings.morph) {
   const dur = morphSec * 1000;
   if (dur <= 0) {
@@ -18702,6 +18761,7 @@ function morphTo(target: Settings, morphSec = settings.morph) {
   const instant = new Set<keyof Settings>();
   for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
     // Picks stored as numbers (which beat) switch, they don't glide through the ones between.
+    if (MORPH_DERIVED.has(k)) continue;
     if (typeof T[k] === 'number' && typeof S[k] === 'number' && !MORPH_PICKS.has(k)) {
       if (T[k] !== S[k]) {
         from[k] = S[k] as number;
@@ -18726,7 +18786,7 @@ function morphTo(target: Settings, morphSec = settings.morph) {
   // New attractor points or obstacles: their pull grows over the morph.
   if ((['wells', 'obstacles', 'obsCircles', 'obsText'] as const).some((k) => instant.has(k)) && (T.wells || T.obstacles !== 'none')) forceIn = { start: now, dur };
   // Styles and modes can't glide, so the old picture fades out over the new.
-  if ((['render', 'mixStyles', 'glyphSet', 'glyphMix', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter'] as const).some((k) => instant.has(k))) pictureFade(Math.min(2.5, Math.max(0.6, morphSec * 0.4)));
+  if ([...instant].some((k) => LOOK_SWITCHES.has(k))) pictureFade(Math.min(2.5, Math.max(0.6, morphSec * 0.4)));
   const palChanged = instant.has('palette') || instant.has('customColors') || instant.has('customBg') || instant.has('palBg');
   if (palChanged) palMix = { from: shadeRgb.slice(), fromBg: bgNow(), start: now, dur, tick: 0 };
   for (const k of instant) S[k] = T[k];
@@ -19220,7 +19280,7 @@ const xfPalCache = new Map<string, { shades: Rgb[]; bg: Rgb }>();
 const XF_PAL = ['palette', 'customColors', 'customBg', 'palBg'] as const;
 let xfUi: (() => void)[] = [];
 let xfDip = 0; // 0..1, darkening around the middle when A and B differ in a big way
-const XF_BIG = new Set<string>(['render', 'mixStyles', 'glyphSet', 'glyphMix', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter', 'shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapeSolid', 'shapeLive', 'shapeSeq', 'shapeFont', 'pointerMode']);
+const XF_BIG = new Set<string>([...LOOK_SWITCHES, 'shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapeSolid', 'shapeLive', 'shapeSeq', 'shapeFont', 'pointerMode']);
 // Where each switch-only setting changes over: spread over 35-65% by name.
 const xfFlipAt = (k: string) => {
   if (XF_BIG.has(k)) return 0.5;
@@ -19240,7 +19300,7 @@ function xfScene(r: XfRef): Settings | null {
     return m ? sceneTarget(m.settings, false) : null;
   }
   const p = PRESETS.find(([n]) => n === r.name);
-  return p ? sceneTarget(p[1], true) : null;
+  return p ? sceneTarget(p[1], !ownSound(p[1])) : null;
 }
 // A side with your tweaks from the overview on top.
 function xfSide(r: XfRef): Settings | null {
@@ -19278,7 +19338,7 @@ function xfApply(pos: number) {
   const flips = new Set<keyof Settings>();
   let big = false;
   for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
-    if (k === 'xfPos' || (XF_PAL as readonly string[]).includes(k)) continue;
+    if (k === 'xfPos' || MORPH_DERIVED.has(k) || (XF_PAL as readonly string[]).includes(k)) continue;
     const va = a[k];
     const vb = b[k];
     let v: unknown;
@@ -19815,18 +19875,24 @@ const TL_SETS: [string, TlClip[]][] = [
   ['Sea and shore', [clip('Beach at dusk', 8, 'fade'), clip('Undersea', 8, 'slow'), clip('Reef', 8, 'morph'), clip('Caustic pool', 8, 'wipe'), clip('Water glass', 8, 'slow'), clip('Open ocean', 16, 'vslow')]],
   ['Print shop', [clip('Ink sketchbook', 8, 'fade'), clip('Woodblock', 8, 'wipe'), clip('Riso poster', 8, 'wipe'), clip('Cut-out heart', 4, 'gather'), clip('Clay figures', 8, 'morph'), clip('Light through words', 8, 'slow')]],
   ['City night', [clip('Hexagon city lights', 8, 'fade'), clip('Speed blur', 4, 'cut'), clip('Miniature city', 8, 'morph'), clip('Neon sign', 4, 'flash'), clip('Long exposure', 8, 'slow'), clip('Chrome at dusk', 8, 'vslow')]],
+  // Built on the newer engine: attractors, fluid ink, slime, reaction-diffusion,
+  // particle life, fractals and FX feedback, each joined the way it flows best.
+  ['Strange attractors', [clip('Lorenz butterfly', 8, 'fade'), clip('Aizawa apple', 8, 'morph'), clip('Thomas knot', 8, 'whirl'), clip('Halvorsen bloom', 8, 'morph'), clip('Dadras wings', 8, 'gather'), clip('Nosé–Hoover torus', 8, 'vslow')]],
+  ['First life', [clip('Ink drop', 8, 'fade'), clip('Whirlpool dye', 8, 'slow'), clip('Slime network', 8, 'morph'), clip('Turing spots', 8, 'wipe'), clip('Dividing cells', 8, 'grow'), clip('Cell colonies', 8, 'morph'), clip('Primordial soup', 16, 'gather')]],
+  ['Fractal dive', [clip('Growing snowflake', 8, 'fade'), clip('Fern dive', 8, 'morph'), clip('Fractal tree', 8, 'slow'), clip('Through the triangle', 8, 'whirl'), clip('Carpet dive', 8, 'shatter'), clip('Julia bass', 8, 'morph')]],
+  ['Feedback trip', [clip('Hyperspace', 4, 'flash'), clip('Mirror dimension', 4, 'whirl'), clip('Candle melt', 4, 'morph'), clip('Silent film', 4, 'wipe'), clip('Long exposure', 8, 'freeze'), clip('Hyperspace', 4, 'implode')]],
 ];
 // The Sets tab's families. Stories tell one thing from start to end; the
 // rest are mixes to play under music.
 const TL_FAMS: [string, string][] = [['stories', 'Stories'], ['light', 'Light & material'], ['chill', 'Chill'], ['club', 'Club'], ['nature', 'Nature'], ['signs', 'Shapes & signs']];
 const TL_FAM_OF: Record<string, string> = {};
 for (const [fam, names] of [
-  ['stories', 'Seed to tree, Big bang, Day to night, Storm, Rain to ocean, Life of a star, Murmuration, Sea and shore'],
+  ['stories', 'Seed to tree, Big bang, Day to night, Storm, Rain to ocean, Life of a star, Murmuration, Sea and shore, First life'],
   ['light', 'Molten metal, Glasshouse, Smoke and light, Print shop, City night'],
   ['chill', 'Chill, Lullaby, Garden, Journey'],
-  ['club', 'Club, Hip hop, Countdown, Every transition'],
+  ['club', 'Club, Hip hop, Countdown, Every transition, Feedback trip'],
   ['nature', 'Four elements, Fire and ice, Swarms'],
-  ['signs', 'Signal, Sacred geometry, Shapeshifter, Ink and paper'],
+  ['signs', 'Signal, Sacred geometry, Shapeshifter, Ink and paper, Strange attractors, Fractal dive'],
 ]) for (const n of names.split(', ')) TL_FAM_OF[n] = fam;
 // Word story: your words one at a time, each in its own lettering, with a
 // short abstract scene between them.
@@ -19962,7 +20028,7 @@ function tlGo(i: number) {
         redrawMine();
       } else {
         lastPresetFamily = FAMILY_OF[c.name] ?? null;
-        apply(p, true, { now: true, morph });
+        apply(p, !ownSound(p), { now: true, morph });
         lastSceneName = c.name;
       }
     };
@@ -21063,6 +21129,8 @@ function tickMorph(now: number, beat: boolean) {
     setCount(countNow());
   }
   if (u >= 1) {
+    // Land exactly on the scene's values (the ease leaves float dust).
+    for (const k in m.to) S[k] = m.to[k];
     morphState = null;
     changed(new Set(Object.keys(m.to) as (keyof Settings)[]));
   }
