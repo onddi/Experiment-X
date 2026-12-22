@@ -5948,6 +5948,26 @@ function youBodyMask(colour: string): HTMLCanvasElement {
       line([mx, my, mx - dx * SW * 0.4, my - dy * SW * 0.4, SW * 0.14], 1.2);
     }
   }
+  // Built shapes have no fingers: the hands come from your own silhouette,
+  // round each hand's points from body tracking.
+  const P = cam.poses[0], m = cam.body;
+  if (bones && P && m && P.x.length > 22) {
+    g.save();
+    g.beginPath();
+    for (const [w, a, b2, t] of [[15, 17, 19, 21], [16, 18, 20, 22]]) {
+      if (P.v[w] < 0.4) continue;
+      const xs = [w, a, b2, t].map((i) => toSx(P.x[i])), ys = [w, a, b2, t].map((i) => toSy(P.y[i]));
+      const hx = xs.reduce((u, v) => u + v) / 4, hy = ys.reduce((u, v) => u + v) / 4;
+      const sh = bones[1], SW = Math.hypot(sh[2] - sh[0], sh[3] - sh[1]);
+      g.moveTo(hx + SW * 0.42, hy);
+      g.arc(hx, hy, SW * 0.42, 0, Math.PI * 2);
+    }
+    g.clip();
+    g.translate(toSx(0), toSy(0));
+    g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+    g.drawImage(bodyMask(colour), 0, 0);
+    g.restore();
+  }
   if (cut) bodyBelowChin(g);
   return c;
 }
