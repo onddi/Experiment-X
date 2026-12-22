@@ -18858,8 +18858,49 @@ function morphTo(target: Settings, morphSec = settings.morph) {
   if (palChanged) palMix = { from: shadeRgb.slice(), fromBg: bgNow(), start: now, dur, tick: 0 };
   for (const k of instant) S[k] = T[k];
   morphState = Object.keys(to).length ? { from, to, start: now, dur } : null;
+  joinDone();
+  const n0 = n;
   if (instant.size) changed(instant, palChanged);
   glideHomes = null;
+  if (instant.has('count')) joinFrom(n0, dur);
+}
+
+// A shape morph to more particles: the new shape is worked out for the full
+// count at once, but the newcomers wait (dead) and join over the morph, each
+// on its own spot as that spot glides into place, so the crowd builds up.
+let joining: { from: number; at: number; to: number; start: number; dur: number } | null = null;
+function joinFrom(n0: number, dur: number) {
+  if (n <= n0 || settings.emitter !== 'none') return;
+  for (let i = n0; i < n; i++) {
+    dead[i] = 1;
+    resPut(i);
+  }
+  joining = { from: n0, at: n0, to: n, start: performance.now(), dur };
+}
+function joinTick(now: number) {
+  const r = joining;
+  if (!r) return;
+  // Gone under it (a fresh scene, fewer particles): stop.
+  if (n < r.to || settings.emitter !== 'none') return joinDone();
+  const u = Math.min(1, (now - r.start) / r.dur);
+  const e = u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+  const upTo = u >= 1 ? r.to : Math.round(r.from + (r.to - r.from) * e);
+  for (let i = r.at; i < upTo; i++) {
+    dead[i] = 0;
+    spawn(i, hx[i] + (random() - 0.5) * 4, hy[i] + (random() - 0.5) * 4);
+  }
+  r.at = Math.max(r.at, upTo);
+  if (r.at >= r.to) joining = null;
+}
+// Anyone still waiting joins now.
+function joinDone() {
+  const r = joining;
+  joining = null;
+  if (!r) return;
+  for (let i = r.at; i < Math.min(r.to, n); i++) {
+    dead[i] = 0;
+    spawn(i, hx[i], hy[i]);
+  }
 }
 
 // --- music visuals: colour, camera, auto VJ ------------------------------------
@@ -21157,6 +21198,7 @@ function renderTimeline() {
 
 let intKeys: Set<string> | null = null;
 function tickMorph(now: number, beat: boolean) {
+  joinTick(now);
   if (pendingLook && (beat || now - pendingLook.since > 2500 || !settings.beatSnap || !reacting())) {
     const t2 = pendingLook.target;
     pendingLook = null;
