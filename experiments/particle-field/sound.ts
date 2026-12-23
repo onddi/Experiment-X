@@ -454,6 +454,196 @@ const PADS: Record<PadSound, PadDef> = {
   storm: { w: ['triangle', 'sawtooth'], spread: 6, width: 1, cut: 0.4, q: 0.5, color: 4, drift: 6, air: 6, airAt: 220, airQ: 0.5, gain: 1, up: -12, sub: 0.4, swell: 1.6, move: 'waves', mRate: 0.03, mDepth: 0.6 },
 };
 
+// One pad layer: four chord notes, each a detuned pair spread across the
+// stereo field, through one filter; a sub under the root and breathy air on
+// top. Notes move to the nearest note of the next chord (voice leading), each
+// oscillator drifts a little, and a new chord swells. Then its own movement
+// (gated, reverse, waves …) into `out`, the pad's shared Pump.
+class PadLayer {
+  kind = '';
+  osc: OscillatorNode[] = [];
+  oscG: GainNode[] = [];
+  pan: StereoPannerNode[] = [];
+  filter: BiquadFilterNode;
+  gain: GainNode;
+  sub: OscillatorNode;
+  subGain: GainNode;
+  air: AudioBufferSourceNode;
+  airF: BiquadFilterNode;
+  airGain: GainNode;
+  move: GainNode;
+  trem: OscillatorNode;
+  tremAmt: GainNode;
+  /** Chop: cut in time, scheduled a little ahead. */
+  chop: GainNode;
+  private chopAt = -1;
+  private chopKey = '';
+  /** Pump: dipped on each kick (or beat). */
+  duck: GainNode;
+  pumpAt = 0;
+  chord = '';
+  /** Each chord note's pitch now (MIDI; NaN while unset). */
+  midi = [NaN, NaN, NaN, NaN];
+  hz = [220, 277, 330, 415];
+  drift = new Float32Array(8);
+  rise = 0;
+  tick = 0;
+  /** Where its breath is, against the other layers'. */
+  phase = 0;
+  constructor(ctx: AudioContext, noise: AudioBuffer, out: AudioNode) {
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = 'lowpass';
+    this.filter.frequency.value = 900;
+    this.filter.Q.value = 0.3;
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0;
+    this.filter.connect(this.gain);
+    this.move = ctx.createGain();
+    // Tremolo (bells, crickets): a real LFO on the level, too fast for frames.
+    this.trem = ctx.createOscillator();
+    this.tremAmt = ctx.createGain();
+    this.tremAmt.gain.value = 0;
+    this.trem.connect(this.tremAmt).connect(this.move.gain);
+    this.trem.start();
+    this.duck = ctx.createGain();
+    this.chop = ctx.createGain();
+    this.gain.connect(this.move).connect(this.chop).connect(this.duck).connect(out);
+    for (let k = 0; k < 8; k++) {
+      const o = ctx.createOscillator();
+      o.type = k % 2 ? 'triangle' : 'sine';
+      const pan = ctx.createStereoPanner();
+      const g = ctx.createGain();
+      g.gain.value = (k < 2 ? 0.26 : 0.18) * 0.62;
+      o.connect(g).connect(pan).connect(this.filter);
+      o.start();
+      this.osc.push(o);
+      this.oscG.push(g);
+      this.pan.push(pan);
+    }
+    this.sub = ctx.createOscillator();
+    this.subGain = ctx.createGain();
+    this.subGain.gain.value = 0;
+    this.sub.connect(this.subGain).connect(this.gain);
+    this.sub.start();
+    this.air = ctx.createBufferSource();
+    this.air.buffer = noise;
+    this.air.loop = true;
+    this.airF = ctx.createBiquadFilter();
+    this.airF.type = 'bandpass';
+    this.airF.frequency.value = 4000;
+    this.airF.Q.value = 0.7;
+    this.airGain = ctx.createGain();
+    this.airGain.gain.value = 0;
+    this.air.connect(this.airF).connect(this.airGain).connect(this.gain);
+    this.air.start();
+  }
+
+  // Its sound: the four chord voices' waves, detune and filter.
+  setKind(kind: PadSound, now: number) {
+    if (kind === this.kind) return;
+    this.kind = kind;
+    const d = PADS[kind] ?? PADS.soft;
+    this.osc.forEach((o, k) => (o.type = d.w[k % 2]));
+    this.filter.type = d.band ? 'bandpass' : 'lowpass';
+    this.filter.Q.value = d.q;
+    this.airF.Q.value = d.airQ ?? 0.7;
+    if (!d.move) this.move.gain.setTargetAtTime(1, now, 0.05);
+    const trem = d.move === 'trem' ? (d.mDepth ?? 0.5) / 2 : 0;
+    this.tremAmt.gain.setTargetAtTime(trem, now, 0.05);
+    if (trem) this.trem.frequency.setValueAtTime(d.mRate ?? 5, now);
+    if (!d.rise) this.oscG.forEach((g, k) => g.gain.setTargetAtTime((k < 2 ? 0.26 : 0.18) * 0.62, now, 0.05));
+    this.chord = '';
+  }
+
+  // Its own movement, a frame at a time.
+  moveTick(pd: PadDef, t: number, beat: number) {
+    const depth = pd.mDepth ?? 0.5;
+    const rate = pd.mRate ?? 1;
+    const fr = (x: number) => x - Math.floor(x);
+    let v = 1;
+    let tc = 0.05;
+    if (pd.move === 'gate') {
+      v = fr(beat * rate) < 0.55 ? 1 : 1 - depth;
+      tc = 0.006;
+    } else if (pd.move === 'reverse') {
+      const ph = fr(beat / rate);
+      v = 1 - depth + depth * ph * ph;
+      tc = ph < 0.04 ? 0.004 : 0.02;
+    } else if (pd.move === 'waves') {
+      // Two slow swells against each other, so no two waves are the same.
+      const a = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * rate);
+      const b = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * rate * 1.618 + 1);
+      v = 1 - depth * (1 - a * (0.6 + 0.4 * b));
+      tc = 0.3;
+    } else if (pd.move === 'flicker') {
+      v = 1 - depth * Math.random();
+      tc = 1 / Math.max(4, rate);
+    } else if (pd.move === 'trem') {
+      v = 1 - depth / 2; // the LFO swings it either side
+      tc = 0.1;
+    }
+    this.move.gain.setTargetAtTime(v, t, tc);
+  }
+
+  // Chop: each step's open and close, set on the clock for the next fifth
+  // of a second (frames alone would wobble).
+  chopTick(kind: PadChop, depth: number, beat: number, bpm: number, t: number) {
+    const g = this.chop.gain;
+    const c = kind === 'off' ? undefined : CHOPS[kind];
+    const key = c ? `${kind}${depth}` : '';
+    if (key !== this.chopKey) {
+      this.chopKey = key;
+      this.chopAt = -1;
+      g.cancelScheduledValues(t);
+      g.setTargetAtTime(1, t, 0.01);
+    }
+    if (!c || depth <= 0) return;
+    const spb = 60 / Math.max(30, bpm);
+    const ahead = beat + 0.2 / spb;
+    let i = Math.floor(beat / c.len) + 1;
+    // Carry on from the last step set, unless the clock jumped.
+    if (this.chopAt >= i && this.chopAt * c.len < ahead + 1) i = this.chopAt;
+    const low = 1 - depth;
+    for (; i * c.len < ahead; i++) {
+      const when = t + (i * c.len - beat) * spb;
+      const n = c.pat?.length ?? 1;
+      const on = !c.pat || c.pat[((i % n) + n) % n];
+      if (on) {
+        g.setTargetAtTime(1, when, 0.003);
+        g.setTargetAtTime(low, when + c.len * c.open * spb, 0.008);
+      } else g.setTargetAtTime(low, when, 0.008);
+    }
+    this.chopAt = i;
+  }
+
+  /** Taken away: stop its oscillators and let it go. */
+  stop() {
+    const t = this.gain.context.currentTime;
+    this.gain.gain.cancelScheduledValues(t);
+    this.gain.gain.setTargetAtTime(0, t, 0.08);
+    for (const o of [...this.osc, this.sub, this.trem, this.air]) o.stop(t + 0.5);
+    window.setTimeout(() => this.duck.disconnect(), 600);
+  }
+}
+
+// Chop: the pad's level cut in time with the beat (a trance gate). `len`:
+// beats a step; `open`: how much of the step it's open; `pat`: which steps
+// open (one per step, repeating), else every one.
+export type PadChop = 'off' | 'quarter' | 'eighth' | 'sixteenth' | 'triplet' | 'offbeat' | 'trance' | 'stutter' | 'dotted';
+const CHOPS: Record<Exclude<PadChop, 'off'>, { len: number; open: number; pat?: number[] }> = {
+  quarter: { len: 1, open: 0.5 },
+  eighth: { len: 0.5, open: 0.55 },
+  sixteenth: { len: 0.25, open: 0.55 },
+  triplet: { len: 1 / 3, open: 0.55 },
+  offbeat: { len: 0.5, open: 0.7, pat: [0, 1] },
+  dotted: { len: 0.25, open: 0.8, pat: [1, 0, 0, 1, 0, 0, 1, 0] },
+  trance: { len: 0.25, open: 0.8, pat: [1, 0, 1, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 1, 1] },
+  stutter: { len: 0.125, open: 0.5, pat: [1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
+};
+
+/** One pad: its sound and its own shaping, as the first pad has them (see SoundParams' pad* fields). */
+export interface PadLayerParams { sound: PadSound; level: number; tone?: number; oct?: number; hold?: boolean; width?: number; breath?: number; glide?: number; pump?: number; chop?: PadChop; chopDepth?: number }
+
 export interface SoundParams {
   vol: number;
   scale: SndScale;
@@ -551,6 +741,11 @@ export interface SoundParams {
   padGlide?: number; // 0 … 1: how slowly it slides to the next chord
   padHold?: boolean; // keeps playing when the field is still
   padOct?: number; // -1, 0, 1
+  padLevel?: number; // 0 … 1: the first pad's own level (the Pad level moves every layer)
+  padChop?: PadChop; // the first pad cut in time with the beat
+  padChopDepth?: number; // 0 … 1: how far it dips between the cuts
+  /** More pads on top of the first, each with its own sound and shaping (the Pad level moves them all). */
+  padLayers?: PadLayerParams[];
   // Sound quality (each 0 = off, exactly as before).
   polish?: number; // Mix polish: a better reverb, ducking under the kick, EQ, tape warmth, glue, width and a limiter
   verb?: 'classic' | 'room' | 'hall' | 'plate' | 'spring'; // the reverb's kind (classic = the original)
@@ -1037,7 +1232,6 @@ export class ParticleSound {
   private lofiHp: BiquadFilterNode | null = null;
   private lofiCrackle: GainNode | null = null;
   private lofiBits = -1;
-  private padKind = '';
   private verb: ConvolverNode;
   private scBass: GainNode;
   private scPad: GainNode;
@@ -1072,31 +1266,14 @@ export class ParticleSound {
   bpmNow = 90;
   private cur: Layer = 'strings';
   private lastRootLogged = -999;
-  // Pad.
-  // Four chord notes, each a pair of oscillators (8), then a sub and an air layer.
-  private padOsc: OscillatorNode[] = [];
-  private padOscG: GainNode[] = [];
-  private padRise = 0;
-  private padPan: StereoPannerNode[] = [];
-  private padGain: GainNode;
-  private padFilter: BiquadFilterNode;
-  private padSub!: OscillatorNode;
-  private padSubGain!: GainNode;
-  private padAir!: BiquadFilterNode;
-  private padAirGain!: GainNode;
+  // Pad: the first layer, and any layered on top of it (padLayers).
+  private pad0!: PadLayer;
+  private padMore: PadLayer[] = [];
   private padLfo = 0;
-  private padChord = '';
-  /** Each chord note's pitch now (MIDI, fractional while unset: NaN). */
-  private padMidi = [NaN, NaN, NaN, NaN];
-  private padDrift = new Float32Array(8);
   private padSwell = 0;
-  private padTick = 0;
   private padDuck!: GainNode;
-  private padMove!: GainNode;
-  private padTrem!: OscillatorNode;
-  private padTremAmt!: GainNode;
   private padBeat = -1;
-  private padPumpAt = 0;
+  private padBeatNew = false;
   // Strings: when each last rang (ms).
   /** When each string last rang (ms), for drawing them. */
   stringAt: number[] = [];
@@ -1205,56 +1382,12 @@ export class ParticleSound {
     // field, through one filter; a sub under the root and breathy air on top.
     // Notes move to the nearest note of the next chord (voice leading), each
     // oscillator drifts a little, and a new chord swells.
-    this.padFilter = ctx.createBiquadFilter();
-    this.padFilter.type = 'lowpass';
-    this.padFilter.frequency.value = 900;
-    this.padFilter.Q.value = 0.3;
-    this.padGain = ctx.createGain();
-    this.padGain.gain.value = 0;
-    this.padFilter.connect(this.padGain);
-    // Movement (gated, reverse, waves …), then Pump: a gain after
-    // everything, dipped on each kick.
-    this.padMove = ctx.createGain();
-    // Tremolo (bells, crickets): a real LFO on the level, too fast for frames.
-    this.padTrem = ctx.createOscillator();
-    this.padTremAmt = ctx.createGain();
-    this.padTremAmt.gain.value = 0;
-    this.padTrem.connect(this.padTremAmt).connect(this.padMove.gain);
-    this.padTrem.start();
     this.padDuck = ctx.createGain();
-    this.padGain.connect(this.padMove).connect(this.padDuck);
     // Mix polish's sidechain (a plain 1 unless that's on).
     this.scPad = ctx.createGain();
     this.padDuck.connect(this.scPad);
     this.send(this.scPad, 0.9, true, 'far');
-    for (let k = 0; k < 8; k++) {
-      const o = ctx.createOscillator();
-      o.type = k % 2 ? 'triangle' : 'sine';
-      const pan = ctx.createStereoPanner();
-      const g = ctx.createGain();
-      g.gain.value = (k < 2 ? 0.26 : 0.18) * 0.62;
-      o.connect(g).connect(pan).connect(this.padFilter);
-      o.start();
-      this.padOsc.push(o);
-      this.padOscG.push(g);
-      this.padPan.push(pan);
-    }
-    this.padSub = ctx.createOscillator();
-    this.padSubGain = ctx.createGain();
-    this.padSubGain.gain.value = 0;
-    this.padSub.connect(this.padSubGain).connect(this.padGain);
-    this.padSub.start();
-    const air = ctx.createBufferSource();
-    air.buffer = this.noise;
-    air.loop = true;
-    this.padAir = ctx.createBiquadFilter();
-    this.padAir.type = 'bandpass';
-    this.padAir.frequency.value = 4000;
-    this.padAir.Q.value = 0.7;
-    this.padAirGain = ctx.createGain();
-    this.padAirGain.gain.value = 0;
-    air.connect(this.padAir).connect(this.padAirGain).connect(this.padGain);
-    air.start();
+    this.pad0 = new PadLayer(ctx, this.noise, this.padDuck);
 
     this.set(p);
   }
@@ -1369,7 +1502,8 @@ export class ParticleSound {
       this.lofiHiss.gain.setTargetAtTime(hiss, t, 0.2);
       this.lofiCrackle.gain.setTargetAtTime(crackle, t, 0.2);
     }
-    this.setPad(p.padSound);
+    this.pad0.setKind(p.padSound, t);
+    this.setPadLayers(p.pad > 0 ? p.padLayers ?? [] : []);
     if (p.sweep === 0) {
       this.tone.frequency.setTargetAtTime(20000, t, 0.2);
       this.tone.Q.value = 0.7;
@@ -1657,72 +1791,135 @@ export class ParticleSound {
     cs.start();
   }
 
-  // Pad sounds: the four chord voices' waves, detune and filter.
-  private setPad(kind: PadSound) {
-    if (kind === this.padKind) return;
-    this.padKind = kind;
-    const d = PADS[kind] ?? PADS.soft;
-    this.padOsc.forEach((o, k) => (o.type = d.w[k % 2]));
-    this.padFilter.type = d.band ? 'bandpass' : 'lowpass';
-    this.padFilter.Q.value = d.q;
-    this.padAir.Q.value = d.airQ ?? 0.7;
-    const now = this.ctx.currentTime;
-    if (!d.move) this.padMove.gain.setTargetAtTime(1, now, 0.05);
-    const trem = d.move === 'trem' ? (d.mDepth ?? 0.5) / 2 : 0;
-    this.padTremAmt.gain.setTargetAtTime(trem, now, 0.05);
-    if (trem) this.padTrem.frequency.setValueAtTime(d.mRate ?? 5, now);
-    if (!d.rise) this.padOscG.forEach((g, k) => g.gain.setTargetAtTime((k < 2 ? 0.26 : 0.18) * 0.62, now, 0.05));
-    this.padChord = '';
+  // Pad layers on top of the first: made and dropped as they're added and taken away.
+  private setPadLayers(list: PadLayerParams[]) {
+    while (this.padMore.length > list.length) this.padMore.pop()!.stop();
+    while (this.padMore.length < list.length) this.padMore.push(new PadLayer(this.ctx, this.noise, this.padDuck));
+    this.padMore.forEach((L, i) => (L.phase = (i + 1) * 1.7));
+    this.padMore.forEach((L, i) => L.setKind(list[i].sound, this.ctx.currentTime));
   }
 
-  // The pad's own movement, a frame at a time.
-  private padMoveTick(pd: PadDef, t: number) {
-    const depth = pd.mDepth ?? 0.5;
-    const rate = pd.mRate ?? 1;
-    const fr = (x: number) => x - Math.floor(x);
-    let v = 1;
-    let tc = 0.05;
-    if (pd.move === 'gate') {
-      v = fr(this.beat * rate) < 0.55 ? 1 : 1 - depth;
-      tc = 0.006;
-    } else if (pd.move === 'reverse') {
-      const ph = fr(this.beat / rate);
-      v = 1 - depth + depth * ph * ph;
-      tc = ph < 0.04 ? 0.004 : 0.02;
-    } else if (pd.move === 'waves') {
-      // Two slow swells against each other, so no two waves are the same.
-      const a = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * rate);
-      const b = 0.5 + 0.5 * Math.sin(t * Math.PI * 2 * rate * 1.618 + 1);
-      v = 1 - depth * (1 - a * (0.6 + 0.4 * b));
-      tc = 0.3;
-    } else if (pd.move === 'flicker') {
-      v = 1 - depth * Math.random();
-      tc = 1 / Math.max(4, rate);
-    } else if (pd.move === 'trem') {
-      v = 1 - depth / 2; // the LFO swings it either side
-      tc = 0.1;
+  // One pad layer, a frame at a time: its chord (voice-led from its own last
+  // one), its level and filter, its own movement, and the drift and sway.
+  private padLayerTick(L: PadLayer, d: PadLayerParams, base: number, on: boolean, F: SoundFrame, t: number) {
+    const P = this.p;
+    const { sound, level } = d;
+    const tone = d.tone ?? 0, oct = d.oct ?? 0;
+    const pd = PADS[sound] ?? PADS.soft;
+    const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
+    const chordKey = `${P.scale}${this.root}${P.octave}${this.chordRoot()}${this.voicing}${sound}${oct}`;
+    if (chordKey !== L.chord && P.pad > 0 && level > 0) {
+      const first = !L.chord;
+      L.chord = chordKey;
+      const v = this.padVoice(pd, L.midi);
+      const glide = first ? 0.01 : Math.max(0.02, 0.35 * Math.pow((d.glide ?? 0.5) * 2, 1.8));
+      const oc = 2 ** oct;
+      const X = L === this.pad0 ? this.padX : null;
+      v.notes.forEach((m, slot) => {
+        L.osc[slot * 2].frequency.setTargetAtTime(hz(m) * oc, t, glide);
+        L.osc[slot * 2 + 1].frequency.setTargetAtTime(hz(m) * oc, t, glide);
+        L.hz[slot] = hz(m) * oc;
+        if (X) for (const o of [...X.uni.slice(slot * 4, slot * 4 + 4), X.wA[slot], X.wB[slot]]) o.frequency.setTargetAtTime(hz(m) * oc, t, glide);
+      });
+      L.sub.frequency.setTargetAtTime(hz(v.sub) * Math.min(1, oc), t, glide);
+      if (!pd.airAt) L.airF.frequency.setTargetAtTime(Math.min(9000, hz(v.notes[3]) * oc * 8), t, 0.6);
+      if (!first && L === this.pad0) this.padSwell = 1;
     }
-    this.padMove.gain.setTargetAtTime(v, t, tc);
+    // Its own breath (one slow swell, each layer a little out of step) and Hold.
+    const bd = d.breath ?? 0.35;
+    const breath = 1 - bd + bd * Math.sin(this.padLfo + L.phase);
+    const lively = Math.max(d.hold ? 0.55 : 0, Math.min(1, (this.energy - 0.04) * 3));
+    // Pump without drums: on every beat of the clock.
+    const pump = d.pump ?? 0;
+    if (pump <= 0) L.duck.gain.setTargetAtTime(1, t, 0.1);
+    else if (this.padBeatNew && t - L.pumpAt > 0.25 && !(P.drums > 0 && this.audible('drums'))) this.pumpLayer(L, pump, t);
+    const swell = this.padSwell * pd.swell;
+    const lvl = base * level * lively * breath * (1 + 0.35 * swell);
+    this.levels[LI.pad] = Math.max(this.levels[LI.pad], lvl * 0.8);
+    L.gain.gain.setTargetAtTime(on ? lvl * 0.3 * pd.gain : 0, t, 0.4);
+    if (!(P.pad > 0 && level > 0)) return;
+    const sweep = 1 + 0.25 * Math.sin(this.padLfo * 0.21);
+    const bloom = 1 + swell * 0.8;
+    const f = pd.band
+      ? (pd.band + this.energy * pd.band * 0.8 + Math.sin(this.padLfo * 0.37) * pd.band * 0.28) * bloom
+      : (400 + this.energy * 1800 + F.spread * 400) * pd.cut * sweep * bloom * (0.75 + 0.6 * F.speed);
+    const sw = pd.sweepAmt ? pd.sweepAmt * Math.sin(t * Math.PI * 2 * (pd.sweepHz ?? 0.1)) : 0;
+    L.filter.frequency.setTargetAtTime(Math.min(16000, f * 2 ** (tone * 1.6 + sw)), t, 0.5);
+    if (pd.airAt) L.airF.frequency.setTargetAtTime(Math.min(12000, pd.airAt * 2 ** ((pd.airSweep ?? 0) * Math.sin(t * Math.PI * 2 * 0.06) + tone)), t, 0.4);
+    if (pd.move) L.moveTick(pd, t, this.beat);
+    L.chopTick(d.chop ?? 'off', d.chopDepth ?? 0.9, this.beat, this.bpmNow, t);
+    L.subGain.gain.setTargetAtTime(pd.sub * 0.22, t, 0.5);
+    L.airGain.gain.setTargetAtTime(pd.air * 0.05 * (0.6 + this.energy) * (1 + swell), t, 0.5);
+    // Drift and sway, a few times a second (cheap): each oscillator wanders
+    // a few cents, each pair leans left and right slowly.
+    L.tick += F.dt;
+    if (L.tick <= 0.12) return;
+    const dt = L.tick;
+    L.tick = 0;
+    // Shepard: each pair an octave apart, rising; the top one fades out as
+    // the bottom one fades in, and they swap places at the octave.
+    const ph = pd.rise ? this.beat / pd.rise - Math.floor(this.beat / pd.rise) : 0;
+    const wrap = pd.rise ? ph < L.rise : false;
+    L.rise = ph;
+    for (let k = 0; k < 8; k++) {
+      if (pd.rise) {
+        const hi = k % 2 === 0;
+        const dt2 = (hi ? ph : ph - 1) * 1200;
+        const lv = (k < 2 ? 0.26 : 0.18) * 0.62 * (hi ? Math.cos((ph * Math.PI) / 2) : Math.sin((ph * Math.PI) / 2));
+        if (wrap) {
+          L.osc[k].detune.cancelScheduledValues(t);
+          L.osc[k].detune.setValueAtTime(dt2, t);
+          L.oscG[k].gain.cancelScheduledValues(t);
+          L.oscG[k].gain.setValueAtTime(lv, t);
+        } else {
+          L.osc[k].detune.setTargetAtTime(dt2, t, 0.08);
+          L.oscG[k].gain.setTargetAtTime(lv, t, 0.08);
+        }
+        continue;
+      }
+      let dr = L.drift[k] + (Math.random() - 0.5) * pd.drift * dt * 2.2;
+      dr *= 1 - Math.min(0.5, dt * 0.35);
+      dr = Math.max(-pd.drift, Math.min(pd.drift, dr));
+      L.drift[k] = dr;
+      const side = k % 2 ? 1 : -1;
+      L.osc[k].detune.setTargetAtTime(side * pd.spread * 0.5 + dr, t, 0.25);
+      const slot = k >> 1;
+      const sway = 0.75 + 0.25 * Math.sin(this.padLfo * 0.13 + slot * 1.7);
+      const centre = (slot - 1.5) * 0.18;
+      // A spread-out crowd opens the pad wide; a huddle narrows it.
+      const wide = pd.width * (0.55 + 0.9 * F.spread) * (d.width ?? 0.5) * 2 * (1 + 0.4 * this.polAmt);
+      L.pan[k].pan.setTargetAtTime(Math.max(-1, Math.min(1, centre + side * wide * 0.5 * sway)), t, 0.4);
+    }
   }
 
   // Pump: duck the pad at `when`, back up over most of a beat.
-  private pump(when: number, k = 1, by = this.p.padPump) {
-    const amt = by * Math.min(1, k);
-    if (amt <= 0 || this.p.pad <= 0) return;
-    const g = this.padDuck.gain;
+  // Each layer by its own Pump, or by at least `floor` (Low end ducks them all).
+  private pump(when: number, k = 1, floor = 0) {
+    if (this.p.pad <= 0) return;
+    this.padSpecs().forEach(([L, d]) => this.pumpLayer(L, Math.max(d.pump ?? 0, floor) * Math.min(1, k), when));
+  }
+  private pumpLayer(L: PadLayer, amt: number, when: number) {
+    if (amt <= 0) return;
+    const g = L.duck.gain;
     const beat = 60 / Math.max(40, this.bpmNow);
     g.cancelScheduledValues(when);
     g.setValueAtTime(g.value, when);
     g.linearRampToValueAtTime(1 - amt * 0.85, when + 0.012);
     g.setTargetAtTime(1, when + 0.03, beat * 0.22);
-    this.padPumpAt = when;
+    L.pumpAt = when;
+  }
+  // Every pad playing, with its settings: the first, then the ones layered on it.
+  private padSpecs(): [PadLayer, PadLayerParams][] {
+    const P = this.p;
+    const first: PadLayerParams = { sound: P.padSound, level: P.padLevel ?? 1, tone: P.padTone, oct: P.padOct, hold: P.padHold, width: P.padWidth, breath: P.padBreath, glide: P.padGlide, pump: P.padPump, chop: P.padChop, chopDepth: P.padChopDepth };
+    const more = P.padLayers ?? [];
+    return [[this.pad0, first], ...this.padMore.flatMap((L, i): [PadLayer, PadLayerParams][] => (more[i] ? [[L, more[i]]] : []))];
   }
 
   // The pad's next chord: root, third (or the fourth for sus), fifth and a
   // colour note, each placed in the octave nearest the note it moves from,
   // so the voices glide a step or two instead of jumping (voice leading).
-  private padVoice() {
-    const d = PADS[this.p.padSound] ?? PADS.soft;
+  private padVoice(d: PadDef, now: number[]) {
     const L = this.L;
     const r = this.chordRoot();
     const color = this.voicing > 0 ? 6 : d.color === 7 ? 6 : d.color === 9 ? 8 : d.color === 4 ? 3 : L;
@@ -1743,7 +1940,7 @@ export class ParticleSound {
       }
       return out.length ? out : [midi(c)];
     });
-    const cur = this.padMidi.map((m, k) => (Number.isFinite(m) ? m : lo + 2 + k * 5));
+    const cur = now.map((m, k) => (Number.isFinite(m) ? m : lo + 2 + k * 5));
     let best: number[] = [], bc = 1e9;
     const perms = [[0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1], [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [1, 2, 3, 0], [1, 3, 0, 2], [1, 3, 2, 0], [2, 0, 1, 3], [2, 0, 3, 1], [2, 1, 0, 3], [2, 1, 3, 0], [2, 3, 0, 1], [2, 3, 1, 0], [3, 0, 1, 2], [3, 0, 2, 1], [3, 1, 0, 2], [3, 1, 2, 0], [3, 2, 0, 1], [3, 2, 1, 0]];
     for (const pm of perms) {
@@ -1757,7 +1954,7 @@ export class ParticleSound {
       }
       if (cost < bc) (bc = cost), (best = pick);
     }
-    this.padMidi = best;
+    for (let k = 0; k < 4; k++) now[k] = best[k];
     const low = Math.min(...best.filter((_, slot) => classes.length > 0 && slot >= 0));
     let root = midi(r);
     while (root > low) root -= 12;
@@ -2306,7 +2503,6 @@ export class ParticleSound {
   // crossfade with the breath and the field (Wavetable motion). Made when
   // first needed and dropped again when both are off.
   private padX: { uni: OscillatorNode[]; uniG: GainNode; wA: OscillatorNode[]; wB: OscillatorNode[]; aG: GainNode; bG: GainNode; uniAmt: number } | null = null;
-  private padHz = [220, 277, 330, 415];
   private padXSet(uni: number, wave: number, t: number) {
     const ctx = this.ctx;
     if (!(uni > 0 || wave > 0) || this.p.pad <= 0) {
@@ -2323,13 +2519,13 @@ export class ParticleSound {
     if (!this.padX) {
       const T = this.tables;
       const uniG = ctx.createGain(), aG = ctx.createGain(), bG = ctx.createGain();
-      for (const g of [uniG, aG, bG]) (g.gain.value = 0), g.connect(this.padFilter);
+      for (const g of [uniG, aG, bG]) (g.gain.value = 0), g.connect(this.pad0.filter);
       const uni: OscillatorNode[] = [], wA: OscillatorNode[] = [], wB: OscillatorNode[] = [];
       for (let slot = 0; slot < 4; slot++) {
         for (let j = 0; j < 4; j++) {
           const o = ctx.createOscillator();
           o.setPeriodicWave(T.saw);
-          o.frequency.value = this.padHz[slot];
+          o.frequency.value = this.pad0.hz[slot];
           const pn = ctx.createStereoPanner();
           pn.pan.value = (j % 2 ? 1 : -1) * (j < 2 ? 0.45 : 0.9);
           o.connect(pn).connect(uniG);
@@ -2339,7 +2535,7 @@ export class ParticleSound {
         for (const [list, w, g] of [[wA, T.vocal, aG], [wB, T.warm, bG]] as const) {
           const o = ctx.createOscillator();
           o.setPeriodicWave(w);
-          o.frequency.value = this.padHz[slot];
+          o.frequency.value = this.pad0.hz[slot];
           o.connect(g);
           o.start();
           list.push(o);
@@ -3971,7 +4167,7 @@ export class ParticleSound {
       g.setValueAtTime(g.value, t);
       g.linearRampToValueAtTime(1 - low * 0.55 * Math.min(1, k), t + 0.01);
       g.setTargetAtTime(1, t + 0.03, beat * 0.18);
-      if (this.p.padPump < low * 0.5) this.pump(when, k, low * 0.5);
+      this.pump(when, k, low * 0.5);
     }
   }
 
@@ -4820,100 +5016,19 @@ export class ParticleSound {
     // Pad: the chord, swelling with energy and a slow breath, silent when still.
     // Voices glide to the next chord, drift a little in pitch and stereo,
     // and a new chord blooms (brighter and louder) before settling.
-    const pd = PADS[P.padSound] ?? PADS.soft;
-    const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
-    const chordKey = `${P.scale}${this.root}${P.octave}${this.chordRoot()}${this.voicing}${P.padSound}${P.padOct ?? 0}`;
-    if (chordKey !== this.padChord && P.pad > 0) {
-      const first = !this.padChord;
-      this.padChord = chordKey;
-      const v = this.padVoice();
-      const glide = first ? 0.01 : Math.max(0.02, 0.35 * Math.pow((P.padGlide ?? 0.5) * 2, 1.8));
-      const oc = 2 ** (P.padOct ?? 0);
-      v.notes.forEach((m, slot) => {
-        this.padOsc[slot * 2].frequency.setTargetAtTime(hz(m) * oc, t, glide);
-        this.padOsc[slot * 2 + 1].frequency.setTargetAtTime(hz(m) * oc, t, glide);
-        this.padHz[slot] = hz(m) * oc;
-        if (this.padX) for (const o of [...this.padX.uni.slice(slot * 4, slot * 4 + 4), this.padX.wA[slot], this.padX.wB[slot]]) o.frequency.setTargetAtTime(hz(m) * oc, t, glide);
-      });
-      this.padSub.frequency.setTargetAtTime(hz(v.sub) * Math.min(1, oc), t, glide);
-      if (!pd.airAt) this.padAir.frequency.setTargetAtTime(Math.min(9000, hz(v.notes[3]) * oc * 8), t, 0.6);
-      if (!first) this.padSwell = 1;
-    }
+    // Shared by every layer: the swell, the pump, the breath and how lively the field is.
     // A burst in the field (births, a drop) blooms the pad too.
     if (F.thump > 0.3) this.padSwell = Math.max(this.padSwell, Math.min(1, F.thump));
     this.padSwell *= Math.exp(-F.dt / 2.5);
-    // Pump without drums: on every beat of the clock.
     const pb = Math.floor(this.beat);
-    if (pb !== this.padBeat) {
-      this.padBeat = pb;
-      if (P.padPump > 0 && t - this.padPumpAt > 0.25 && !(P.drums > 0 && this.audible('drums'))) this.pump(t);
-    }
-    if (P.padPump <= 0) this.padDuck.gain.setTargetAtTime(1, t, 0.1);
+    this.padBeatNew = pb !== this.padBeat;
+    this.padBeat = pb;
     this.padLfo += F.dt * 0.6;
-    const bd = P.padBreath ?? 0.35;
-    const breath = 1 - bd + bd * Math.sin(this.padLfo);
-    // Hold: it keeps playing, softly, when the field is still.
-    const lively = Math.max(P.padHold ? 0.55 : 0, Math.min(1, (this.energy - 0.04) * 3));
-    const swell = this.padSwell * pd.swell;
-    const padLvl = P.pad * lively * breath * (0.4 + 0.6 * room) * Math.min(1.8, Math.sqrt(busyK)) * (1 + 0.35 * swell);
-    this.levels[LI.pad] = Math.max(this.levels[LI.pad], padLvl * 0.8);
+    const padBase = P.pad * (0.4 + 0.6 * room) * Math.min(1.8, Math.sqrt(busyK));
     const padOn = this.audible('pad');
-    this.padGain.gain.setTargetAtTime(padOn ? padLvl * 0.3 * pd.gain : 0, t, 0.4);
+    for (const [L, d] of this.padSpecs()) this.padLayerTick(L, d, padBase, padOn, F, t);
     this.padXSet(P.unison ?? 0, P.wave ?? 0, t);
-    if (P.pad > 0) {
-      const sweep = 1 + 0.25 * Math.sin(this.padLfo * 0.21);
-      const bloom = 1 + swell * 0.8;
-      const f = pd.band
-        ? (pd.band + this.energy * pd.band * 0.8 + Math.sin(this.padLfo * 0.37) * pd.band * 0.28) * bloom
-        : (400 + this.energy * 1800 + F.spread * 400) * pd.cut * sweep * bloom * (0.75 + 0.6 * F.speed);
-      const sw = pd.sweepAmt ? pd.sweepAmt * Math.sin(t * Math.PI * 2 * (pd.sweepHz ?? 0.1)) : 0;
-      this.padFilter.frequency.setTargetAtTime(Math.min(16000, f * 2 ** ((P.padTone ?? 0) * 1.6 + sw)), t, 0.5);
-      if (pd.airAt) this.padAir.frequency.setTargetAtTime(Math.min(12000, pd.airAt * 2 ** ((pd.airSweep ?? 0) * Math.sin(t * Math.PI * 2 * 0.06) + (P.padTone ?? 0))), t, 0.4);
-      if (pd.move) this.padMoveTick(pd, t);
-      this.padSubGain.gain.setTargetAtTime(pd.sub * 0.22, t, 0.5);
-      this.padAirGain.gain.setTargetAtTime(pd.air * 0.05 * (0.6 + this.energy) * (1 + swell), t, 0.5);
-      // Drift and sway, a few times a second (cheap): each oscillator wanders
-      // a few cents, each pair leans left and right slowly.
-      this.padTick += F.dt;
-      if (this.padTick > 0.12) {
-        const dt = this.padTick;
-        this.padTick = 0;
-        // Shepard: each pair an octave apart, rising; the top one fades out as
-        // the bottom one fades in, and they swap places at the octave.
-        const ph = pd.rise ? this.beat / pd.rise - Math.floor(this.beat / pd.rise) : 0;
-        const wrap = pd.rise ? ph < this.padRise : false;
-        this.padRise = ph;
-        for (let k = 0; k < 8; k++) {
-          if (pd.rise) {
-            const hi = k % 2 === 0;
-            const dt2 = (hi ? ph : ph - 1) * 1200;
-            const lv = (k < 2 ? 0.26 : 0.18) * 0.62 * (hi ? Math.cos((ph * Math.PI) / 2) : Math.sin((ph * Math.PI) / 2));
-            if (wrap) {
-              this.padOsc[k].detune.cancelScheduledValues(t);
-              this.padOsc[k].detune.setValueAtTime(dt2, t);
-              this.padOscG[k].gain.cancelScheduledValues(t);
-              this.padOscG[k].gain.setValueAtTime(lv, t);
-            } else {
-              this.padOsc[k].detune.setTargetAtTime(dt2, t, 0.08);
-              this.padOscG[k].gain.setTargetAtTime(lv, t, 0.08);
-            }
-            continue;
-          }
-          let dr = this.padDrift[k] + (Math.random() - 0.5) * pd.drift * dt * 2.2;
-          dr *= 1 - Math.min(0.5, dt * 0.35);
-          dr = Math.max(-pd.drift, Math.min(pd.drift, dr));
-          this.padDrift[k] = dr;
-          const side = k % 2 ? 1 : -1;
-          this.padOsc[k].detune.setTargetAtTime(side * pd.spread * 0.5 + dr, t, 0.25);
-          const slot = k >> 1;
-          const sway = 0.75 + 0.25 * Math.sin(this.padLfo * 0.13 + slot * 1.7);
-          const centre = (slot - 1.5) * 0.18;
-          // A spread-out crowd opens the pad wide; a huddle narrows it.
-          const wide = pd.width * (0.55 + 0.9 * F.spread) * (P.padWidth ?? 0.5) * 2 * (1 + 0.4 * this.polAmt);
-          this.padPan[k].pan.setTargetAtTime(Math.max(-1, Math.min(1, centre + side * wide * 0.5 * sway)), t, 0.4);
-        }
-      }
-    }
+
     // Lo-fi crackle: the odd dusty click.
     if (P.lofi > 0 && Math.random() < F.dt * P.lofi * 2.5) this.grain(Math.random() * w, h * 0.05, w, h, P.lofi * 0.25, 1, 0.002, 0.05);
 
