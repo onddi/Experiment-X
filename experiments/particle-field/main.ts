@@ -977,7 +977,8 @@ function trimGone() {
     setN(n - 1);
   }
   // A shape gave spots to the ones that left: re-fit once they're gone.
-  if (n < was && settings.shape !== 'none') densityFit = performance.now() + 250;
+  // (Curves and solids just drop those spots, see animateShape.)
+  if (n < was && settings.shape !== 'none' && !paramShape) densityFit = performance.now() + 250;
 }
 let fadeClock = 0;
 
@@ -2100,6 +2101,13 @@ if (import.meta.env.DEV)
       return p ? JSON.parse(JSON.stringify(sceneTarget(fitToScreen(upgradeShape(p)), true))) : null;
     },
     settings: () => JSON.parse(JSON.stringify(settings)),
+    // Where every k-th particle is now (and its home), for spotting jumps.
+    pos: (k = 50) => {
+      simSync();
+      const out: number[] = [];
+      for (let i = 0; i < n; i += k) out.push(px[i], py[i], hx[i], hy[i], dead[i]);
+      return { n, builds: shapeBuilds, out, who: shapeWho.slice(-6) };
+    },
     busy: () => ({ morph: !!morphState, fx: tlFx?.how ?? '', pal: !!palMix, dip: xfDip, pending: !!pendingLook }),
     audit: () => {
       const A = auditNow();
@@ -10086,7 +10094,8 @@ function buildParamShape() {
   const fx = hx.slice(0, n);
   const fy = hy.slice(0, n);
   paramShape = { kind, u, v };
-  paramGlide = { fx, fy, start: performance.now(), dur: S.shape === settingsShapeBefore ? 300 : 900 };
+  // In a morph the shape forms over the morph's own time, not a fixed 0.9 s.
+  paramGlide = { fx, fy, start: performance.now(), dur: glideHomes ? Math.max(300, glideHomes.ms) : S.shape === settingsShapeBefore ? 300 : 900 };
   settingsShapeBefore = S.shape;
 }
 let paramGlide: { fx: Float32Array; fy: Float32Array; start: number; dur: number } | null = null;
@@ -10131,6 +10140,12 @@ function animateShape(now: number) {
   const ps = paramShape;
   // Curves and solids glide on their own; a traced-shape glide would fight it.
   if (ps && homeGlide) homeGlide = null;
+  // Fewer particles (the extra ones have faded out): the rest keep their
+  // spots. A rebuild would deal out new ones mid-morph, and everyone jumped.
+  if (ps && ps.u.length > n && n > 0) {
+    paramShape = { kind: ps.kind, u: ps.u.slice(0, n), v: ps.v.slice(0, n) };
+    return animateShape(now);
+  }
   if (!ps || ps.u.length !== n) {
     resParamOff();
     resHomes();
@@ -10523,7 +10538,11 @@ function inkSync() {
   inkSvg.classList.toggle('outline', settings.drawOutline);
 }
 
+let shapeBuilds = 0;
+const shapeWho: string[] = [];
 function buildShape() {
+  shapeBuilds++;
+  if (import.meta.env.DEV) shapeWho.push(Math.round(performance.now()) + ' ' + (new Error().stack ?? '').split('\n').slice(2, 5).map((l) => l.trim().split(' ')[1]).join('<'));
   const S = settings;
   // An animated size plays as a scale on the built shape (see placeFrame), so
   // the shape is built once at the knob's own size, not every frame.
@@ -15743,7 +15762,11 @@ function densityRefit(now: number) {
   if (!densityFit || now < densityFit || n !== countNow()) return;
   densityFit = 0;
   shapeKey = '';
+  // Glide to the re-fitted spots instead of springing straight there.
+  const fx = hx.slice(0, n);
+  const fy = hy.slice(0, n);
   buildShape();
+  if (!paramShape) homeGlide = { fx, fy, tx: hx.slice(0, n), ty: hy.slice(0, n), start: performance.now(), dur: 700 };
 }
 
 function runLinks(now: number) {
@@ -18887,7 +18910,8 @@ function joinTick(now: number) {
   const upTo = u >= 1 ? r.to : Math.round(r.from + (r.to - r.from) * e);
   for (let i = r.at; i < upTo; i++) {
     dead[i] = 0;
-    spawn(i, hx[i] + (random() - 0.5) * 4, hy[i] + (random() - 0.5) * 4);
+    const [x, y] = homeNow(i);
+    spawn(i, x + (random() - 0.5) * 4, y + (random() - 0.5) * 4);
   }
   r.at = Math.max(r.at, upTo);
   if (r.at >= r.to) joining = null;
@@ -18899,8 +18923,23 @@ function joinDone() {
   if (!r) return;
   for (let i = r.at; i < Math.min(r.to, n); i++) {
     dead[i] = 0;
-    spawn(i, hx[i], hy[i]);
+    const [x, y] = homeNow(i);
+    spawn(i, x, y);
   }
+}
+// Where particle i's spot is this frame. A curve or solid works its spots
+// out each frame (on the GPU when it holds the particles), so hx can be stale.
+function homeNow(i: number): [number, number] {
+  const ps = paramShape;
+  if (!ps || i >= ps.u.length) return [hx[i], hy[i]];
+  const o = [0, 0, 0, 1, 1];
+  const R = (Math.min(w, h) / 2) * settings.shapeSize;
+  paramPoint(ps.kind, ps.u[i], ps.v[i], shapeTime(), R, o);
+  const g = paramGlide;
+  if (!g || i >= g.fx.length) return [o[0], o[1]];
+  const k = Math.min(1, (performance.now() - g.start) / g.dur);
+  const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+  return [g.fx[i] + (o[0] - g.fx[i]) * e, g.fy[i] + (o[1] - g.fy[i]) * e];
 }
 
 // --- music visuals: colour, camera, auto VJ ------------------------------------
