@@ -64,14 +64,14 @@ function strandsFor(kind: string, length: number): Strand[] {
       const c = Math.cos(t), s = Math.sin(t);
       const side = k < N / 2 ? 1 : -1;
       const tan: [number, number] = [side * s * 0.9 + c * 0.25, -side * c * 0.9 + s * 0.25];
-      add({ kind, root: [SKULL_C[0] + c * SKULL_R[0], SKULL_C[1] + s * SKULL_R[1]], dir: tan, n: 10, seg: (2.2 * length) / 9, width: 0.15, front: false });
+      add({ kind, root: [SKULL_C[0] + c * SKULL_R[0], SKULL_C[1] + s * SKULL_R[1]], dir: tan, n: 10, seg: (2.2 * length) / 9, width: 0.15, front: true });
     }
   } else if (kind === 'ponytail') {
-    add({ kind, root: [0, 0.8], dir: [0.3, 1], n: 10, seg: (1.3 * length) / 9, width: 0.26, front: false });
+    add({ kind, root: [0, 0.8], dir: [0.3, 1], n: 10, seg: (1.3 * length) / 9, width: 0.26, front: true });
   } else if (kind === 'pigtails') {
-    for (const s of [-1, 1]) add({ kind, root: [s * 0.5, 0.45], dir: [s, 0.35], n: 8, seg: (1.0 * length) / 7, width: 0.2, front: false });
+    for (const s of [-1, 1]) add({ kind, root: [s * 0.5, 0.45], dir: [s, 0.35], n: 8, seg: (1.0 * length) / 7, width: 0.2, front: true });
   } else if (kind === 'ribbons') {
-    for (const [x, y] of [[-0.42, 0.6], [-0.3, 0.7], [0.3, 0.7], [0.42, 0.6]]) add({ kind, root: [x, y], dir: [Math.sign(x) * 0.8, -0.2], n: 12, seg: (1.9 * length) / 11, width: 0.07, front: false });
+    for (const [x, y] of [[-0.42, 0.6], [-0.3, 0.7], [0.3, 0.7], [0.42, 0.6]]) add({ kind, root: [x, y], dir: [Math.sign(x) * 0.8, -0.2], n: 12, seg: (1.9 * length) / 11, width: 0.07, front: true });
   } else if (kind === 'tassels') {
     for (const s of [-1, 1]) add({ kind, root: [s * 0.47, -0.2], dir: [0, -1], n: 5, seg: (0.42 * Math.sqrt(length)) / 4, width: 0.03, front: true });
   }
@@ -349,27 +349,32 @@ export class HairRig {
       g.fill();
     };
     const mine = this.strands.map((s, i) => [s, i] as const).filter(([s]) => s.front === (layer === 'front'));
-    // Under (destination-over) what's drawn first ends up on top: the hair's
-    // texture, thin darker lines along each strand, goes before its colour.
-    if (!solid && layer === 'back') {
-      g.strokeStyle = 'rgba(0,0,0,0.25)';
-      g.lineWidth = Math.max(1, L * 0.008);
-      for (const [s, i] of mine) {
-        if (s.kind === 'ribbons') continue;
-        const p = pts(i);
-        for (const off of [-0.3, 0, 0.3]) {
+    // Hair is the Character's colour a shade darker, with a dark edge and
+    // light strands along it, so it reads over a body of the same colour.
+    const hairShade = (p: [number, number][], s: Strand) => {
+      if (solid) return;
+      const fill = g.fillStyle;
+      g.fillStyle = 'rgba(0,0,0,0.38)';
+      g.fill();
+      g.strokeStyle = 'rgba(0,0,0,0.5)';
+      g.lineWidth = Math.max(1, L * 0.007);
+      g.stroke();
+      if (s.kind !== 'ribbons') {
+        g.strokeStyle = 'rgba(255,255,255,0.28)';
+        for (const off of [-0.25, 0.15]) {
           const q = p.map(([x, y], k) => {
             const a = p[Math.max(0, k - 1)], b = p[Math.min(p.length - 1, k + 1)];
             const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
             const wd = s.width * L * (1 - 0.65 * (k / (p.length - 1))) * off;
             return [x - ((b[1] - a[1]) / l) * wd, y + ((b[0] - a[0]) / l) * wd] as [number, number];
           });
-          smooth(q);
+          smooth(q.slice(0, -1));
           g.stroke();
         }
       }
-      g.strokeStyle = g.fillStyle;
-    }
+      g.fillStyle = fill;
+      g.strokeStyle = fill;
+    };
     for (const [s, i] of mine) {
       const p = pts(i);
       if (s.kind === 'tassels') {
@@ -408,10 +413,12 @@ export class HairRig {
       }
       const w0 = s.width * L, w1 = s.kind === 'ribbons' ? s.width * L : s.width * L * 0.35;
       band(p, w0, w1, s.kind === 'ribbons' ? 5 + Math.sin(s.phase) * 2 : 0);
+      hairShade(p, s);
     }
     // Cloth: every cell as a quad, folds shaded where a row is pushed narrower than it hangs.
     this.cloths.forEach((c, ci) => {
-      if (layer !== 'back') return;
+      // The cape hangs behind you; the sheer veil drapes over (round your face).
+      if ((c.kind === 'cape') !== (layer === 'back')) return;
       const Q = this.cp[ci];
       const top = clothTop(Q, c);
       g.save();
