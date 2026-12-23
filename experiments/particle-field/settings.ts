@@ -519,7 +519,7 @@ export interface Settings {
   obsYouLayers: string; // You: which layers show, comma-separated: body, head, face ('' = from Show, for older scenes)
   obsYouFaceStyle: string; // You: the face's own style, or 'same' (Style)
   obsYouBodyStyle: string; // You: the body's own style, or 'same' (Style)
-  obsYouBodyShape: 'yours' | 'slim' | 'broad' | 'cloak' | 'ghost' | 'blocky'; // You: your silhouette, or a shape built from body tracking
+  obsYouBodyShape: 'yours' | 'slim' | 'broad' | 'cloak' | 'ghost' | 'blocky' | 'stick' | 'robe' | 'armour' | 'serpent' | 'puppet' | 'balloon' | 'tentacle' | 'crystal' | 'skeleton'; // You: your silhouette, or a shape built from body tracking
   obsYouBodyAlpha: number; // You: how strongly the body shows, 0 … 1
   obsYouHeadKeep: number; // You, under a head or face: how much of your own head's outline stays (hair, headphones), 0 … 1
   obsYouCutAt: number; // …where it's cut: -1 at the shoulders, 0 the chin, 1 the brow
@@ -559,7 +559,7 @@ export interface Settings {
   obsAngle: number;
   obsFont: FontId;
   obsStyle: 'faint' | 'solid' | 'outline' | 'glow' | 'neon' | 'glass' | 'shadow' | 'stripes' | 'dots';
-  obsColour: 'white' | 'scene' | 'palette' | 'dark' | 'gold' | 'amber' | 'red' | 'pink' | 'violet' | 'blue' | 'ice' | 'mint';
+  obsColour: 'white' | 'scene' | 'palette' | 'contrast' | 'dark' | 'gold' | 'amber' | 'red' | 'pink' | 'violet' | 'blue' | 'ice' | 'mint';
   obsPulse: number; // 0 … 1, brightens with the music
   obsAlpha: number;
   ob2Kind: 'none' | 'text' | 'wall' | 'ring' | 'circle' | 'icon'; // obstacle 2
