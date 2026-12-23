@@ -14124,7 +14124,7 @@ let lightNoteT = 0;
 let burnEnv = 0;
 let burnAt = 0;
 let lightNoteX = 0;
-function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lit' | 'lightP' | 'relief' | 'lightC' | 'rimC' | 'rim' | 'ao' | 'shadow' | 'floor' | 'mask'> {
+function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'material' | 'lit' | 'lightP' | 'relief' | 'lightC' | 'rimC' | 'rim' | 'ao' | 'shadow' | 'floor' | 'mask' | 'maskTint' | 'maskFill'> {
   const S = settings;
   let lp: [number, number] = S.lightFrom === 'finger' ? [fx, fy] : S.lightFrom === 'top' ? [0.5, 1.15] : S.lightFrom === 'circle' ? [0.5 + Math.cos(t * 0.4) * 0.6, 0.5 + Math.sin(t * 0.4) * 0.6] : [0.1, 1.05];
   // Your hand (index fingertip) or face (nose) holds the light; until the camera finds it, your finger does.
@@ -14147,8 +14147,8 @@ function lightParams(fx: number, fy: number, t: number): Pick<GpuFxParams, 'mate
   // material pass would emboss them a second time, so it stands aside.
   const ownLight = (S.render === 'marbles' && !!glr) || fieldLit();
   // Lit particles off on this device (Quality card): no material, no contact shade.
-  if (!heavyOk('lit')) return { material: 0, lit: false, lightP: lp, relief: 0, lightC: LIGHT_TINTS.white, rimC: LIGHT_TINTS.cool, rim: 0, ao: 0, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
-  return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lit: S.partMaterial !== 'off', lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: fieldLit() ? 0 : S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0 };
+  if (!heavyOk('lit')) return { material: 0, lit: false, lightP: lp, relief: 0, lightC: LIGHT_TINTS.white, rimC: LIGHT_TINTS.cool, rim: 0, ao: 0, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0, maskTint: S.maskColour === 'own' ? 0 : S.maskTint, maskFill: S.maskFill };
+  return { material: ownLight ? 0 : Math.max(0, MATERIALS.indexOf(S.partMaterial)), lit: S.partMaterial !== 'off', lightP: lp, relief: Math.min(2, S.lightRelief * (1 + S.audioShine * gfxDrive.bass * 3)), lightC: LIGHT_TINTS[S.lightTint] ?? LIGHT_TINTS.white, rimC: LIGHT_TINTS[S.rimTint] ?? LIGHT_TINTS.cool, rim: S.rimAmt, ao: fieldLit() ? 0 : S.aoAmt, shadow: S.shadowAmt, floor: S.floorAmt, mask: S.maskMode === 'inside' ? 1 : S.maskMode === 'outside' ? 2 : 0, maskTint: S.maskColour === 'own' ? 0 : S.maskTint, maskFill: S.maskFill };
 }
 // The mask's word, in its own look: font, case, lines, letter spacing,
 // thickness, slant and outline, fitted to the screen then sized, moved and turned.
@@ -14203,12 +14203,13 @@ function maskWord(g: CanvasRenderingContext2D, W: number, H: number, raw: string
   }
   g.restore();
 }
+const MASK_COLOURS: Record<Exclude<Settings['maskColour'], 'own' | 'white'>, string> = { gold: '#ffd166', amber: '#ff9f43', red: '#ff5a5f', pink: '#ff7ad9', violet: '#b388ff', blue: '#5b8cff', ice: '#bff3ff', mint: '#7dffc4' };
 // The mask's picture: a word, a circle, a heart or a band, white on clear, drawn at the field's shape.
 function maskSync() {
   const S = settings;
   const word = S.maskShape === 'word' || S.maskShape === 'scene';
   if (word) fontReady(S.maskFont, () => (maskSig = ''));
-  const sig = `${S.maskShape}|${S.maskShape === 'scene' ? S.shapeText : S.maskText}|${Math.round(w)}|${Math.round(h)}|${S.maskShape === 'body' ? bodyFrame : 0}|${S.maskShape === 'image' ? maskImgGen : 0}|${S.maskSoft}|${word ? [S.maskFont, S.maskSize, S.maskWeight, S.maskSlant, S.maskSpacing, S.maskOutline, S.maskCase, S.maskLines, S.maskX, S.maskY, S.maskAngle].join(',') : ''}`;
+  const sig = `${S.maskShape}|${S.maskShape === 'scene' ? S.shapeText : S.maskText}|${Math.round(w)}|${Math.round(h)}|${S.maskShape === 'body' ? bodyFrame : 0}|${S.maskShape === 'image' ? maskImgGen : 0}|${S.maskSoft}|${S.maskColour}|${word ? [S.maskFont, S.maskSize, S.maskWeight, S.maskSlant, S.maskSpacing, S.maskOutline, S.maskCase, S.maskLines, S.maskX, S.maskY, S.maskAngle].join(',') : ''}`;
   if (sig === maskSig) return;
   maskSig = sig;
   const k = Math.min(1, 1024 / Math.max(w, h, 1));
@@ -14256,6 +14257,13 @@ function maskSync() {
     g.fill();
   } else {
     maskWord(g, W, H, (S.maskShape === 'scene' ? S.shapeText : S.maskText) || 'LIGHT');
+  }
+  // The mask's colour rides in its picture (the shader reads it for tint and fill).
+  if (S.maskColour !== 'own' && S.maskColour !== 'white') {
+    g.filter = 'none';
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = MASK_COLOURS[S.maskColour];
+    g.fillRect(0, 0, W, H);
   }
   gpuFx.setMask(c);
   gpuFxGL?.setMask(c);
@@ -17930,12 +17938,12 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Photos work best with Bright parts, Dark parts or Outlines: particles gather more densely where the image is brighter, darker or has edges. The image is used for this session only.', show: () => settings.shape === 'image' },
 
   { kind: 'section', about: 'Show particles only inside a word or shape, or cut that shape out of them.', id: 'vismask', label: 'Mask', tab: 'shape',
-    lock: ['maskMode', 'maskShape', 'maskText', 'maskFont', 'maskSize', 'maskWeight', 'maskSlant', 'maskSpacing', 'maskOutline', 'maskCase', 'maskLines', 'maskX', 'maskY', 'maskAngle', 'maskSoft'],
+    lock: ['maskMode', 'maskShape', 'maskText', 'maskFont', 'maskSize', 'maskWeight', 'maskSlant', 'maskSpacing', 'maskOutline', 'maskCase', 'maskLines', 'maskX', 'maskY', 'maskAngle', 'maskSoft', 'maskColour', 'maskTint', 'maskFill'],
     power: { on: () => settings.maskMode !== 'off', off: { maskMode: 'off' }, start: { maskMode: 'inside' } },
     summary: () => (settings.maskMode === 'off' ? 'off' : `${settings.maskMode} ${settings.maskShape === 'word' ? `“${settings.maskText}”` : settings.maskShape === 'scene' ? 'the word' : settings.maskShape === 'body' ? 'you' : settings.maskShape === 'image' ? 'your picture' : settings.maskShape}`) },
   { kind: 'note', text: 'Masks need FX (WebGL 2), which this browser has turned off.', show: () => !gpuFx.ok },
   { kind: 'select', key: 'maskMode', label: 'Show', options: [['off', 'Everywhere'], ['inside', 'Only inside'], ['outside', 'Only outside']], show: () => gpuFx.ok },
-  { kind: 'select', key: 'maskShape', label: 'Shape', options: [['word', 'A word'], ['scene', 'The scene’s word'], ['circle', 'Circle'], ['heart', 'Heart'], ['band', 'Band'], ['body', 'You (camera)'], ['image', 'Your picture']], show: () => gpuFx.ok && settings.maskMode !== 'off' },
+  { kind: 'select', key: 'maskShape', label: 'Shape', options: [['word', 'A word'], ['scene', 'The Shape’s word'], ['circle', 'Circle'], ['heart', 'Heart'], ['band', 'Band'], ['body', 'You (camera)'], ['image', 'Your picture']], show: () => gpuFx.ok && settings.maskMode !== 'off' },
   { kind: 'text', key: 'maskText', label: 'Word', placeholder: 'Type a word', show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'word' },
   { kind: 'select', key: 'maskFont', label: 'Font', options: FONT_OPTS, font: true, show: maskWordOn },
   { kind: 'range', key: 'maskSize', label: 'Size', min: 0.2, max: 2, step: 0.05, format: pct, show: maskWordOn },
@@ -17948,6 +17956,9 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'maskX', label: 'Position ←→', min: -0.5, max: 0.5, step: 0.01, format: signedPct, show: maskWordOn },
   { kind: 'range', key: 'maskY', label: 'Position ↑↓', min: -0.5, max: 0.5, step: 0.01, format: signedPct, show: maskWordOn },
   { kind: 'range', key: 'maskAngle', label: 'Angle', min: -180, max: 180, step: 1, format: (v) => `${v}°`, show: maskWordOn },
+  { kind: 'select', key: 'maskColour', label: 'Colour', options: [['own', 'Particles’ own'], ['white', 'White'], ['gold', 'Gold'], ['amber', 'Amber'], ['red', 'Red'], ['pink', 'Pink'], ['violet', 'Violet'], ['blue', 'Blue'], ['ice', 'Ice'], ['mint', 'Mint']], show: () => gpuFx.ok && settings.maskMode !== 'off' },
+  { kind: 'range', key: 'maskTint', label: 'Colour the particles', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.maskMode === 'inside' && settings.maskColour !== 'own' },
+  { kind: 'range', key: 'maskFill', label: 'Fill the shape', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => gpuFx.ok && settings.maskMode !== 'off' },
   { kind: 'range', key: 'maskSoft', label: 'Soft edge', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'sharp' : pct(v)), show: () => gpuFx.ok && settings.maskMode !== 'off' },
   { kind: 'buttons', buttons: [['Choose picture…', () => pickMaskImage()]], show: () => gpuFx.ok && settings.maskMode !== 'off' && settings.maskShape === 'image' },
 
