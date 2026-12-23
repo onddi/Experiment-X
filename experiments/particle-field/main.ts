@@ -27,6 +27,13 @@ import { GROOVE_CREDIT, closestGroove, dressFor, grooveById, grooveStyles, groov
 import type { SoundStudio, StudioMode, StudioTab } from './soundview.ts';
 import { parseAnim, formatAnim, animOffset, animPhase, thin, WAVES, EASES, CYCLES, cycleLabel, MOVES, MOVE_GROUPS, moveAnims, snapAnims, type MoveGroup, type AnimMap, type Anim, type Wave as AWave, type Ease } from './animate.ts';
 import { FieldRender, FIELD_STYLES, STEER_STYLES, SandLayer } from './fieldstyles.ts';
+import { FACE_TRIS, FACE_UV } from './facemesh.ts';
+import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts';
+import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
+import { renderFace, STYLE_IDS, STYLE_MOVING, STYLE_VIDEO, STYLE_FLOAT, type StyleInputs } from './facestyles.ts';
+import { buildGallery, headGallery, styleGallery, thumbStyle, type GallerySpec } from './gallery.ts';
+import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, HEAD_3D_SHOULDERS, type HeadPaint, type HeadPose } from './head3d.ts';
+import { avatarLoad, avatarRender, avatarRenderBody, avatarState, avatarError, avatarOnReady } from './avatar.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
 import { LinkRunner, linkNeeds, parseLinks, migrateLegacy, formatLinks, SOURCES, ACTIONS, LINK_EXAMPLES, sourceDef, actionDef, type Link, type Signal } from './links.ts';
 import { OB_LOOKS, OB_COLOURS, OB_PIECE_KINDS, GRAIN_SOUNDS, GRAIN_FROM, TICK_SOUNDS, TICK_PATTERNS, STEP_SOUNDS, SCAN_DIRS, STEP_RATES, CHIME_SOUNDS, PAD_SOUNDS, ENGINES, BASS_SOUNDS, pct, GFX_LENSES, GFX_BLURS, GFX_SURFACES, FLOW_TYPES, label, POINTER_MODES, CLICK_MODES, RENDERS, PAL_BGS, SPEC_LAYOUTS, COLOR_BY, BEAT_ACTIONS, TOP_BLENDS } from './options.ts';
@@ -1168,6 +1175,7 @@ interface Wave {
   soft: boolean;
   ring: boolean; // draw the outline
   audio?: boolean;
+  quiet?: boolean; // no thump in the particle sound
 }
 const waves: Wave[] = [];
 
@@ -1175,7 +1183,7 @@ function addWave(kind: WaveKind, x: number, y: number, o: Partial<Wave> = {}) {
   const wv: Wave = { kind, x, y, r: 0, life: 1, speed: 1, decay: 1, force: 1, width: kind === 'ripple' ? 50 : 40, dir: 1, angle: 0, soft: false, ring: true, ...o };
   if (kind === 'implode') wv.r = implodeStart();
   if (kind === 'sweep') wv.r = wv.dir > 0 ? 0 : wv.angle === 0 ? w : h;
-  if (sndOn && !wv.audio) sndThump = Math.max(sndThump, Math.min(1, 0.4 + wv.force * 0.6));
+  if (sndOn && !wv.audio && !wv.quiet) sndThump = Math.max(sndThump, Math.min(1, 0.4 + wv.force * 0.6));
   waves.push(wv);
 }
 
@@ -1268,6 +1276,8 @@ let obField: ObField | null = null;
 let obKey = '';
 // Bumped when a web font arrives, so the walls and their look are drawn again in it.
 let obFontGen = 0;
+// True while the obstacles are drawn into the distance grid, which only needs their shape.
+let obGridPass = false;
 
 function obCircleList(): { x: number; y: number }[] {
   return settings.obsCircles
@@ -1288,7 +1298,8 @@ const OB_SLOT_LOOK_KEYS = OB_SLOTS.flatMap((n) => (['Style', 'Colour', 'Alpha'] 
 function obSlot(n: ObSlot): ObPiece | null {
   const S = settings as unknown as Record<string, unknown>;
   const kind = S[obK(n, 'Kind')] as ObPiece['kind'] | 'none';
-  if (kind === 'none') return null;
+  // Extra pieces belong to Obstacles: off with it, even with your character on.
+  if (kind === 'none' || settings.obstacles === 'none') return null;
   return { kind, icon: String(S[obK(n, 'Icon')]), text: String(S[obK(n, 'Text')]), font: S[obK(n, 'Font')] as Settings['obsFont'], size: Number(S[obK(n, 'Size')]), angle: Number(S[obK(n, 'Angle')]), x: Number(S[obK(n, 'X')]), y: Number(S[obK(n, 'Y')]), spin: Number(S[obK(n, 'Spin')]), drift: Number(S[obK(n, 'Drift')]) };
 }
 const obSlotsOn = () => OB_SLOTS.filter((n) => obSlot(n));
@@ -1380,7 +1391,7 @@ function obIconTint(id: string, px: number, fill: CanvasRenderingContext2D['fill
 // only: just that obstacle (1 = the first, with its circles or silhouette).
 function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
   const S = settings;
-  if (S.obstacles === 'none') return;
+  if (S.obstacles === 'none' && !youOn()) return;
   for (const n of OB_SLOTS) {
     if (only && only !== n) continue;
     const p = obSlot(n);
@@ -1400,23 +1411,166 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
   } else if (S.obstacles === 'text' || S.obstacles === 'wall' || S.obstacles === 'ring' || S.obstacles === 'icon') {
     // One piece, placed (Position, or dragged on the field) and turned.
     onePiece(g, { kind: S.obstacles, icon: S.obsIcon, text: S.obsText, font: S.obsFont, size: S.obsSize, angle: S.obsAngle, x: S.obsX, y: S.obsY, spin: S.obsSpin, drift: S.obsDrift }, 0);
-  } else if (S.obstacles === 'body') {
+  }
+  // Echoes: earlier copies of you, fading, and solid in the flow too.
+  // Mirror twin: you, a beat ago, mirrored across the screen (solid too).
+  if (figFx() === 'twin' && !noEchoes && twinShot) {
+    g.save();
+    if (!obGridPass) g.globalAlpha *= 0.85;
+    g.translate(twinX, 0);
+    g.scale(-1, 1);
+    g.drawImage(twinShot, 0, 0, w, h);
+    g.restore();
+  }
+  if (figFx() === 'echoes' && !noEchoes)
+    echoes.forEach((e, k) => {
+      g.save();
+      if (!obGridPass) g.globalAlpha *= 0.1 + (0.45 * (k + 1)) / echoes.length;
+      g.drawImage(e.c, 0, 0, w, h);
+      g.restore();
+    });
+  if (youAs === 'body' || youAs === 'figure') {
     // Your silhouette from the camera, where the camera shows you on screen.
     const m = cam.body;
     if (!m || !cam.ready) return;
-    g.save();
-    g.translate(toSx(0), toSy(0));
-    g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
-    g.drawImage(bodyMask(String(g.fillStyle)), 0, 0);
-    g.restore();
+    if (youAs === 'figure') {
+      g.drawImage(figureImage(String(g.fillStyle)), 0, 0, w, h);
+      return;
+    }
+    if (!bodyFaceOn() || !headPts.length) {
+      const st = styledBody(String(g.fillStyle));
+      g.save();
+      if (!obGridPass) g.globalAlpha *= settings.obsYouBodyAlpha;
+      g.drawImage(st ?? youBodyMask(String(g.fillStyle)), 0, 0, w, h);
+      g.restore();
+      return;
+    }
+    g.drawImage(withFace(String(g.fillStyle), 'body'), 0, 0, w, h);
+  } else if (youAs === 'head' && (youLayer('face') || youLayer('head') || avatarOn())) {
+    // Your head (or its features) from face tracking, where the camera shows you on screen.
+    const av = avatarOn() ? avatarLayer() : null;
+    if (av) g.drawImage(av, 0, 0, w, h);
+    else if (settings.obsHeadParts === 'both') {
+      if (headPts.length) g.drawImage(withFace(String(g.fillStyle), 'head'), 0, 0, w, h);
+    } else if (obGridPass) {
+      const parts = settings.obsHeadParts;
+      headPts.forEach((p, k) => traceHead(g, p, parts, parts === 'head' ? headGrow() : settings.obsHead, headBlend[k], k));
+    } else if (headPts.length) g.drawImage(headLayer(String(g.fillStyle)), 0, 0, w, h);
   }
+  // Hands on their own (no body): palms and fingers from hand tracking, in the body's style.
+  if (youLayer('hands') && !youLayer('body') && cam.hands.length) g.drawImage(handsLayer(String(g.fillStyle)), 0, 0, w, h);
+}
+// The head as a picture, redrawn only when it moves or its look changes: a
+// painted mask is hundreds of warped triangles, too many to draw every frame.
+const headLayers = new Map<string, { key: string; c: HTMLCanvasElement }>();
+function headLayer(colour: string) {
+  const S = settings;
+  const key = [obGridPass, headFrame, S.obsHeadParts, S.obsFaceStyle, S.obsFaceSkin, S.obsHead, headLook(), headShape(), headTick3d(), styleTick(), w, h, S.obsFaceSkin === 'camera' || headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  let e = headLayers.get(colour);
+  if (!e) {
+    if (headLayers.size > 8) headLayers.clear();
+    headLayers.set(colour, (e = { key: '', c: document.createElement('canvas') }));
+  }
+  const c = e.c;
+  if (e.key === key) return c;
+  e.key = key;
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d')!;
+  g.fillStyle = colour;
+  const parts = S.obsHeadParts === 'both' ? 'features' : S.obsHeadParts;
+  headPts.forEach((p, k) => traceHead(g, p, parts, parts === 'head' ? headGrow() : S.obsHead, headBlend[k], k));
+  if (parts === 'head') {
+    paintHead(g);
+    drawHeadFront(g);
+  }
+  return c;
+}
+// Head style: what the head round the face is made of. Match takes the
+// face's own style when that's a surface; Plain (or a line style) is one colour.
+const HEAD_MATS = ['demon', 'angel', 'skull', 'gold', 'lion', 'eagle', 'bull', 'god', 'oni', 'ghibli', 'monk', 'light', 'dark'];
+function headLook(): string {
+  if (!youLayer('head')) return 'plain';
+  const h = settings.obsYouHead;
+  if (h !== 'match') return h;
+  const st = youFaceStyle();
+  return st === 'camera' || HEAD_MATS.includes(st) ? st : 'plain';
+}
+// Head shape: the head's outline, when You shows your head; else your face's.
+function headShape(): Settings['obsYouHeadShape'] {
+  const s = settings.obsYouHeadShape;
+  return youLayer('head') && HEAD_SHAPES.some(([k]) => k === s) ? s : 'face';
+}
+// A styled head is drawn a little larger than a plain one (the face keeps its
+// size), so there is a band of it round the face to see.
+function headGrow(): number {
+  return settings.obsHead + (headLook() === 'plain' || headShape() !== 'face' ? 0 : 0.25);
+}
+// Paints the head already drawn on g (one colour) in the head style, shaded
+// darker at its edges so it reads as round.
+function paintHead(g: CanvasRenderingContext2D) {
+  const kind = headLook();
+  if (kind === 'plain' || obGridPass || !headPts.length || head3dOn) return;
+  const c = g.canvas;
+  const p = headPts[0];
+  const S = Math.hypot(p[20] - p[304], p[21] - p[305]) || 200;
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  // The shape as it is, for the shaded rim.
+  const shape = document.createElement('canvas');
+  shape.width = c.width;
+  shape.height = c.height;
+  shape.getContext('2d')!.drawImage(c, 0, 0);
+  g.globalCompositeOperation = 'source-atop';
+  if (kind === 'camera') {
+    g.translate(toSx(0), toSy(0));
+    g.scale(camMap.sc * camMap.mir, camMap.sc);
+    g.drawImage(cam.video, 0, 0);
+    g.setTransform(1, 0, 0, 1, 0, 0);
+  } else {
+    const mat = bodyMaterial(kind as MaskKind);
+    const pat = g.createPattern(mat, 'repeat')!;
+    const sc = (S * 1.2) / mat.width;
+    pat.setTransform(new DOMMatrix().scale(sc, sc));
+    g.fillStyle = pat;
+    g.fillRect(0, 0, c.width, c.height);
+  }
+  const rim = document.createElement('canvas');
+  rim.width = c.width;
+  rim.height = c.height;
+  const rg = rim.getContext('2d')!;
+  rg.fillStyle = kind === 'light' ? '#ffc860' : kind === 'dark' ? '#9a40ff' : '#000';
+  rg.fillRect(0, 0, rim.width, rim.height);
+  rg.globalCompositeOperation = 'destination-out';
+  rg.drawImage(shape, 0, 0);
+  g.filter = `blur(${Math.max(3, S * 0.035).toFixed(0)}px)`;
+  g.globalAlpha = 0.45;
+  g.drawImage(rim, 0, 0);
+  g.restore();
 }
 
+// Opposite of the scene: the complement of the palette's average hue, bright
+// on a dark background and deep on a light one, so the character stands out.
+function contrastColour(light: boolean): string {
+  let sx = 0, sy = 0;
+  for (const [r, g, b] of shadeRgb) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d < 1) continue;
+    let hh = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    hh *= Math.PI / 3;
+    const wgt = d / 255;
+    sx += Math.cos(hh) * wgt;
+    sy += Math.sin(hh) * wgt;
+  }
+  // A grey scene: a warm gold reads against it.
+  const hue = Math.hypot(sx, sy) < 0.05 ? 45 : ((Math.atan2(sy, sx) * 180) / Math.PI + 180 + 360) % 360;
+  return `hsl(${hue.toFixed(0)} 85% ${light ? 35 : 65}%)`;
+}
 function obstacleField(): ObField | null {
   const S = settings;
-  if (S.obstacles === 'none') return null;
+  if (S.obstacles === 'none' && !youOn()) return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, S.obstacles === 'body' ? bodyFrame : 0, obFontGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, youLayer('hands') || youLayer('body') ? cam.handsAt : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -1427,7 +1581,9 @@ function obstacleField(): ObField | null {
   const g = c.getContext('2d', { willReadFrequently: true })!;
   g.scale(1 / OB_CELL, 1 / OB_CELL);
   g.fillStyle = '#fff';
+  obGridPass = true;
   traceObstacles(g);
+  obGridPass = false;
   const data = g.getImageData(0, 0, W, H).data;
   const N = W * H;
   const inside = new Uint8Array(N);
@@ -1506,7 +1662,7 @@ function toggleObstacle(x: number, y: number) {
 // scaled by the trail fade so it settles at the same look with any trail.
 function drawObstacles(fade: number, light: boolean) {
   drawThumb(fade, light);
-  if (settings.obstacles === 'none' || !settings.obsShow) return;
+  if ((settings.obstacles === 'none' && !youOn()) || !settings.obsShow) return;
   if (glOnly) glDirty2d = true;
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
@@ -1520,9 +1676,11 @@ function drawObstacles(fade: number, light: boolean) {
   const pulse = S.obsPulse > 0 ? 1 - S.obsPulse * 0.75 + S.obsPulse * Math.min(1.6, (reacting() ? audio.levels.level : 0.3 + 0.3 * Math.sin(performance.now() / 400)) * 2.2) : 1;
   // Each obstacle in its own look, colour and strength.
   const R = S as unknown as Record<string, unknown>;
-  const looks: [1 | ObSlot, Settings['obsStyle'], Settings['obsColour'], number][] = [[1, S.obsStyle, S.obsColour, S.obsAlpha]];
+  const looks: [1 | ObSlot, Settings['obsStyle'], Settings['obsColour'], number][] = [[1, lookOf(S.obsStyle), S.obsColour, S.obsAlpha]];
   for (const n of OB_SLOTS) if (obSlot(n)) looks.push([n, R[obK(n, 'Style')] as Settings['obsStyle'], R[obK(n, 'Colour')] as Settings['obsColour'], Number(R[obK(n, 'Alpha')])]);
   for (const [id, style, colour, alpha] of looks) {
+    // Revealed by flow and Dissolve: only the particles show you.
+    if (id === 1 && revealOn()) continue;
     ctx.globalAlpha = 1;
     if (style === 'faint' && colour === 'white') {
       ctx.fillStyle = light ? `rgb(0 0 0 / ${(0.07 * fade * pulse).toFixed(4)})` : `rgb(255 255 255 / ${(0.06 * fade * pulse).toFixed(4)})`;
@@ -1530,11 +1688,20 @@ function drawObstacles(fade: number, light: boolean) {
     } else {
       const sp = obSprite(light, id, style, colour);
       if (sp) {
-        ctx.globalAlpha = Math.min(1, (style === 'faint' ? 0.15 : 1) * alpha * Math.max(0.05, fade) * 1.6 * pulse);
+        // Obstacles build up through the trail (a little each frame); the
+        // character is drawn whole each frame, so it keeps its own strength.
+        const you = id === 1 && youOn();
+        ctx.globalAlpha = Math.min(1, (style === 'faint' ? 0.15 : 1) * alpha * (you ? 1 : Math.max(0.05, fade) * 1.6) * pulse);
         ctx.drawImage(sp, 0, 0, w, h);
       }
     }
   }
+  if (figFx() === 'contour') drawContours(light);
+  if (figFx() === 'shadow') drawLamp(light);
+  if (figFx() === 'gaze') drawBeam(light);
+  if (figFx() === 'burn') drawBurn(light);
+  if (figFx() === 'magnet') drawPoles(light);
+  drawFx2(light);
   ctx.restore();
 }
 // Styled obstacles (Look: solid, outline, glow; white, scene colours or dark),
@@ -1564,10 +1731,9 @@ function obTile(kind: 'stripes' | 'dots', g: CanvasRenderingContext2D): CanvasPa
   return g.createPattern(t, 'repeat');
 }
 function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], colour: Settings['obsColour']): HTMLCanvasElement | null {
-  const S = settings;
   const tint = OB_TINTS[colour];
-  const col = tint ?? (colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : (colour === 'dark') !== light ? '#000' : '#fff');
-  const key = [obKey, id, style, col, w, h, S.obstacles === 'body' ? bodyFrame : 0].join('|');
+  const col = tint ?? (colour === 'contrast' ? contrastColour(light) : colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : id === 1 && youOn() ? (colour === 'dark' ? '#000' : '#fff') : (colour === 'dark') !== light ? '#000' : '#fff');
+  const key = [obKey, id, style, col, w, h, id === 1 ? settings.obsYouTint : 0].join('|');
   const had = obSprites.get(id);
   if (had && had.key === key) return had.c;
   const keep = (c: HTMLCanvasElement) => (obSprites.set(id, { key, c }), c);
@@ -1577,7 +1743,7 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
     c.height = Math.max(1, Math.round(h));
     return c;
   };
-  const m = mk();
+  let m = mk();
   const mg = m.getContext('2d')!;
   if (colour === 'palette' && shades.length) {
     // The scene's whole palette, swept across the screen.
@@ -1586,7 +1752,37 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
     mg.fillStyle = gr;
   } else mg.fillStyle = col;
   traceObstacles(mg, id);
+  // You (camera) keeps a style's own colours; Tint pulls it toward the
+  // Colour (the scene's palette too), keeping its light and shade. A material
+  // (Monk, Gold, Your camera…) under a picked Colour is tinted by default.
+  const tintAs = tint ?? (colour === 'scene' || colour === 'contrast' ? col : null);
+  const amt = id === 1 && youOn() ? (settings.obsYouTint > 0 ? settings.obsYouTint : tintAs && !STYLE_IDS[settings.obsYouStyle] && !avatarOn() ? 0.7 : 0) : 0;
+  if (amt > 0) {
+    const t = mk();
+    const tg = t.getContext('2d')!;
+    tg.drawImage(m, 0, 0);
+    tg.globalCompositeOperation = 'source-in';
+    tg.fillStyle = tintAs ?? mg.fillStyle;
+    tg.fillRect(0, 0, t.width, t.height);
+    mg.save();
+    mg.globalCompositeOperation = 'color';
+    mg.globalAlpha = amt;
+    mg.drawImage(t, 0, 0);
+    mg.restore();
+  }
   if (style === 'solid' || style === 'faint') return keep(m);
+  // You (camera): the Look is for your outline, so it's built from your
+  // shape with the face filled in; the face itself goes back on top, crisp.
+  const pic = m;
+  const you = id === 1 && youOn() && headPts.length > 0 && !avatarOn();
+  const faceGrow = (youAs === 'head' ? settings.obsHead : 1) * 1.03;
+  if (you) {
+    m = mk();
+    const sg = m.getContext('2d')!;
+    sg.drawImage(pic, 0, 0);
+    sg.fillStyle = colour === 'palette' ? '#fff' : col;
+    headPts.forEach((p) => traceHead(sg, p, 'face', faceGrow));
+  }
   const out = mk();
   const g = out.getContext('2d')!;
   // The shape's edge: grown a little in every direction, the shape cut out.
@@ -1648,6 +1844,23 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
     g.filter = 'none';
     g.globalAlpha = 0.45;
     g.drawImage(m, 0, 0);
+  }
+  // You (camera): the Look is for your shape; your face (its Style) stays
+  // drawn crisp on top, so the two work together.
+  if (you) {
+    const fc = mk();
+    const fg = fc.getContext('2d')!;
+    fg.fillStyle = '#fff';
+    headPts.forEach((p) => traceHead(fg, p, 'face', faceGrow));
+    fg.globalCompositeOperation = 'source-in';
+    fg.drawImage(pic, 0, 0);
+    g.globalAlpha = 1;
+    g.filter = 'none';
+    g.shadowColor = 'transparent';
+    g.globalCompositeOperation = 'destination-out';
+    headPts.forEach((p) => traceHead(g, p, 'face', faceGrow));
+    g.globalCompositeOperation = 'source-over';
+    g.drawImage(fc, 0, 0);
   }
   return keep(out);
 }
@@ -2459,6 +2672,23 @@ function step(dt: number) {
   const handR2 = handR * handR;
   const handF = settings.camHandForce * 0.9;
   const ob = obstacleField();
+  // You, styled's effects: through you (Revealed by flow, Dissolve), or rings round you.
+  const fxNow = figFx();
+  const dsOn = fxNow === 'dissolve' || (fxNow === 'freeze' && (frozen || dsKick > 0));
+  const obPass = fxNow === 'reveal' || dsOn;
+  const ctOn = fxNow === 'contour';
+  const gvOn = fxNow === 'gravity';
+  const gvReach = Math.min(w, h) * 0.45;
+  const gvPull = 0.35 * (1 + (headBlend[0]?.jawOpen ?? 0) * 3);
+  const wkOn = fxNow === 'wake' && !!ob;
+  const shOn = fxNow === 'shadow' && !!rvShades;
+  const fxF = fxForces(fxNow);
+  if (wkOn) wakeUpdate(ob!, dt);
+  // Dissolve fills you to your deepest point, gathering particles from round you.
+  const dsDepth = dsOn && ob ? obDeepest(ob) * 0.95 : 0;
+  const dsReach = Math.min(w, h) * 0.3;
+  const ctReach = Math.min(w, h) * 0.35;
+  const ctPush = 0.35 * (reacting() ? 0.4 + audio.levels.level * 1.5 : 0.7);
   const fin = forceIn ? Math.min(1, (performance.now() - forceIn.start) / forceIn.dur) : 1;
   if (fin >= 1) forceIn = null;
   const finE = fin * fin * (3 - 2 * fin);
@@ -2531,7 +2761,9 @@ function step(dt: number) {
   const depthOn = settings.depth > 0;
   // The whole step runs on the GPU wherever it can (gpusim.ts). More waves,
   // wells or camera points than it has room for: the newest ones it holds.
-  simElig = gpuSimOn && gpuSim.ok();
+  // You's effects push, light and recolour particles one by one on the CPU
+  // (fxForces and the loop below): while one is on, the CPU steps them.
+  simElig = gpuSimOn && gpuSim.ok() && FX_GPU_OK.includes(fxNow);
   // Everything the GPU step needs to know this frame.
   const simF = (aux = false): SimForces => {
     const fg = fluidGl ? gpuSim.fluidGrid : null;
@@ -2769,13 +3001,42 @@ function step(dt: number) {
         }
       }
 
+      // Breathed out by Feature emitters: through you until clear of you.
+      const ghosted = i < ghost.length && ghost[i] > 0;
+      if (ghosted) ghost[i] -= dt;
+      if (i < hot.length && hot[i] > 0) hot[i] -= dt;
       if (ob) {
         const gx = (px[i] / OB_CELL) | 0;
         const gy = (py[i] / OB_CELL) | 0;
         if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
           const c = gy * ob.W + gx;
           const d = ob.sd[c];
-          if (hitOb) {
+          if (ghosted) {
+            if (d > 2) ghost[i] = 0;
+          } else if (obPass) {
+            const nx = ob.nx[c];
+            const ny = ob.ny[c];
+            if (dsOn && d < dsReach) {
+              if (dsKick > 0) {
+                // Blown apart: out of you, scattering.
+                if (d < 0) {
+                  vx[i] += (nx * dsKick + (Math.random() - 0.5) * dsKick * 1.6) * dt;
+                  vy[i] += (ny * dsKick + (Math.random() - 0.5) * dsKick * 1.6) * dt;
+                }
+              } else if (dsForm > 0) {
+                // Forming: drawn in, each to its own depth inside you, so you fill.
+                const pull = Math.max(-2.5, Math.min(2.5, (d + rnd[i] * dsDepth) * 0.04)) * dsForm;
+                vx[i] -= nx * pull * dt;
+                vy[i] -= ny * pull * dt;
+              }
+            }
+            // Inside you they slow, so they gather and show you.
+            if (d < 0 && !(dsOn && dsKick > 0)) {
+              const k = Math.pow(dsOn ? 1 - (frozen ? 0.4 : 0.2) * dsForm : 0.93, dt);
+              vx[i] *= k;
+              vy[i] *= k;
+            }
+          } else if (hitOb) {
             // Solid: bounce, slide or stick on the edge.
             if (d < 1.5) {
               const nx = ob.nx[c];
@@ -2805,6 +3066,53 @@ function step(dt: number) {
               px[i] += nx * out;
               py[i] += ny * out;
             }
+          }
+        }
+      }
+      if ((gvOn || wkOn) && ob) {
+        const gx = (px[i] / OB_CELL) | 0;
+        const gy = (py[i] / OB_CELL) | 0;
+        if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
+          const c = gy * ob.W + gx;
+          if (wkOn) {
+            // Wake trails: the current you left behind.
+            vx[i] += wkX[c] * 0.12 * dt;
+            vy[i] += wkY[c] * 0.12 * dt;
+          } else {
+            const d = ob.sd[c];
+            if (d > 0 && d < gvReach) {
+              // Gravity well: drawn in, and round, so they orbit and settle on you.
+              const f = 1 - d / gvReach;
+              const p = gvPull * f * f * dt;
+              const nx = ob.nx[c], ny = ob.ny[c];
+              vx[i] += (-nx - ny * 0.7) * p;
+              vy[i] += (-ny + nx * 0.7) * p;
+            }
+          }
+        }
+      }
+      if (shOn) {
+        // Shadow puppets: in your shadow, slow (and dark, in shadeIndex).
+        const gx = (px[i] / RV) | 0, gy = (py[i] / RV) | 0;
+        if (gx >= 0 && gy >= 0 && gx < rvW && gy < rvH && rvGrid[gy * rvW + gx] >= 0) {
+          const k = Math.pow(0.9, dt);
+          vx[i] *= k;
+          vy[i] *= k;
+        }
+      }
+      if (fxF) fxF(i, dt, ob);
+      if (ctOn && ob) {
+        // Contour field: each ring rippling out pushes the particles it passes.
+        const gx = (px[i] / OB_CELL) | 0;
+        const gy = (py[i] / OB_CELL) | 0;
+        if (gx >= 0 && gy >= 0 && gx < ob.W && gy < ob.H) {
+          const c = gy * ob.W + gx;
+          const d = ob.sd[c];
+          if (d > 0 && d < ctReach) {
+            const r = 0.5 + 0.5 * Math.cos((d / CT_GAP - ctPhase) * Math.PI * 2);
+            const p = r * r * r * r * (1 - d / ctReach) * ctPush * dt;
+            vx[i] += ob.nx[c] * p;
+            vy[i] += ob.ny[c] * p;
           }
         }
       }
@@ -3206,6 +3514,8 @@ function step(dt: number) {
       // so Launch speed carries them visibly before the field takes over.
       let dmp = damp;
       if (coast && age[i] < 62) dmp = 1 - (1 - damp) * (0.12 + 0.88 * Math.max(0, (age[i] - 32) / 30));
+      // Breathed out (Feature emitters): they coast too, for a moment.
+      if (i < hot.length && hot[i] > HOT - 45) dmp = 1 - (1 - damp) * 0.12;
       vx[i] = (vx[i] + ax * dt) * Math.pow(dmp, dt);
       vy[i] = (vy[i] + ay * dt) * Math.pow(dmp, dt);
       ox[i] = px[i];
@@ -4457,19 +4767,261 @@ const macro = { speed: 1, flow: 1, flowMin: 0, jitter: 1, jitterAdd: 0, friction
 let shapeT = 0;
 let linkNeed = linkNeeds([]);
 let linkFlash = 0;
-const faceTracked = () => (isCam() && faceMode()) || faceExtras() || linkNeed.face || lightFace();
-const handsTracked = () => handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
-const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose;
-const bodyObs = () => settings.obstacles === 'body';
+const faceTracked = () => (isCam() && faceMode()) || faceExtras() || headObs() || bodyFaceOn() || FACE_FX.includes(figFx()) || linkNeed.face || lightFace();
+const handsTracked = () => youLayer('body') || youLayer('hands') || ['magnet', 'grab', 'paint', 'clap', 'lightning'].includes(figFx()) || handsOn() || settings.gestOn || (isCam() && settings.camMode === 'hands') || linkNeed.hands || lightHand();
+// A styled whole body uses your skeleton for its form.
+const poseTracked = () => settings.poseOn || (isCam() && settings.camMode === 'pose') || linkNeed.pose || (youOn() && settings.obsYouShow === 'body' && youBodyStyle() !== 'plain') || (youLayer('body') && settings.obsYouBodyShape !== 'yours') || avatarOn() || HEAD_3D_SHOULDERS.includes(headShape());
+// You (camera): which of the three ways it's drawn (the silhouette, the
+// head, or the styled figure), worked out from Show and Style by youSync.
+let youAs: 'body' | 'head' | 'figure' | null = null;
+const bodyObs = () => youAs === 'body' || youAs === 'figure';
 // The FX light and mask can follow you too: the light from your hand or face, the mask your body's outline.
 const litOn = () => settings.partMaterial !== 'off' || settings.shadowAmt > 0;
 const lightHand = () => settings.lightFrom === 'hand' && litOn();
 const lightFace = () => settings.lightFrom === 'face' && litOn();
 const maskBody = () => settings.maskMode !== 'off' && settings.maskShape === 'body';
 const bodyCut = () => bodyObs() || maskBody();
-const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyCut() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose || lightHand() || lightFace());
+// You, styled: body and face in one look.
+const figureObs = () => youAs === 'figure';
+const headObs = () => youAs === 'head';
+// The silhouette with your face in it: the face open, its features as obstacles.
+const bodyFaceOn = () => bodyObs() && (settings.obsBodyFace || figureObs() || headShape() !== 'face');
+const FIGURE_FX: [Settings['obsFigureFx'], string][] = [['none', 'None'], ['reveal', 'Revealed by flow'], ['dissolve', 'Dissolve'], ['echoes', 'Echoes'], ['contour', 'Contour field'], ['emit', 'Feature emitters'], ['gravity', 'Gravity well'], ['wake', 'Wake trails'], ['shadow', 'Shadow puppets'], ['voice', 'Voice shaping'], ['gaze', 'Gaze beam'], ['bridge', 'Two people'], ['freeze', 'Freeze frame'], ['breath', 'Breathing'], ['magnet', 'Magnet hands'], ['ink', 'Ink trail'], ['twin', 'Mirror twin'], ['mood', 'Mood weather'], ['moons', 'Orbiting moons'], ['sand', 'Sand sculpture'], ['burn', 'Afterimage burn'], ['heart', 'Heartbeat'], ['portal', 'Portal'], ['swarm', 'Swarm follows gaze'], ['grab', 'Pinch to grab'], ['paint', 'Finger paint'], ['clap', 'Clap shockwave'], ['blink', 'Blink flash'], ['wink', 'Wink sparks'], ['kiss', 'Kiss bubbles'], ['tongue', 'Tongue lash'], ['lightning', 'Lightning hands'], ['quake', 'Jump quake'], ['rain', 'Rain on you'], ['slowmo', 'Slow motion'], ['beat', 'Beat dance'], ['whisper', 'Whisper vs shout']];
+// One line on the picked Effect, shown under it.
+const FX_ABOUT: Record<Settings['obsFigureFx'], string> = {
+  none: 'Particles just flow round you.',
+  reveal: 'You\u2019re invisible: the particles take your colours as they stream through you.',
+  dissolve: 'You\u2019re made of particles: move fast or open your mouth to blow apart, hold still to form again.',
+  echoes: 'Fading copies trail your moves, and the flow goes round them too.',
+  contour: 'Rings ripple out from your outline with the music, pushing the particles.',
+  emit: 'Your open mouth breathes particles out; a blink sheds sparks.',
+  gravity: 'You pull the particles in: they orbit you and settle on you, harder with your mouth open.',
+  wake: 'Where you move, the flow stays bent for a few seconds, like a hand through water.',
+  shadow: 'A lamp in the corner casts your shadow huge across the field; particles in it go dark and slow.',
+  voice: '\u201cOoo\u201d swirls the particles at your mouth, \u201caaa\u201d fans them out, a smile warms the colours.',
+  gaze: 'A beam goes where your head points and lights the particles it passes; blink to cut it.',
+  bridge: 'With two faces on camera, the particles stream between you, tighter the closer you are.',
+  freeze: 'Hold still for two seconds and the particles set into a picture of you; move to shatter it.',
+  breath: 'The field leans in as your shoulders rise and out as they fall.',
+  magnet: 'Your raised hands are poles: one pulls, one pushes; close a fist to flip it.',
+  ink: 'Particles that touch you take your colour and keep it as they drift off.',
+  twin: 'A mirrored copy of you, half a second behind, on the other side of the screen.',
+  mood: 'A smile brings warm, calm drift, a frown a cold storm, surprise a burst.',
+  moons: 'Bright clusters circle your head: faster as you move, wider as your mouth opens.',
+  sand: 'Particles fall and pile on your head and shoulders; shake to shed them.',
+  burn: 'Hold a pose and your outline burns into the field, fading over ten seconds.',
+  heart: 'The field pulses out from your chest, once a second or on the music\u2019s beat.',
+  portal: 'Open your mouth: it swallows the particles near it, and your eyes shoot them out.',
+  swarm: 'A flock chases where your head points; blink to scatter it.',
+  grab: 'Pinch to pick up the particles near your fingers; open your hand to throw them.',
+  paint: 'Your fingertips leave streams of particles that the flow carries off.',
+  clap: 'Bring your hands together and a shockwave blasts out from between them.',
+  blink: 'Blink both eyes and every particle flips its colour round the palette.',
+  wink: 'Wink and sparks burst out of that eye.',
+  kiss: 'Pucker your lips to blow bubbles; they float up and pop into particles.',
+  tongue: 'Stick out your tongue, or snap your mouth open, and a whip of particles cracks out.',
+  lightning: 'An arc crackles between your hands, brighter the closer they are, throwing particles off it.',
+  quake: 'Jump or duck fast and a quake rolls along the floor.',
+  rain: 'Everything rains down; on you it runs along your outline and drips off.',
+  slowmo: 'The faster you move, the slower the field round you gets.',
+  beat: 'On the music\u2019s beat (twice a second with none) you flash and the field kicks.',
+  whisper: 'Quiet sound makes the particles shimmer near you; loud sound blows them away. With no sound on, how wide your mouth opens.',
+};
+// Effects the GPU step can run as they are: they only change the obstacle or draw on top.
+const FX_GPU_OK: Settings['obsFigureFx'][] = ['none', 'echoes', 'twin', 'burn'];
+// You, styled's effect, when it's on.
+const figFx = (): Settings['obsFigureFx'] => (bodyObs() || headObs() ? settings.obsFigureFx : 'none');
+// Whether there's a you to play with: a cut-out, or a tracked face for the head.
+const fxHasYou = () => (headObs() ? headPts.length > 0 : !!cam.body);
+// Revealed by flow and Dissolve: you are drawn only by the particles.
+const revealOn = () => figFx() === 'reveal' || figFx() === 'dissolve' || (figFx() === 'freeze' && (frozen || dsKick > 0));
+const YOU_DRAWN = ['lines', 'mesh', 'dots', 'cartoon', 'anime', 'shonen'] as const;
+const YOU_STYLES: [Settings['obsYouStyle'], string][] = [['plain', 'Plain'], ['lines', 'Contour lines'], ['mesh', 'Mesh'], ['dots', 'Dots'], ['cartoon', 'Cartoon'], ['anime', 'Anime'], ['shonen', 'Action anime'], ['shaded', 'Shaded'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Greek god'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Lion'], ['eagle', 'Eagle'], ['bull', 'Bull'], ['oni', 'Oni'], ['ghibli', 'Storybook anime'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness'], ['thermal', 'Thermal'], ['kintsugi', 'Kintsugi'], ['glass', 'Stained glass'], ['engrave', 'Engraving'], ['wood', 'Woodcarving'], ['stitch', 'Embroidery'], ['mosaic', 'Mosaic'], ['holo', 'Hologram'], ['glitch', 'Glitch'], ['type', 'Type'], ['moire', 'Op-art'], ['circuit', 'Circuit'], ['mirror', 'Broken mirror'], ['biolum', 'Bioluminescent'], ['xray', 'X-ray'], ['ink', 'Ink in water'], ['brush', 'Brushstrokes'], ['tribal', 'Tribal mask'], ['venetian', 'Venetian mask'], ['noh', 'Noh mask'], ['plague', 'Plague doctor'], ['kabuki', 'Kabuki paint'], ['aztec', 'Aztec mosaic'], ['gasmask', 'Gas mask'], ['calavera', 'Day of the Dead'], ['doll', 'Porcelain doll'], ['wireskull', 'Wireframe skull'], ['domino', 'Lace domino'], ['masquerade', 'Feathered masquerade'], ['butterfly', 'Butterfly mask'], ['opera', 'Opera half mask'], ['shades', 'Shades'], ['monocle', 'Monocle and moustache'], ['goggles', 'Ski goggles'], ['bandana', 'Bandana'], ['jaw', 'Skull jaw'], ['chains', 'Face chains'], ['marble', 'Marble statue'], ['porcelain', 'Blue porcelain'], ['chrome', 'Liquid chrome'], ['wax', 'Melting wax'], ['lava', 'Lava rock'], ['clay', 'Clay'], ['sketch', 'Pencil sketch'], ['popart', 'Pop art'], ['watercolour', 'Watercolour'], ['cubist', 'Cubist'], ['pixel', 'Pixel art'], ['blueprint', 'Blueprint'], ['chalk', 'Chalk'], ['reptile', 'Reptile'], ['insect', 'Insect'], ['treespirit', 'Tree spirit'], ['android', 'Android'], ['galaxy', 'Galaxy'], ['luchador', 'Wrestling mask'], ['warpaint', 'War paint'], ['jewels', 'Face jewels'], ['mummy', 'Mummy']];
+const YOU_PART_STYLES: [string, string][] = [['same', 'Same as style'], ...YOU_STYLES];
+// The body can also be just its outline, so the face and head stand out.
+const YOU_BODY_STYLES: [string, string][] = [['same', 'Same as style'], ['outline', 'Outline'], ...YOU_STYLES];
+const faceFmt = (v: number) => (Math.abs(v) < 0.001 ? 'yours' : `${v > 0 ? '+' : '−'}${Math.round(Math.abs(v) * 100)}%`);
+const FACE_SHAPE_ON = () => youOn() && !avatarOn() && (youLayer('face') || youLayer('head'));
+const HEAD_SHAPES: [Settings['obsYouHeadShape'], string][] = [['face', 'Your face'], ['round', 'Bubble'], ['egg', 'Hatching egg'], ['block', 'Cube'], ['horns', 'Horns'], ['ears', 'Ears'], ['crown', 'Crown'], ['spikes', 'Spikes'], ['shatter', 'Shattered'], ['melt', 'Melting'], ['antlers', 'Antlers'], ['orbits', 'Orbits'], ['sliced', 'Sliced'], ['crystals', 'Crystals'], ['metal', 'Liquid metal'], ['thorns', 'Thorns'], ['lattice', 'Lattice'], ['halo', 'Halo'], ['laurel', 'Laurel wreath'], ['circlet', 'Circlet'], ['veil', 'Veil'], ['visor', 'Visor'], ['plumes', 'Feather plumes'], ['shards', 'Floating shards'], ['ribbon', 'Ribbon'], ['stars', 'Constellation'], ['petals', 'Petals'], ['smoke', 'Smoke ring'], ['atom', 'Atom'], ['helm', 'Horned helm'], ['flowers', 'Flower crown'], ['phones', 'Headphones'], ['thornhalo', 'Thorn halo'], ['jelly', 'Jellyfish'], ['cloud', 'Rain cloud'], ['saturn', 'Saturn rings'], ['cranes', 'Paper cranes'], ['gears', 'Clockwork'], ['candles', 'Candle crown'], ['fireflies', 'Fireflies'], ['word', 'Orbiting word'], ['perk', 'Perky ears'], ['sun', 'Sunburst'], ['antennae', 'Antennae'], ['hair', 'Long hair'], ['mohawk', 'Mohawk'], ['braids', 'Topknot and braids'], ['beard', 'Beard'], ['collar', 'High collar'], ['scarf', 'Scarf'], ['ruff', 'Ruff'], ['pauldrons', 'Pauldrons'], ['mantle', 'Mantle'], ['wings', 'Small wings'], ['hood', 'Hood'], ['wizard', 'Wizard hat'], ['tophat', 'Top hat'], ['turban', 'Turban'], ['beanie', 'Beanie'], ['catears', 'Cat ears'], ['tv', 'TV head'], ['lantern', 'Lantern'], ['fishbowl', 'Fishbowl'], ['snowglobe', 'Snow globe'], ['pumpkin', 'Pumpkin'], ['disco', 'Disco ball'], ['lowpoly', 'Low poly'], ['voxel', 'Voxels'], ['paper', 'Folded paper'], ['balloon', 'Balloon twist'], ['knit', 'Knitted'], ['mushroom', 'Mushroom cap'], ['coral', 'Coral'], ['ivy', 'Ivy'], ['nest', "Bird's nest"], ['bonsai', 'Bonsai'], ['tentacles', 'Tentacles'], ['unicorn', 'Unicorn horn'], ['frills', 'Dragon frills'], ['crest', 'Feather crest'], ['flame', 'Flame crown'], ['waterhalo', 'Water halo'], ['storm', 'Storm cloud'], ['icespikes', 'Ice spikes'], ['eclipse', 'Eclipse'], ['blackhole', 'Black hole'], ['planets', 'Planets'], ['brain', 'Glowing brain'], ['cage', 'Wire cage']];
+const HEAD_STYLES: [Settings['obsYouHead'], string][] = [['plain', 'Plain'], ['match', 'Same as style'], ['camera', 'Your camera'], ['angel', 'Angel'], ['demon', 'Demon'], ['god', 'Marble'], ['gold', 'Gold'], ['skull', 'Bone'], ['lion', 'Fur'], ['eagle', 'Feathers'], ['bull', 'Hide'], ['oni', 'Oni'], ['ghibli', 'Storybook'], ['monk', 'Monk'], ['light', 'Glowing light'], ['dark', 'Glowing darkness']];
+// Avatars: CC0 characters from the 100Avatars set (opensourceavatars.com),
+// fetched when first picked; or your own VRM or GLB.
+const AVATARS: [string, string, string][] = [['olivia', 'Olivia', 'https://arweave.net/MgsNlTetzAoVEC6E-lswj65vp7StkOZXXd5OjjqzYZI'], ['robert', 'Robert', 'https://arweave.net/gwG7w4bY-A5c3R6A6GOz3xBCgbPvkFQmqPIDtvnNsYI'], ['devil', 'Devil', 'https://arweave.net/gfVzs1oH_aPaHVxpQK86HT_rqzyrFPOUKUrDJ30yprs'], ['skull', 'Skull', 'https://arweave.net/oiwKG3vW0dVdUNWaidyQS8ZOxN3V_Qrz8__FW-SBwLc']];
+const AVATAR_OPTS: [string, string][] = [...AVATARS.map(([k, l]) => [k, l] as [string, string]), ['file', 'Your own model']];
+let avatarFile: { name: string; buf: ArrayBuffer } | null = null;
+const avatarOn = () => youOn() && settings.obsYouKind === 'avatar';
+// You's layers: body, head and face, any of them on; each can take its own style.
+const YOU_LAYERS: [string, string][] = [['body', 'Body'], ['head', 'Head'], ['face', 'Face'], ['hands', 'Hands']];
+const YOU_KINDS: [Settings['obsYouKind'], string][] = [['you', 'You'], ['avatar', 'Avatar']];
+function youLayerSet(): Set<string> {
+  const L = new Set(settings.obsYouLayers.split(',').filter((k) => k === 'body' || k === 'head' || k === 'face' || k === 'hands'));
+  if (!L.size) L.add('body');
+  return L;
+}
+const youLayer = (k: 'body' | 'head' | 'face' | 'hands') => youOn() && !avatarOn() && youLayerSet().has(k);
+const youFaceStyle = (): string => (settings.obsYouFaceStyle !== 'same' && settings.obsYouFaceStyle ? settings.obsYouFaceStyle : settings.obsYouStyle);
+const youBodyStyle = (): string => (settings.obsYouBodyStyle !== 'same' && settings.obsYouBodyStyle ? settings.obsYouBodyStyle : settings.obsYouStyle);
+// More than one layer on: each can be styled on its own.
+const youMixing = () => youOn() && !avatarOn() && youLayerSet().size > 1;
+// With a style (or an avatar) you already have a surface: Look only treats your
+// edge then. The fill looks (Glass, Stripes, Dots) are for Plain.
+const LOOK_EDGES = ['faint', 'solid', 'outline', 'glow', 'neon', 'shadow'];
+const OB1_LOOKS: [string, string][] = [...OB_LOOKS];
+const youStyled = () => youOn() && (youFaceStyle() !== 'plain' || youBodyStyle() !== 'plain' || avatarOn());
+const lookOf = (style: Settings['obsStyle']): Settings['obsStyle'] => (youStyled() && !LOOK_EDGES.includes(style) ? 'solid' : style);
+function lookSync() {
+  const want = youStyled() ? OB_LOOKS.filter(([k]) => LOOK_EDGES.includes(k)) : OB_LOOKS;
+  if (OB1_LOOKS.length !== want.length) OB1_LOOKS.splice(0, OB1_LOOKS.length, ...want);
+  settings.obsStyle = lookOf(settings.obsStyle);
+}
+function avatarWant() {
+  if (!avatarOn()) return;
+  const k = settings.obsYouAvatar;
+  if (k === 'file') {
+    if (avatarFile) avatarLoad(`file:${avatarFile.name}:${avatarFile.buf.byteLength}`, async () => avatarFile!.buf);
+    return;
+  }
+  const a = AVATARS.find(([id]) => id === k) ?? AVATARS[0];
+  avatarLoad(a[0], async () => {
+    const r = await fetch(a[2]);
+    if (!r.ok) throw new Error(`download failed (${r.status})`);
+    return r.arrayBuffer();
+  });
+}
+avatarOnReady(() => {
+  headFrame++;
+  if (avatarState() === 'error') showToast(/^The app was updated/.test(avatarError()) ? avatarError() : `Couldn’t load that avatar: ${avatarError()}. VRM and GLB files work.`);
+});
+const avatarInput = document.createElement('input');
+avatarInput.type = 'file';
+avatarInput.accept = '.vrm,.glb';
+avatarInput.addEventListener('change', async () => {
+  const f = avatarInput.files?.[0];
+  avatarInput.value = '';
+  if (!f) return;
+  avatarFile = { name: f.name, buf: await f.arrayBuffer() };
+  if (settings.obsYouAvatar !== 'file') {
+    settings.obsYouAvatar = 'file';
+    changed(new Set(['obsYouAvatar']));
+  }
+  avatarWant();
+  refresh();
+});
+// The avatar, one per tracked face, as a picture over the whole screen.
+const avatarCache = { key: '', c: document.createElement('canvas'), one: document.createElement('canvas'), any: false };
+function avatarLayer(): HTMLCanvasElement | null {
+  avatarWant();
+  if (avatarState() !== 'ready') return null;
+  const key = [headFrame, Math.floor(performance.now() / 33), w, h].join('|');
+  const A = avatarCache;
+  if (A.key === key) return A.any ? A.c : null;
+  A.key = key;
+  A.c.width = Math.max(1, Math.round(w));
+  A.c.height = Math.max(1, Math.round(h));
+  const g = A.c.getContext('2d')!;
+  A.any = false;
+  // Your whole body when the pose is tracked and the avatar has arms to pose;
+  // else a head and shoulders on each face.
+  const P = cam.poses[0];
+  if (P && P.x.length >= 29) {
+    const body = Array.from(P.x, (x, i) => [toSx(x), toSy(P.y[i]), P.v[i]]);
+    const pose = headPts.length ? facePose(0, headPts[0], settings.obsHead) : null;
+    if (avatarRenderBody(A.one, body, pose ?? null, headBlend[0] ?? {}, camMap.mir < 0, A.c.width, A.c.height)) {
+      g.drawImage(A.one, 0, 0, A.c.width, A.c.height);
+      A.any = true;
+      return A.c;
+    }
+  }
+  headPts.forEach((p, k) => {
+    const pose = facePose(k, p, settings.obsHead);
+    if (!pose) return;
+    const at = avatarRender(A.one, pose, headBlend[k] ?? {}, camMap.mir < 0);
+    if (!at) return;
+    g.drawImage(A.one, at.x, at.y, at.s, at.s);
+    A.any = true;
+  });
+  return A.any ? A.c : null;
+}
+// Your character: its own switch, on alongside any obstacles.
+const youOn = () => settings.character;
+// Effects that need your face tracked, whatever Show is.
+const FACE_FX: Settings['obsFigureFx'][] = ['emit', 'voice', 'gaze', 'bridge', 'dissolve', 'freeze', 'mood', 'moons', 'portal', 'swarm', 'heart', 'sand', 'blink', 'wink', 'kiss', 'tongue', 'quake', 'whisper'];
+// "you, head, demon": what Show and Style are, for the section's line.
+const youSummary = (cap = false) => {
+  const st = settings.obsYouStyle === 'plain' ? '' : `, ${label(YOU_STYLES, settings.obsYouStyle).toLowerCase()}`;
+  const what = avatarOn() ? 'avatar' : [...youLayerSet()].join(' + ');
+  return `${cap ? 'You' : 'you'}: ${what}${st}`;
+};
+// Older scenes had three kinds (Your silhouette, Your head, You, styled):
+// each becomes You with the Show and Style that look the same.
+function youStyleOfFace(): Settings['obsYouStyle'] {
+  const S = settings;
+  if (S.obsFaceStyle === 'skin') return S.obsFaceSkin === 'flat' ? 'plain' : S.obsFaceSkin;
+  if (S.obsFaceStyle === 'drawn') return 'plain';
+  return S.obsFaceStyle;
+}
+function youMigrate(): boolean {
+  const S = settings;
+  const o = S.obstacles;
+  if (o === 'you') {
+    // Before Character had its own switch, it was an obstacle kind.
+    Object.assign(S, { character: true, obstacles: 'none' });
+    return true;
+  }
+  if (o !== 'body' && o !== 'head' && o !== 'figure') return false;
+  if (o === 'figure') Object.assign(S, { obsYouShow: 'body', obsYouStyle: S.obsFigure, obsYouOpen: false, obsYouLayers: '' });
+  else if (o === 'body') Object.assign(S, { obsYouShow: 'body', obsYouStyle: S.obsBodyFace ? youStyleOfFace() : 'plain', obsYouOpen: S.obsBodyFace, obsYouLayers: '' });
+  else Object.assign(S, { obsYouShow: S.obsHeadParts === 'features' ? 'face' : 'head', obsYouStyle: S.obsHeadParts === 'head' ? 'plain' : youStyleOfFace(), obsYouOpen: S.obsHeadParts !== 'head', obsYouLayers: '' });
+  Object.assign(S, { character: true, obstacles: 'none' });
+  return true;
+}
+// Show and Style, read into the settings the drawing uses.
+let youSig = '';
+function youSync() {
+  const S = settings;
+  const migrated = youMigrate();
+  const sig = [S.character, S.obsYouShow, S.obsYouKind, S.obsYouLayers, S.obsYouStyle, S.obsYouFaceStyle, S.obsYouBodyStyle, S.obsYouOpen, S.obsYouHead, S.obsYouHeadShape].join('|');
+  if (sig === youSig && !migrated) return;
+  if (!youOn()) {
+    youAs = null;
+  } else {
+    // Older scenes: the layers from Show (and an open face).
+    if (!S.obsYouLayers) {
+      const face = S.obsYouStyle !== 'plain' || S.obsYouOpen;
+      S.obsYouKind = S.obsYouShow === 'avatar' ? 'avatar' : 'you';
+      S.obsYouLayers = S.obsYouShow === 'body' || S.obsYouShow === 'avatar' ? (face ? 'body,face' : 'body') : S.obsYouShow === 'head' ? (face ? 'head,face' : 'head') : 'face';
+    }
+    const L = youLayerSet();
+    // Show, as the rest of the code reads it: the biggest layer on.
+    S.obsYouShow = S.obsYouKind === 'avatar' ? 'avatar' : L.has('body') ? 'body' : L.has('head') ? 'head' : 'face';
+    S.obsYouOpen = L.has('face');
+    const fs = youFaceStyle(), bs = youBodyStyle();
+    const fPlain = fs === 'plain', fDrawn = (YOU_DRAWN as readonly string[]).includes(fs);
+    // Plain draws the open face's features in one colour; the line styles draw it; the rest cover it.
+    S.obsFaceStyle = fPlain ? 'drawn' : fDrawn ? (fs as Settings['obsFaceStyle']) : 'skin';
+    if (!fPlain && !fDrawn) S.obsFaceSkin = fs as Settings['obsFaceSkin'];
+    if (S.obsYouShow === 'body') {
+      // A mask or Your camera covers all of you (the styled figure); otherwise the silhouette.
+      const covered = bs !== 'plain' && bs !== 'outline' && !(YOU_DRAWN as readonly string[]).includes(bs) && bs !== 'shaded';
+      youAs = covered ? 'figure' : 'body';
+      if (covered) S.obsFigure = bs as Settings['obsFigure'];
+      S.obsBodyFace = L.has('face');
+    } else {
+      youAs = 'head';
+      S.obsHeadParts = S.obsYouShow === 'face' ? 'features' : L.has('face') ? 'both' : 'head';
+    }
+  }
+  youSig = [S.character, S.obsYouShow, S.obsYouKind, S.obsYouLayers, S.obsYouStyle, S.obsYouFaceStyle, S.obsYouBodyStyle, S.obsYouOpen, S.obsYouHead, S.obsYouHeadShape].join('|');
+  lookSync();
+  headFrame++;
+  if (migrated) {
+    save();
+    refresh();
+  }
+}
+const camWanted = () => !bypass.has('camera') && (isCam() || handsOn() || settings.gestOn || settings.poseOn || bodyCut() || headObs() || faceExtras() || linkNeed.face || linkNeed.hands || linkNeed.pose || lightHand() || lightFace());
 // Which keys can turn the camera or a tracker on or off.
-const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
+const CAM_KEYS: (keyof Settings)[] = ['shape', 'camMode', 'camHands', 'gestOn', 'poseOn', 'obstacles', 'character', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouBodyStyle', 'obsYouStyle', 'obsYouOpen', 'obsFigureFx', 'maskFx', 'gaze', 'voice', 'links', 'lightFrom', 'partMaterial', 'shadowAmt', 'maskMode', 'maskShape'];
 
 function grabCamera() {
   if (!cam.ready) return;
@@ -5521,6 +6073,3375 @@ function bodyMask(colour: string) {
   return e.c;
 }
 
+// The body you're drawn with, on screen: your own silhouette, or a shape built
+// from body tracking's bones (slim, broad, a cloak, a ghost's wisp, blocks), so
+// characters don't all share your outline. Under a head or face, your real head
+// (hair, headphones, a hood) is cut off at the chin.
+const BODY_SHAPES: [Settings['obsYouBodyShape'], string][] = [['yours', 'Yours'], ['slim', 'Slim'], ['broad', 'Broad'], ['cloak', 'Cloak'], ['ghost', 'Ghost'], ['blocky', 'Blocky'], ['stick', 'Stick figure'], ['robe', 'Robe'], ['armour', 'Armoured'], ['serpent', 'Serpent'], ['puppet', 'Wooden puppet'], ['balloon', 'Balloon'], ['tentacle', 'Tentacles'], ['crystal', 'Crystal'], ['skeleton', 'Skeleton']];
+const youBodyCache = new Map<string, { key: string; c: HTMLCanvasElement }>();
+function youBodyMask(colour: string): HTMLCanvasElement {
+  const shape = youOn() && !avatarOn() ? settings.obsYouBodyShape : 'yours';
+  const cut = !obGridPass && (youLayer('head') || youLayer('face'));
+  const key = [bodyFrame, headFrame, cam.poseAt, cam.handsAt, shape, cut, w, h, settings.obsYouHeadKeep, settings.obsYouCutAt, settings.obsYouCutSoft].join('|');
+  let e = youBodyCache.get(colour);
+  if (!e) {
+    if (youBodyCache.size > 8) youBodyCache.clear();
+    youBodyCache.set(colour, (e = { key: '', c: document.createElement('canvas') }));
+  }
+  if (e.key === key) return e.c;
+  e.key = key;
+  const c = e.c;
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d')!;
+  const bones = shape === 'yours' ? undefined : bodyBones();
+  g.fillStyle = g.strokeStyle = colour;
+  if (!bones) {
+    const m = cam.body;
+    if (m) {
+      g.save();
+      g.translate(toSx(0), toSy(0));
+      g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+      g.drawImage(bodyMask(colour), 0, 0);
+      g.restore();
+    }
+  } else {
+    // bones: [0] torso, [1] shoulders' line, then hips, neck and limbs.
+    const [t, sh] = bones;
+    const SW = Math.hypot(sh[2] - sh[0], sh[3] - sh[1]);
+    const line = (b: number[], k: number, cap: CanvasLineCap = 'round') => {
+      g.lineCap = cap;
+      g.lineWidth = Math.max(1, b[4] * 2 * k);
+      g.beginPath();
+      g.moveTo(b[0], b[1]);
+      g.lineTo(b[2], b[3]);
+      g.stroke();
+    };
+    // Down the body, from the shoulders' middle.
+    const mx = (sh[0] + sh[2]) / 2, my = (sh[1] + sh[3]) / 2;
+    let dx = t[2] - mx, dy = t[3] - my;
+    const dl = Math.hypot(dx, dy) || 1;
+    dx /= dl;
+    dy /= dl;
+    const rx = -dy, ry = dx;
+    // Limb points straight from body tracking, for the shapes that need to know which limb is which.
+    const PP = cam.poses[0];
+    const okp = (i: number) => !!PP && PP.v[i] > 0.4;
+    const pp = (i: number): [number, number] => [toSx(PP!.x[i]), toSy(PP!.y[i])];
+    const LIMBS: [number, number, number][] = [[11, 13, 15], [12, 14, 16], [23, 25, 27], [24, 26, 28]];
+    const t0 = performance.now() / 600;
+    if (shape === 'slim') bones.forEach((b, i) => line(b, i === 0 ? 0.62 : 0.6));
+    else if (shape === 'stick') {
+      // A stick figure: thin lines and round joints.
+      g.lineCap = g.lineJoin = 'round';
+      g.lineWidth = Math.max(2, SW * 0.06);
+      g.beginPath();
+      g.moveTo(sh[0], sh[1]);
+      g.lineTo(sh[2], sh[3]);
+      g.moveTo(mx, my);
+      g.lineTo(t[2], t[3]);
+      for (const L of LIMBS) {
+        const [a0, b0, c0] = L;
+        if (!okp(a0)) continue;
+        g.moveTo(...pp(a0));
+        if (okp(b0)) g.lineTo(...pp(b0));
+        if (okp(b0) && okp(c0)) g.lineTo(...pp(c0));
+      }
+      g.stroke();
+      line([mx, my, mx - dx * SW * 0.35, my - dy * SW * 0.35, SW * 0.03], 1);
+    } else if (shape === 'robe') {
+      // A monk's robe: falling to the floor, with wide bell sleeves.
+      const far = Math.max(w, h) * 1.5, half = SW * 0.55;
+      g.beginPath();
+      g.moveTo(mx + rx * half, my + ry * half);
+      g.lineTo(mx + rx * (half + far * 0.22) + dx * far, my + ry * (half + far * 0.22) + dy * far);
+      g.lineTo(mx - rx * (half + far * 0.22) + dx * far, my - ry * (half + far * 0.22) + dy * far);
+      g.lineTo(mx - rx * half, my - ry * half);
+      g.closePath();
+      g.fill();
+      line(sh, 1.5);
+      for (const [a0, b0, c0] of LIMBS.slice(0, 2)) {
+        if (!okp(a0) || !okp(b0)) continue;
+        const [ax, ay] = pp(a0), [bx, by] = pp(b0);
+        line([ax, ay, bx, by, SW * 0.17], 1);
+        if (!okp(c0)) continue;
+        const [cx2, cy2] = pp(c0);
+        let ux = cx2 - bx, uy = cy2 - by;
+        const ul = Math.hypot(ux, uy) || 1;
+        ux /= ul;
+        uy /= ul;
+        // The sleeve: a bell widening to the wrist.
+        g.beginPath();
+        g.moveTo(bx - uy * SW * 0.16, by + ux * SW * 0.16);
+        g.lineTo(cx2 - uy * SW * 0.32, cy2 + ux * SW * 0.32);
+        g.lineTo(cx2 + uy * SW * 0.32, cy2 - ux * SW * 0.32);
+        g.lineTo(bx + uy * SW * 0.16, by - ux * SW * 0.16);
+        g.closePath();
+        g.fill();
+      }
+    } else if (shape === 'armour') {
+      // Armoured: broad, with big round pauldrons on the shoulders.
+      bones.forEach((b, i) => line(b, i === 0 ? 1.4 : i === 1 ? 1.9 : 1.45));
+      for (const k of [0, 2]) {
+        g.beginPath();
+        g.ellipse(sh[k], sh[k + 1], SW * 0.33, SW * 0.26, Math.atan2(ry, rx), 0, Math.PI * 2);
+        g.fill();
+      }
+    } else if (shape === 'serpent') {
+      // A serpent: arms, and a thick body winding down into a long tail.
+      bones.forEach((b, i) => i !== 0 && i !== 2 && line(b, 0.9));
+      const L = SW * 3.2, n = 28;
+      let first = true;
+      const side = (sd: number) => {
+        for (let k = 0; k <= n; k++) {
+          const f = sd > 0 ? k / n : 1 - k / n;
+          const sway = Math.sin(t0 * 1.3 + f * 7) * SW * 0.45 * f;
+          const wd = SW * 0.42 * (1 - f * 0.85);
+          const x = mx + rx * (sway + sd * wd) + dx * L * f, y = my + ry * (sway + sd * wd) + dy * L * f;
+          if (first) g.moveTo(x, y);
+          else g.lineTo(x, y);
+          first = false;
+        }
+      };
+      g.beginPath();
+      side(1);
+      side(-1);
+      g.closePath();
+      g.fill();
+    } else if (shape === 'puppet') {
+      // A wooden puppet: every segment its own piece, a gap and a pin at each joint.
+      bones.forEach((b, i) => {
+        const k = 0.16, x1 = b[0] + (b[2] - b[0]) * k, y1 = b[1] + (b[3] - b[1]) * k, x2 = b[2] - (b[2] - b[0]) * k, y2 = b[3] - (b[3] - b[1]) * k;
+        line([x1, y1, x2, y2, b[4]], i === 0 ? 0.95 : 0.85, 'butt');
+      });
+      for (const L of LIMBS) for (const i of L) if (okp(i)) {
+        const [x, y] = pp(i);
+        g.beginPath();
+        g.arc(x, y, SW * 0.045, 0, Math.PI * 2);
+        g.fill();
+      }
+    } else if (shape === 'balloon') {
+      // A balloon animal: everything inflated and round.
+      bones.forEach((b, i) => line(b, i === 0 ? 1.1 : i === 1 ? 1.3 : 1.6));
+      g.beginPath();
+      g.ellipse(mx + dx * SW * 0.55, my + dy * SW * 0.55, SW * 0.68, SW * 0.62, Math.atan2(dy, dx) - Math.PI / 2, 0, Math.PI * 2);
+      g.fill();
+    } else if (shape === 'tentacle') {
+      // Tentacles: the arms (and legs) are long tapering tendrils that wave.
+      line(t, 1);
+      line(sh, 1);
+      LIMBS.forEach(([a0, b0, c0], li) => {
+        if (!okp(a0) || !okp(b0)) return;
+        const [ax, ay] = pp(a0), [bx, by] = pp(b0);
+        const [ex, ey] = okp(c0) ? pp(c0) : [bx + (bx - ax), by + (by - ay)];
+        const vx = ex - ax, vy = ey - ay, len = Math.hypot(vx, vy) * 1.35 || 1;
+        const ux = vx / (len / 1.35), uy = vy / (len / 1.35), nx = -uy, ny = ux;
+        const n = 24;
+        g.beginPath();
+        for (const sd of [1, -1]) for (let k = 0; k <= n; k++) {
+          const f = sd > 0 ? k / n : 1 - k / n;
+          const wave = Math.sin(t0 * 2 + f * 9 + li) * SW * 0.18 * f;
+          const wd = SW * 0.15 * (1 - f * 0.9) * sd;
+          const x = ax + ux * len * f + nx * (wave + wd), y = ay + uy * len * f + ny * (wave + wd);
+          sd > 0 && k === 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+        }
+        g.closePath();
+        g.fill();
+      });
+    } else if (shape === 'crystal') {
+      // Crystal: each segment a cut shard, pointed at both ends.
+      bones.forEach((b, i) => {
+        const r = b[4] * (i === 0 ? 1.1 : 1.25), vx = b[2] - b[0], vy = b[3] - b[1], l = Math.hypot(vx, vy) || 1;
+        const nx = (-vy / l) * r, ny = (vx / l) * r;
+        const ex = (vx / l) * r * 0.6, ey = (vy / l) * r * 0.6;
+        g.beginPath();
+        g.moveTo(b[0] - ex, b[1] - ey);
+        g.lineTo(b[0] + vx * 0.3 + nx, b[1] + vy * 0.3 + ny);
+        g.lineTo(b[0] + vx * 0.75 + nx * 0.8, b[1] + vy * 0.75 + ny * 0.8);
+        g.lineTo(b[2] + ex, b[3] + ey);
+        g.lineTo(b[0] + vx * 0.7 - nx, b[1] + vy * 0.7 - ny);
+        g.lineTo(b[0] + vx * 0.25 - nx * 0.85, b[1] + vy * 0.25 - ny * 0.85);
+        g.closePath();
+        g.fill();
+      });
+    } else if (shape === 'skeleton') {
+      // Bones: thin limbs and a ribcage.
+      bones.forEach((b, i) => i !== 0 && line(b, i === 1 ? 0.35 : 0.4));
+      line([mx, my, t[2], t[3], SW * 0.05], 1);
+      g.lineCap = 'round';
+      g.lineWidth = Math.max(2, SW * 0.05);
+      for (let k = 1; k <= 5; k++) {
+        const f = k / 7, cx2 = mx + dx * dl * f * 0.9, cy2 = my + dy * dl * f * 0.9, half = SW * (0.42 - k * 0.03);
+        g.beginPath();
+        g.moveTo(cx2 + rx * half + dx * SW * 0.06, cy2 + ry * half + dy * SW * 0.06);
+        g.quadraticCurveTo(cx2 - dx * SW * 0.05, cy2 - dy * SW * 0.05, cx2 - rx * half + dx * SW * 0.06, cy2 - ry * half + dy * SW * 0.06);
+        g.stroke();
+      }
+      const hx = t[2], hy = t[3];
+      g.beginPath();
+      g.ellipse(hx, hy, SW * 0.4, SW * 0.16, Math.atan2(ry, rx), 0, Math.PI * 2);
+      g.fill();
+    }
+    else if (shape === 'broad') bones.forEach((b, i) => line(b, i === 0 ? 1.55 : i === 1 ? 2.2 : 1.7));
+    else if (shape === 'blocky') bones.forEach((b, i) => line(b, i === 0 ? 1.15 : 1.1, 'square'));
+    else if (shape === 'cloak') {
+      // A cloak: falls from the shoulders, flaring wider and wider off the
+      // screen, with a tall pointed collar standing up behind the neck. No arms.
+      const far = Math.max(w, h) * 1.5, half = SW * 0.62;
+      g.beginPath();
+      g.moveTo(mx + rx * half - dx * SW * 0.08, my + ry * half - dy * SW * 0.08);
+      g.lineTo(mx + rx * (half + far * 0.55) + dx * far, my + ry * (half + far * 0.55) + dy * far);
+      g.lineTo(mx - rx * (half + far * 0.55) + dx * far, my - ry * (half + far * 0.55) + dy * far);
+      g.lineTo(mx - rx * half - dx * SW * 0.08, my - ry * half - dy * SW * 0.08);
+      g.closePath();
+      g.fill();
+      // The collar: two points rising beside the jaw.
+      for (const sd of [1, -1]) {
+        g.beginPath();
+        g.moveTo(mx + rx * sd * SW * 0.12, my + ry * sd * SW * 0.12);
+        g.lineTo(mx + rx * sd * SW * 0.55 - dx * SW * 0.05, my + ry * sd * SW * 0.55 - dy * SW * 0.05);
+        g.lineTo(mx + rx * sd * SW * 0.42 - dx * SW * 0.62, my + ry * sd * SW * 0.42 - dy * SW * 0.62);
+        g.closePath();
+        g.fill();
+      }
+    } else if (shape === 'ghost') {
+      // A ghost: a rounded hump over the shoulders, narrowing quickly to a
+      // long wavering tail that ends on screen. No arms.
+      const wob = performance.now() / 500, half = SW * 0.5, L = SW * 2.2;
+      const pts: [number, number][] = [];
+      for (let k = 0; k <= 20; k++) {
+        const f = k / 20, sway = Math.sin(wob + f * 6) * SW * 0.28 * f * f;
+        const wd = half * Math.pow(1 - f, 1.6) + SW * 0.02;
+        pts.push([mx + rx * (wd + sway) + dx * L * f, my + ry * (wd + sway) + dy * L * f]);
+      }
+      for (let k = 20; k >= 0; k--) {
+        const f = k / 20, sway = Math.sin(wob + f * 6) * SW * 0.28 * f * f;
+        const wd = half * Math.pow(1 - f, 1.6) + SW * 0.02;
+        pts.push([mx - rx * (wd - sway) + dx * L * f, my - ry * (wd - sway) + dy * L * f]);
+      }
+      g.beginPath();
+      pts.forEach(([x, y], k) => (k ? g.lineTo(x, y) : g.moveTo(x, y)));
+      g.closePath();
+      g.fill();
+      // The hump: a round top over the shoulders.
+      g.beginPath();
+      g.ellipse(mx, my, half, SW * 0.32, Math.atan2(ry, rx), 0, Math.PI * 2);
+      g.fill();
+      line([mx, my, mx - dx * SW * 0.4, my - dy * SW * 0.4, SW * 0.12], 1);
+    }
+  }
+  // Built shapes with no head or face layer on top get a head of their own,
+  // at your nose from body tracking: a block for Blocky, round for the rest.
+  const P0 = cam.poses[0];
+  if (bones && !youLayer('head') && !youLayer('face') && P0 && P0.v[0] > 0.4) {
+    const sh = bones[1], SW = Math.hypot(sh[2] - sh[0], sh[3] - sh[1]);
+    const nx = toSx(P0.x[0]), ny = toSy(P0.y[0]);
+    const ang = Math.atan2(sh[3] - sh[1], sh[2] - sh[0]);
+    const k = shape === 'broad' ? 1.1 : shape === 'slim' ? 0.85 : 1;
+    g.save();
+    g.translate(nx, ny);
+    g.rotate(ang + (Math.cos(ang) < 0 ? Math.PI : 0));
+    g.beginPath();
+    if (shape === 'blocky') g.roundRect(-SW * 0.3 * k, -SW * 0.42 * k, SW * 0.6 * k, SW * 0.62 * k, SW * 0.06);
+    else g.ellipse(0, -SW * 0.08 * k, SW * 0.27 * k, SW * 0.36 * k, 0, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+  // Built shapes have no fingers: the hands come from your own silhouette,
+  // round each hand's points from body tracking.
+  const P = cam.poses[0], m = cam.body;
+  if (bones && P && m && P.x.length > 22 && !cam.hands.length) {
+    g.save();
+    g.beginPath();
+    for (const [w, a, b2, t] of [[15, 17, 19, 21], [16, 18, 20, 22]]) {
+      if (P.v[w] < 0.4) continue;
+      const xs = [w, a, b2, t].map((i) => toSx(P.x[i])), ys = [w, a, b2, t].map((i) => toSy(P.y[i]));
+      const hx = xs.reduce((u, v) => u + v) / 4, hy = ys.reduce((u, v) => u + v) / 4;
+      const sh = bones[1], SW = Math.hypot(sh[2] - sh[0], sh[3] - sh[1]);
+      g.moveTo(hx + SW * 0.42, hy);
+      g.arc(hx, hy, SW * 0.42, 0, Math.PI * 2);
+    }
+    g.clip();
+    g.translate(toSx(0), toSy(0));
+    g.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+    g.drawImage(bodyMask(colour), 0, 0);
+    g.restore();
+  }
+  // Hands from hand tracking: every finger as its own rounded segment, so
+  // they read as hands, not the camera silhouette's mittens.
+  if (cam.hands.length && !obGridPass) detailedHands(g, shape === 'yours');
+  if (cut) bodyBelowChin(g);
+  return c;
+}
+const FINGERS = [[0, 1, 2, 3, 4], [5, 6, 7, 8], [9, 10, 11, 12], [13, 14, 15, 16], [17, 18, 19, 20]];
+function detailedHands(g: CanvasRenderingContext2D, overSilhouette: boolean) {
+  for (const hd of cam.hands) {
+    if (hd.score < 0.5 || hd.x.length < 21) continue;
+    const X = (i: number) => toSx(hd.x[i]), Y = (i: number) => toSy(hd.y[i]);
+    const H = Math.hypot(X(9) - X(0), Y(9) - Y(0));
+    if (!(H > 4)) continue;
+    let cx = 0, cy = 0;
+    for (const i of [0, 5, 9, 13, 17]) (cx += X(i) / 5), (cy += Y(i) / 5);
+    if (overSilhouette) {
+      // The silhouette's blob of a hand goes; the arm up to the wrist stays.
+      g.save();
+      g.globalCompositeOperation = 'destination-out';
+      g.beginPath();
+      g.arc(cx + (cx - X(0)) * 0.35, cy + (cy - Y(0)) * 0.35, H * 1.25, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+      // …and the forearm back into it.
+      const ax = X(0) - (X(9) - X(0)) * 1.4, ay = Y(0) - (Y(9) - Y(0)) * 1.4;
+      g.lineCap = 'round';
+      g.lineWidth = H * 0.55;
+      g.beginPath();
+      g.moveTo(ax, ay);
+      g.lineTo(X(0), Y(0));
+      g.stroke();
+    }
+    g.lineCap = g.lineJoin = 'round';
+    // The palm.
+    g.beginPath();
+    [0, 1, 5, 9, 13, 17].forEach((i, k) => (k ? g.lineTo(X(i), Y(i)) : g.moveTo(X(i), Y(i))));
+    g.closePath();
+    g.lineWidth = H * 0.2;
+    g.fill();
+    g.stroke();
+    // The fingers, thinner toward the tips.
+    FINGERS.forEach((f, n) => {
+      for (let k = 0; k < f.length - 1; k++) {
+        g.lineWidth = H * (n === 0 ? 0.22 : 0.18) * (1 - k * 0.12);
+        g.beginPath();
+        g.moveTo(X(f[k]), Y(f[k]));
+        g.lineTo(X(f[k + 1]), Y(f[k + 1]));
+        g.stroke();
+      }
+    });
+  }
+}
+
+// What the shared styles read: colour, time, your expression and the camera.
+function styleInputs(colour: string, slot = 0): StyleInputs {
+  const bl = headBlend[slot] ?? {};
+  const sts = youOn() ? [youFaceStyle(), youBodyStyle()] : [];
+  const st = sts.find((x) => STYLE_VIDEO.includes(x)) ?? sts.find((x) => x === 'xray') ?? '';
+  return {
+    col: rgbOf(colour),
+    time: performance.now() / 1000,
+    jaw: bl.jawOpen ?? 0,
+    blink: ((bl.eyeBlinkLeft ?? 0) + (bl.eyeBlinkRight ?? 0)) / 2,
+    smile: ((bl.mouthSmileLeft ?? 0) + (bl.mouthSmileRight ?? 0)) / 2,
+    brow: bl.browInnerUp ?? 0,
+    video: STYLE_VIDEO.includes(st) ? cam.video : undefined,
+    vid: [toSx(0), toSy(0), camMap.sc * camMap.mir, camMap.sc],
+    skull: sts.includes('xray') ? faceMask('skull') : undefined,
+  };
+}
+// Styles that move redraw 20 times a second.
+const styleTick = () => (youOn() && (STYLE_MOVING.includes(youFaceStyle()) || STYLE_MOVING.includes(youBodyStyle())) ? Math.floor(performance.now() / 50) : 0);
+
+// The whole body drawn in its style (a mesh, contour lines, dots, inked, or a
+// material with its detail) on the GPU; null where that isn't available.
+const styledCache = { key: '', ok: false, c: document.createElement('canvas') };
+const bodyMaskScreen = document.createElement('canvas');
+function bodyStyle(): string | null {
+  if (youAs === 'figure') return settings.obsFigure in BODY_MODES ? settings.obsFigure : null;
+  if (youAs === 'body') return youBodyStyle() !== 'plain' && youBodyStyle() in BODY_MODES ? youBodyStyle() : null;
+  return null;
+}
+// Hands as their own layer: drawn from hand tracking, then styled like a body would be.
+const handsCache = { key: '', mask: document.createElement('canvas'), c: document.createElement('canvas') };
+function handsLayer(colour: string): HTMLCanvasElement {
+  const bs = youBodyStyle();
+  const mode = !obGridPass && bs !== 'plain' && bs in BODY_MODES ? bs : null;
+  const key = [obGridPass, cam.handsAt, colour, mode, w, h, mode && BODY_MOVING.includes(mode) ? Math.floor(performance.now() / 50) : 0, styleTick(), settings.obsYouBodyAlpha].join('|');
+  if (handsCache.key === key) return mode ? handsCache.c : handsCache.mask;
+  handsCache.key = key;
+  const m = handsCache.mask;
+  m.width = Math.max(1, Math.round(w));
+  m.height = Math.max(1, Math.round(h));
+  const g = m.getContext('2d')!;
+  g.fillStyle = g.strokeStyle = mode ? '#fff' : colour;
+  detailedHands(g, false);
+  if (!mode) return m;
+  const hd = cam.hands[0];
+  const S = hd ? Math.hypot(toSx(hd.x[9]) - toSx(hd.x[0]), toSy(hd.y[9]) - toSy(hd.y[0])) * 1.6 : h * 0.2;
+  const fr = { cx: w / 2, cy: h * 0.3, S, ux: 0, uy: -1 };
+  const tex = BODY_MODES[mode] >= 10 && BODY_MODES[mode] < 30 ? bodyMaterial(mode as MaskKind) : undefined;
+  if (!renderBody(handsCache.c, m, w, h, mode, styleInputs(colour), fr, tex)) return m;
+  return handsCache.c;
+}
+function styledBody(colour: string): HTMLCanvasElement | null {
+  const mode = bodyStyle();
+  const m = cam.body;
+  if (!mode || !m || obGridPass) return null;
+  const moving = BODY_MOVING.includes(mode);
+  const key = [bodyFrame, headFrame, cam.poseAt, mode, colour, w, h, moving ? Math.floor(performance.now() / 50) : 0, styleTick(), settings.obsYouBodyShape, youLayer('head') || youLayer('face'), settings.obsYouHeadKeep, settings.obsYouCutAt, settings.obsYouCutSoft].join('|');
+  if (styledCache.key === key) return styledCache.ok ? styledCache.c : null;
+  styledCache.key = key;
+  bodyMaskScreen.width = Math.max(1, Math.round(w));
+  bodyMaskScreen.height = Math.max(1, Math.round(h));
+  const bg = bodyMaskScreen.getContext('2d')!;
+  bg.drawImage(youBodyMask('#fff'), 0, 0);
+  const p = headPts[0];
+  let fr = { cx: w / 2, cy: h * 0.3, S: h * 0.2, ux: 0, uy: -1 };
+  if (p) {
+    const S = Math.hypot(p[20] - p[304], p[21] - p[305]) || 1;
+    fr = { cx: (p[20] + p[304]) / 2, cy: (p[21] + p[305]) / 2, S, ux: (p[20] - p[304]) / S, uy: (p[21] - p[305]) / S };
+  }
+  const tex = BODY_MODES[mode] >= 10 && BODY_MODES[mode] < 30 ? bodyMaterial(mode as MaskKind) : undefined;
+  const bones = bodyBones();
+  if (bones) Object.assign(fr, { bones });
+  styledCache.ok = renderBody(styledCache.c, bodyMaskScreen, w, h, mode, styleInputs(colour), fr, tex);
+  return styledCache.ok ? styledCache.c : null;
+}
+
+// The body's limbs and torso from body tracking, on screen, as capsules
+// (x1, y1, x2, y2, radius), sized from the shoulders' width.
+function bodyBones(): number[][] | undefined {
+  const P = cam.poses[0];
+  if (!P || P.x.length < 29) return undefined;
+  const pt = (i: number): [number, number] => [toSx(P.x[i]), toSy(P.y[i])];
+  const ok = (i: number) => P.v[i] > 0.4;
+  if (!ok(11) || !ok(12)) return undefined;
+  const [ax, ay] = pt(11), [bx, by] = pt(12);
+  const SW = Math.hypot(ax - bx, ay - by);
+  if (SW < 8) return undefined;
+  const out: number[][] = [];
+  const seg = (i: number, j: number, r: number) => ok(i) && ok(j) && out.push([...pt(i), ...pt(j), r * SW]);
+  const mx = (ax + bx) / 2, my = (ay + by) / 2;
+  // Down the body: away from the face, across the shoulders.
+  let dx = -(by - ay), dy = bx - ax;
+  if (ok(0) && (dx * (pt(0)[0] - mx) + dy * (pt(0)[1] - my)) > 0) (dx = -dx), (dy = -dy);
+  const dl = Math.hypot(dx, dy) || 1;
+  let hx = mx + (dx / dl) * SW * 1.3, hy = my + (dy / dl) * SW * 1.3;
+  if (ok(23) && ok(24)) [hx, hy] = [(pt(23)[0] + pt(24)[0]) / 2, (pt(23)[1] + pt(24)[1]) / 2];
+  // The torso: a broad chest narrowing to the waist, and the shoulders' line.
+  out.push([mx + ((dx / dl) * SW) * 0.25, my + ((dy / dl) * SW) * 0.25, hx, hy, SW * 0.56]);
+  out.push([ax, ay, bx, by, SW * 0.17]);
+  seg(23, 24, 0.22);
+  if (ok(0)) out.push([mx, my, mx + (pt(0)[0] - mx) * 0.45, my + (pt(0)[1] - my) * 0.45, SW * 0.14]);
+  seg(11, 13, 0.14);
+  seg(13, 15, 0.11);
+  seg(12, 14, 0.14);
+  seg(14, 16, 0.11);
+  seg(23, 25, 0.18);
+  seg(25, 27, 0.13);
+  seg(24, 26, 0.18);
+  seg(26, 28, 0.13);
+  return out;
+}
+
+// You, styled: the silhouette in a mask's material, shaded round its edges so
+// it looks solid, the matching mask on the face, and wings, a mane or horns
+// where the mask has them. In the distance grid, just the shapes.
+const figureCache = new Map<string, { key: string; c: HTMLCanvasElement }>();
+function figureImage(colour: string) {
+  const kind = settings.obsFigure;
+  const key = [obGridPass, bodyFrame, headFrame, kind, settings.obsYouBodyAlpha, settings.obsYouBodyShape, settings.obsYouHeadKeep, settings.obsYouCutAt, settings.obsYouCutSoft, settings.obsFaceStyle, settings.obsFaceSkin, settings.obsBodyFace, headShape(), headTick3d(), headLook(), w, h, kind === 'camera' ? Math.floor(performance.now() / 33) : BODY_MOVING.includes(kind) ? Math.floor(performance.now() / 50) : 0, styleTick()].join('|');
+  const ck = `${obGridPass}|${colour}`;
+  let e = figureCache.get(ck);
+  if (!e) {
+    if (figureCache.size > 8) figureCache.clear();
+    figureCache.set(ck, (e = { key: '', c: document.createElement('canvas') }));
+  }
+  const c = e.c;
+  if (e.key === key) return c;
+  e.key = key;
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d')!;
+  g.fillStyle = colour;
+  const m = cam.body!;
+  const p = headPts[0];
+  // The face's frame on screen, for the wings: centre, height, right and up.
+  let fr: { cx: number; cy: number; S: number; ux: number; uy: number } | null = null;
+  if (p) {
+    const tx = p[20], ty = p[21], bx = p[304], by = p[305];
+    const S = Math.hypot(tx - bx, ty - by) || 1;
+    fr = { cx: (tx + bx) / 2, cy: (ty + by) / 2, S, ux: (tx - bx) / S, uy: (ty - by) / S };
+  }
+  const wings = kind === 'angel' || kind === 'demon' || kind === 'eagle';
+  // Between the shoulders: a face-height below the chin's middle.
+  const wingsAt = (shape: boolean) => fr && drawWings(g, kind as MaskKind, fr.cx - fr.ux * fr.S * 1.1, fr.cy - fr.uy * fr.S * 1.1, fr.S, -fr.uy, fr.ux, fr.ux, fr.uy, shape);
+  const body = document.createElement('canvas');
+  body.width = c.width;
+  body.height = c.height;
+  const bg = body.getContext('2d')!;
+  bg.save();
+  bg.translate(toSx(0), toSy(0));
+  bg.scale((camMap.sc * camMap.mir * cam.width) / m.w, (camMap.sc * cam.height) / m.h);
+  bg.drawImage(bodyMask('#fff'), 0, 0);
+  bg.restore();
+  if (obGridPass) {
+    if (wings) wingsAt(true);
+    g.drawImage(body, 0, 0);
+    figFace(g, colour);
+    return c;
+  }
+  if (kind === 'camera') {
+    // You from the camera, head to toe, inside your silhouette.
+    bg.globalCompositeOperation = 'source-in';
+    bg.save();
+    bg.translate(toSx(0), toSy(0));
+    bg.scale(camMap.sc * camMap.mir, camMap.sc);
+    bg.drawImage(cam.video, 0, 0);
+    bg.restore();
+    if (!obGridPass) g.globalAlpha = settings.obsYouBodyAlpha;
+    g.drawImage(body, 0, 0);
+    g.globalAlpha = 1;
+    return c;
+  }
+  if (kind === 'thermal') {
+    // Heat: warmest deep inside you, cooling to your edges and a dim halo;
+    // the face by its depth, the nose the hottest.
+    const k = 0.125;
+    const sm = document.createElement('canvas');
+    sm.width = Math.max(1, Math.ceil(c.width * k));
+    sm.height = Math.max(1, Math.ceil(c.height * k));
+    const sg = sm.getContext('2d', { willReadFrequently: true })!;
+    sg.filter = `blur(${Math.max(2, (fr?.S ?? 200) * k * 0.45).toFixed(1)}px)`;
+    sg.drawImage(body, 0, 0, sm.width, sm.height);
+    const id = sg.getImageData(0, 0, sm.width, sm.height);
+    const d = id.data;
+    for (let q = 0; q < d.length; q += 4) {
+      const a = d[q + 3] / 255;
+      const [r, gg, b] = heatRgb(0.12 + 0.75 * a);
+      d[q] = r;
+      d[q + 1] = gg;
+      d[q + 2] = b;
+      d[q + 3] = Math.min(255, a * 400);
+    }
+    sg.putImageData(id, 0, 0);
+    g.imageSmoothingEnabled = true;
+    if (!obGridPass) g.globalAlpha = settings.obsYouBodyAlpha;
+    g.drawImage(sm, 0, 0, c.width, c.height);
+    g.globalAlpha = 1;
+    figFace(g, colour);
+    return c;
+  }
+  if (wings) wingsAt(false);
+  const st = styledBody(colour);
+  if (st) {
+    if (!obGridPass) g.globalAlpha = settings.obsYouBodyAlpha;
+    g.drawImage(st, 0, 0, w, h);
+    g.globalAlpha = 1;
+    figFace(g, colour);
+    return c;
+  }
+  if (kind === 'light' || kind === 'dark') {
+    // An aura: the silhouette, blurred wide, glowing round you.
+    const L = kind === 'light';
+    g.save();
+    g.filter = `blur(${Math.max(10, (fr?.S ?? 200) * 0.25).toFixed(0)}px)`;
+    const tint = document.createElement('canvas');
+    tint.width = body.width;
+    tint.height = body.height;
+    const tg = tint.getContext('2d')!;
+    tg.drawImage(body, 0, 0);
+    tg.globalCompositeOperation = 'source-in';
+    tg.fillStyle = L ? 'rgba(255,225,150,1)' : 'rgba(120,40,230,1)';
+    tg.fillRect(0, 0, tint.width, tint.height);
+    for (const sc of [1.06, 1.15]) {
+      g.globalAlpha = L ? 0.9 : 0.8;
+      const cxs = fr?.cx ?? w / 2, cys = fr?.cy ?? h / 2;
+      g.setTransform(sc, 0, 0, sc, cxs * (1 - sc), cys * (1 - sc));
+      g.drawImage(tint, 0, 0);
+    }
+    g.restore();
+  }
+  // The body in the material, scaled to the face so it matches the mask's grain.
+  const mat = bodyMaterial(kind as MaskKind);
+  const pat = bg.createPattern(mat, 'repeat')!;
+  const sc = fr ? (fr.S * 1.6) / mat.width : 1;
+  pat.setTransform(new DOMMatrix().scale(sc, sc));
+  bg.globalCompositeOperation = 'source-in';
+  bg.fillStyle = pat;
+  bg.fillRect(0, 0, body.width, body.height);
+  // Rounded: the edges darkened, softly, so the body looks solid.
+  const rim = document.createElement('canvas');
+  rim.width = body.width;
+  rim.height = body.height;
+  const rg = rim.getContext('2d')!;
+  // Shadowed edges; light and darkness glow at their edges instead.
+  rg.fillStyle = kind === 'light' ? '#ffc860' : kind === 'dark' ? '#9a40ff' : '#000';
+  rg.fillRect(0, 0, rim.width, rim.height);
+  rg.globalCompositeOperation = 'destination-out';
+  rg.drawImage(body, 0, 0);
+  bg.globalCompositeOperation = 'source-atop';
+  bg.filter = `blur(${Math.max(6, (fr?.S ?? 200) * 0.12).toFixed(0)}px)`;
+  bg.globalAlpha = 0.85;
+  bg.drawImage(rim, 0, 0);
+  bg.filter = 'none';
+  bg.globalAlpha = 1;
+  // A soft light from above-left.
+  const lg = bg.createLinearGradient(0, 0, body.width, body.height);
+  lg.addColorStop(0, 'rgba(255,255,255,0.12)');
+  lg.addColorStop(1, 'rgba(0,0,0,0.25)');
+  bg.fillStyle = lg;
+  bg.fillRect(0, 0, body.width, body.height);
+  g.drawImage(body, 0, 0);
+  figFace(g, colour);
+  return c;
+}
+
+// Heat colours, cold to hot: black, violet, red, orange, yellow, white.
+const HEAT: Rgb[] = [[0, 0, 4], [40, 11, 84], [120, 28, 109], [187, 55, 84], [237, 105, 37], [251, 180, 26], [252, 255, 164]];
+function heatRgb(u: number): Rgb {
+  const x = Math.max(0, Math.min(1, u)) * (HEAT.length - 1);
+  const a = HEAT[Math.floor(x)], b = HEAT[Math.min(HEAT.length - 1, Math.floor(x) + 1)];
+  const f = x - Math.floor(x);
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+
+// --- You, styled: effects ---------------------------------------------------------
+// The last look of you drawn (for Echoes).
+// You as drawn (any of the camera kinds), without echoes, in the obstacle's colour.
+let noEchoes = false;
+const lookCanvas = document.createElement('canvas');
+function lookImage() {
+  lookCanvas.width = Math.max(1, Math.round(w));
+  lookCanvas.height = Math.max(1, Math.round(h));
+  const g = lookCanvas.getContext('2d')!;
+  g.fillStyle = OB_TINTS[settings.obsColour] ?? '#fff';
+  noEchoes = true;
+  traceObstacles(g, 1);
+  noEchoes = false;
+  return lookCanvas;
+}
+// Revealed by flow and Dissolve: your look reduced to 32 colours on a coarse
+// grid; a particle inside you takes the colour where it is (shadeIndex).
+const RV = 8;
+let rvGrid = new Int8Array(0);
+let rvW = 0;
+let rvH = 0;
+let rvShades: Rgb[] | null = null;
+let rvKey = '';
+let rvAt = 0;
+const rvCanvas = document.createElement('canvas');
+function revealTick(now: number) {
+  const shadow = figFx() === 'shadow';
+  const on = (revealOn() || shadow || figFx() === 'ink') && fxHasYou() && cam.ready && cam.on;
+  if (!on) {
+    if (rvShades) (rvShades = null), (rvKey = ''), buildShades();
+    return;
+  }
+  // Freeze frame keeps the picture it set in.
+  if (frozen && rvShades && rvKey) return;
+  if (now - rvAt < 120) return;
+  if (shadow) return shadowTick(now);
+  const live = (figureObs() && settings.obsFigure === 'camera') || (!figureObs() && settings.obsFaceSkin === 'camera');
+  const key = [settings.obstacles, settings.character, bodyFrame, headFrame, settings.obsFigure, settings.obsFaceStyle, settings.obsFaceSkin, settings.obsColour, w, h, live ? Math.floor(now / 150) : 0].join('|');
+  if (key === rvKey) return;
+  rvKey = key;
+  rvAt = now;
+  rvW = Math.max(1, Math.ceil(w / RV));
+  rvH = Math.max(1, Math.ceil(h / RV));
+  rvCanvas.width = rvW;
+  rvCanvas.height = rvH;
+  const g = rvCanvas.getContext('2d', { willReadFrequently: true })!;
+  g.drawImage(lookImage(), 0, 0, rvW, rvH);
+  const d = g.getImageData(0, 0, rvW, rvH).data;
+  const N = rvW * rvH;
+  const inside: number[] = [];
+  for (let k = 0; k < N; k++) if (d[k * 4 + 3] >= 128) inside.push(k);
+  if (rvGrid.length !== N) rvGrid = new Int8Array(N);
+  rvGrid.fill(-1);
+  if (!inside.length) return;
+  // Median cut to 32 colours, darkest to brightest.
+  const HALF = SHADES >> 1;
+  const boxes: number[][] = [inside];
+  const widest = (bx: number[]) => {
+    let best = -1, ch = 0;
+    for (let c = 0; c < 3; c++) {
+      let lo = 255, hi = 0;
+      for (const k of bx) (lo = Math.min(lo, d[k * 4 + c])), (hi = Math.max(hi, d[k * 4 + c]));
+      if (hi - lo > best) (best = hi - lo), (ch = c);
+    }
+    return [best, ch];
+  };
+  const info = [widest(inside)];
+  while (boxes.length < HALF) {
+    let pick = -1, score = 0;
+    boxes.forEach((bx, j) => {
+      const sc = bx.length > 1 ? info[j][0] * Math.sqrt(bx.length) : 0;
+      if (sc > score) (score = sc), (pick = j);
+    });
+    if (pick < 0) break;
+    const ch = info[pick][1];
+    const bx = boxes[pick].sort((p, q) => d[p * 4 + ch] - d[q * 4 + ch]);
+    const lo = bx.slice(0, bx.length >> 1), hi = bx.slice(bx.length >> 1);
+    boxes.splice(pick, 1, lo, hi);
+    info.splice(pick, 1, widest(lo), widest(hi));
+  }
+  const lum = (c: Rgb) => c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114;
+  const pal = boxes.map((bx) => {
+    const c: Rgb = [0, 0, 0];
+    for (const k of bx) (c[0] += d[k * 4]), (c[1] += d[k * 4 + 1]), (c[2] += d[k * 4 + 2]);
+    // Lifted a little so the darkest parts still show as particles.
+    return c.map((v) => Math.min(255, v / bx.length + 14)) as Rgb;
+  });
+  const order = pal.map((_, j) => j).sort((a, b) => lum(pal[a]) - lum(pal[b]));
+  boxes.forEach((bx, j) => {
+    const r = order.indexOf(j);
+    for (const k of bx) rvGrid[k] = r;
+  });
+  const sorted = order.map((j) => pal[j]);
+  while (sorted.length < HALF) sorted.push(sorted[sorted.length - 1]);
+  rvShades = sorted;
+  buildShades();
+}
+
+// Dissolve: how hard you're moving, and the state of the particles that make you.
+let dsKick = 0; // > 0 while blowing apart (outward push)
+let dsForm = 1; // 0..1, how strongly they gather into you
+let dsKickEnd = 0;
+let dsPrev: Float32Array | null = null;
+let dsBodyFrame = -1;
+let dsBodyMove = 0;
+let dsHead = { x: 0, y: 0, at: 0 };
+let frozen = false;
+let stillSince = 0;
+// How hard you're moving (1 = a fast move), for Sand, Burn and Moons too.
+let youE = 0;
+function dissolveTick(now: number, dt: number) {
+  const fx = figFx();
+  if (fx !== 'dissolve' && fx !== 'freeze' && fx !== 'sand' && fx !== 'burn' && fx !== 'moons') return (dsKick = 0), (dsForm = 1), (frozen = false), void 0;
+  // Body: the share of the cut-out that changed since the last one.
+  const m = cam.body;
+  if (m && bodyFrame !== dsBodyFrame) {
+    dsBodyFrame = bodyFrame;
+    if (dsPrev && dsPrev.length === m.data.length) {
+      let on = 0, diff = 0;
+      for (let k = 0; k < m.data.length; k += 3) {
+        const a = m.data[k] > 0.5, b = dsPrev[k] > 0.5;
+        if (a || b) on++;
+        if (a !== b) diff++;
+      }
+      dsBodyMove = on ? diff / on : 0;
+    }
+    dsPrev = Float32Array.from(m.data);
+  } else dsBodyMove *= Math.pow(0.02, dt);
+  // Head: how fast it moves, in face heights a second; and the mouth.
+  let headSpd = 0, jaw = 0;
+  const p = headPts[0];
+  if (p) {
+    const N = (p.length - 2) >> 1;
+    const cx = p[N * 2], cy = p[N * 2 + 1];
+    const S = Math.hypot(p[20] - p[304], p[21] - p[305]) || 100;
+    if (dsHead.at) headSpd = Math.hypot(cx - dsHead.x, cy - dsHead.y) / S / Math.max(0.016, (now - dsHead.at) / 1000);
+    dsHead = { x: cx, y: cy, at: now };
+    jaw = headBlend[0]?.jawOpen ?? 0;
+  }
+  const e = Math.max(dsBodyMove / 0.14, headSpd / 2.2, jaw / 0.5);
+  youE = Math.max(dsBodyMove / 0.14, headSpd / 2.2);
+  if (fx !== 'dissolve' && fx !== 'freeze') return;
+  if (fx === 'freeze') {
+    // Freeze frame: still for two seconds sets you in particles; a move shatters it.
+    if (dsKick > 0 && now > dsKickEnd) dsKick = 0;
+    if (frozen) {
+      if (e > 1) {
+        frozen = false;
+        dsKick = 0.9;
+        dsKickEnd = now + 260;
+        dsForm = 0;
+        stillSince = now;
+      } else dsForm = Math.min(1, dsForm + dt * 1.5);
+    } else if (e > 0.35 || !stillSince) stillSince = now;
+    else if (now - stillSince > 2000 && dsKick === 0) {
+      frozen = true;
+      dsForm = 0;
+      rvKey = '';
+    }
+    return;
+  }
+  if (e > 1 && dsKick === 0 && dsForm > 0.35) {
+    dsKick = 0.9;
+    dsKickEnd = now + 260;
+    dsForm = 0;
+  }
+  if (dsKick > 0 && now > dsKickEnd) dsKick = 0;
+  // Formed again once you hold still (and close your mouth).
+  if (dsKick === 0 && e < 0.6) dsForm = Math.min(1, dsForm + dt * 0.6);
+}
+
+// Echoes: copies of you as you move, kept for a moment, each one solid too.
+let echoes: { c: HTMLCanvasElement; at: number }[] = [];
+let echoGen = 0;
+let echoAt = 0;
+let echoFrame = '';
+function echoTick(now: number) {
+  if (figFx() !== 'echoes' || !fxHasYou()) {
+    if (echoes.length) (echoes = []), echoGen++;
+    return;
+  }
+  if (now - echoAt < 140) return;
+  echoAt = now;
+  const fk = `${bodyFrame}:${headFrame}`;
+  if (fk === echoFrame) {
+    // Holding still: the trail catches up with you.
+    if (echoes.length && now - echoes[echoes.length - 1].at > 500) echoes.shift(), echoGen++;
+    return;
+  }
+  echoFrame = fk;
+  const c = echoes.length >= 6 ? echoes.shift()!.c : document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w / 2));
+  c.height = Math.max(1, Math.round(h / 2));
+  c.getContext('2d')!.drawImage(lookImage(), 0, 0, c.width, c.height);
+  echoes.push({ c, at: now });
+  echoGen++;
+}
+
+// How deep the obstacles go (the most negative distance), worked out once per field.
+let deepOf: { f: ObField | null; v: number } = { f: null, v: 0 };
+function obDeepest(f: ObField) {
+  if (deepOf.f === f) return deepOf.v;
+  let lo = 0;
+  for (let k = 0; k < f.sd.length; k++) if (f.sd[k] < lo) lo = f.sd[k];
+  deepOf = { f, v: -lo };
+  return -lo;
+}
+
+// Wake trails: where your outline moves, the field nearby is pushed the way
+// you went, and that current lingers and fades over a few seconds.
+let wkX = new Float32Array(0);
+let wkY = new Float32Array(0);
+let wkPrev: ObField | null = null;
+function wakeUpdate(f: ObField, dt: number) {
+  const N = f.W * f.H;
+  if (wkX.length !== N) (wkX = new Float32Array(N)), (wkY = new Float32Array(N)), (wkPrev = null);
+  const k = Math.pow(0.994, dt);
+  for (let q = 0; q < N; q++) (wkX[q] *= k), (wkY[q] *= k);
+  const prev = wkPrev;
+  if (prev === f) return;
+  wkPrev = f;
+  if (!prev || prev.sd.length !== N) return;
+  for (let q = 0; q < N; q++) {
+    const d = f.sd[q];
+    if (d <= 0 || d > 120) continue;
+    // Closer than before: you came this way (push on); further: you left (drawn after you).
+    const moved = Math.max(-40, Math.min(40, prev.sd[q] - d));
+    if (Math.abs(moved) < 1) continue;
+    const a = moved * 0.12 * (1 - d / 120);
+    wkX[q] = Math.max(-8, Math.min(8, wkX[q] + f.nx[q] * a));
+    wkY[q] = Math.max(-8, Math.min(8, wkY[q] + f.ny[q] * a));
+  }
+}
+
+// Contour field: rings rippling out from your outline, faster with the music.
+const CT_GAP = 30;
+let ctPhase = 0;
+const ctCanvas = document.createElement('canvas');
+let ctImg: ImageData | null = null;
+function drawContours(light: boolean) {
+  const ob = obField;
+  if (!ob) return;
+  if (ctCanvas.width !== ob.W || ctCanvas.height !== ob.H || !ctImg) {
+    ctCanvas.width = ob.W;
+    ctCanvas.height = ob.H;
+    ctImg = new ImageData(ob.W, ob.H);
+  }
+  const d = ctImg.data;
+  const R = Math.min(w, h) * 0.35;
+  const lvl = reacting() ? 0.3 + audio.levels.level * 1.2 : 0.75;
+  const [cr, cg, cb] = shadeRgb[Math.floor(SHADES * 0.8)] ?? [255, 255, 255];
+  for (let k = 0; k < ob.W * ob.H; k++) {
+    const s = ob.sd[k];
+    let a = 0;
+    if (s > 0 && s < R) {
+      const r = 0.5 + 0.5 * Math.cos((s / CT_GAP - ctPhase) * Math.PI * 2);
+      const f = 1 - s / R;
+      a = r ** 6 * f * Math.sqrt(f) * lvl;
+    }
+    d[k * 4] = cr;
+    d[k * 4 + 1] = cg;
+    d[k * 4 + 2] = cb;
+    d[k * 4 + 3] = Math.min(255, a * 255);
+  }
+  ctCanvas.getContext('2d')!.putImageData(ctImg, 0, 0);
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(ctCanvas, 0, 0, ob.W * OB_CELL, ob.H * OB_CELL);
+  ctx.restore();
+}
+
+// Feature emitters: the mouth breathes particles out as it opens, a blink
+// sheds sparks. Any particles of the field are taken, so they join the flow.
+let ghost = new Float32Array(0); // frames a particle passes through obstacles
+let hot = new Float32Array(0); // frames it still shows hot (the palette's bright end)
+const HOT = 80;
+let emitDebt = 0;
+const blinkWas = [false, false];
+function emitTick(dt: number) {
+  const p = headPts[0];
+  if (figFx() !== 'emit' || !p || n < 50) return;
+  ensureFxArrays();
+  const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+  const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+  const upx = (X(10) - X(152)) / S, upy = (Y(10) - Y(152)) / S;
+  const rx = -upy, ry = upx;
+  const bl = headBlend[0] ?? {};
+  const take = (x: number, y: number, vX: number, vY: number) => {
+    for (let tries = 0; tries < 6; tries++) {
+      const i = (Math.random() * n) | 0;
+      if (free[i] || dead[i] || kid[i]) continue;
+      px[i] = ox[i] = x;
+      py[i] = oy[i] = y;
+      vx[i] = vX;
+      vy[i] = vY;
+      ghost[i] = 90;
+      hot[i] = HOT;
+      if (age[i] > span[i] - FADE_OUT) age[i] = FADE_IN;
+      return;
+    }
+  };
+  // The mouth: a breath of particles, wider and stronger the more it opens.
+  const jaw = bl.jawOpen ?? 0;
+  if (jaw > 0.12) {
+    const mx = (X(13) + X(14)) / 2, my = (Y(13) + Y(14)) / 2;
+    emitDebt += (jaw - 0.1) * 3000 * (dt / 60);
+    const open = Math.hypot(X(13) - X(14), Y(13) - Y(14));
+    for (; emitDebt >= 1; emitDebt--) {
+      const a = (Math.random() - 0.5) * (0.6 + jaw * 1.8);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const v = S * (0.012 + jaw * 0.03) * (0.6 + Math.random() * 0.8);
+      take(mx + (Math.random() - 0.5) * open * 0.8, my + (Math.random() - 0.5) * open * 0.5, (-upx * ca + rx * sa) * v, (-upy * ca + ry * sa) * v);
+    }
+  } else emitDebt = 0;
+  // The eyes: each blink sheds a ring of sparks.
+  (['eyeBlinkRight', 'eyeBlinkLeft'] as const).forEach((key, s) => {
+    const b = bl[key] ?? 0;
+    if (b > 0.5 && !blinkWas[s]) {
+      const ring = FACE_EYES[s];
+      let ex = 0, ey = 0;
+      for (const q of ring) (ex += X(q)), (ey += Y(q));
+      ex /= ring.length;
+      ey /= ring.length;
+      for (let q = 0; q < 36; q++) {
+        const a = (q / 36) * Math.PI * 2;
+        const v = S * 0.03 * (0.6 + Math.random() * 0.8);
+        take(ex, ey, Math.cos(a) * v, Math.sin(a) * v);
+      }
+    }
+    blinkWas[s] = b > 0.5 || (blinkWas[s] && b > 0.35);
+  });
+}
+
+// Shadow puppets: a lamp low in the corner; your shadow is you, scaled away
+// from it, on a coarse grid. Particles in it take the dark shade.
+const lampAt = () => [w * 0.06, h * 1.02] as const;
+const shCanvas = document.createElement('canvas');
+const SHADOW_SHADES: Rgb[] = Array.from({ length: 32 }, () => [22, 18, 30] as Rgb);
+function shadowTick(now: number) {
+  const key = ['shadow', settings.obstacles, settings.character, bodyFrame, headFrame, w, h].join('|');
+  if (key === rvKey) return;
+  rvKey = key;
+  rvAt = now;
+  rvW = Math.max(1, Math.ceil(w / RV));
+  rvH = Math.max(1, Math.ceil(h / RV));
+  shCanvas.width = rvW;
+  shCanvas.height = rvH;
+  const g = shCanvas.getContext('2d', { willReadFrequently: true })!;
+  const look = lookImage();
+  const [lx, ly] = lampAt();
+  for (let q = 0; q <= 14; q++) {
+    const sc = 1 + (q / 14) * 2.6;
+    g.setTransform(sc / RV, 0, 0, sc / RV, (lx * (1 - sc)) / RV, (ly * (1 - sc)) / RV);
+    g.drawImage(look, 0, 0, w, h);
+  }
+  const d = g.getImageData(0, 0, rvW, rvH).data;
+  const N = rvW * rvH;
+  if (rvGrid.length !== N) rvGrid = new Int8Array(N);
+  for (let k = 0; k < N; k++) rvGrid[k] = d[k * 4 + 3] > 100 ? 0 : -1;
+  if (!rvShades || rvShades !== SHADOW_SHADES) {
+    rvShades = SHADOW_SHADES;
+    buildShades();
+  }
+}
+function drawLamp(light: boolean) {
+  const [lx, ly] = lampAt();
+  const R = Math.hypot(w, h) * 0.6;
+  const gr = ctx.createRadialGradient(lx, ly, 0, lx, ly, R);
+  gr.addColorStop(0, light ? 'rgba(255,200,120,0.10)' : 'rgba(255,190,110,0.07)');
+  gr.addColorStop(1, 'rgba(255,190,110,0)');
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  ctx.fillStyle = gr;
+  ctx.fillRect(0, 0, w, h);
+  ctx.restore();
+}
+
+// Voice shaping, Gaze beam, Two people and Breathing: forces worked out once
+// a frame from the face (or faces, or shoulders), applied to each particle.
+let warmK = 0; // smile: how far the colours lean warm
+let warmShown = 0;
+let beam: { x: number; y: number; dx: number; dy: number; k: number; S: number } | null = null;
+let breathB = 0;
+function ensureFxArrays() {
+  if (ghost.length >= cap) return;
+  const g2 = new Float32Array(cap);
+  g2.set(ghost.subarray(0, Math.min(ghost.length, cap)));
+  ghost = g2;
+  const h2 = new Float32Array(cap);
+  h2.set(hot.subarray(0, Math.min(hot.length, cap)));
+  hot = h2;
+}
+function fxForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: ObField | null) => void) | null {
+  const p = headPts[0];
+  if (fx === 'voice' && p) {
+    const bl = headBlend[0] ?? {};
+    const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+    const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+    const mx = (X(13) + X(14)) / 2, my = (Y(13) + Y(14)) / 2;
+    const ooo = Math.max(bl.mouthFunnel ?? 0, bl.mouthPucker ?? 0);
+    const aaa = Math.max(0, (bl.jawOpen ?? 0) - ooo * 0.5);
+    const R = S * 2.6;
+    if (ooo < 0.08 && aaa < 0.08) return null;
+    return (i, dt) => {
+      const dx = px[i] - mx, dy = py[i] - my;
+      const dd = Math.hypot(dx, dy);
+      if (dd > R || dd < 1) return;
+      const f = 1 - dd / R;
+      // "Ooo": round and round in front of you. "Aaa": fanned out wide.
+      const sw = ooo * 1.4 * f * dt;
+      const fan = aaa * 1.1 * f * f * dt;
+      vx[i] += (-dy / dd) * sw + (dx / dd) * fan;
+      vy[i] += (dx / dd) * sw + (dy / dd) * fan;
+    };
+  }
+  if (fx === 'gaze' && beam && beam.k > 0.05) {
+    ensureFxArrays();
+    const b = beam;
+    const L = Math.hypot(w, h);
+    return (i, dt) => {
+      const rx = px[i] - b.x, ry = py[i] - b.y;
+      const along = rx * b.dx + ry * b.dy;
+      if (along < b.S * 0.3 || along > L) return;
+      const off = Math.abs(rx * b.dy - ry * b.dx);
+      const width = b.S * 0.22 + along * 0.08;
+      if (off > width) return;
+      // In the beam: lit, and carried along it.
+      const f = (1 - off / width) * b.k;
+      hot[i] = Math.max(hot[i], HOT * 0.55 * f);
+      vx[i] += b.dx * f * 0.5 * dt;
+      vy[i] += b.dy * f * 0.5 * dt;
+    };
+  }
+  if (fx === 'bridge' && headPts.length >= 2) {
+    ensureFxArrays();
+    const A = headPts[0], B = headPts[1];
+    const ax = A[A.length - 2], ay = A[A.length - 1], bx = B[B.length - 2], by = B[B.length - 1];
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const ux = (bx - ax) / len, uy = (by - ay) / len;
+    const reach = Math.min(w, h) * 0.3;
+    // Closer together, a tighter and stronger stream.
+    const k = Math.max(0.4, Math.min(2.2, (Math.min(w, h) * 0.5) / len));
+    return (i, dt) => {
+      const rx = px[i] - ax, ry = py[i] - ay;
+      const along = rx * ux + ry * uy;
+      if (along < 0 || along > len) return;
+      const off = rx * -uy + ry * ux;
+      if (Math.abs(off) > reach) return;
+      const f = (1 - Math.abs(off) / reach) * k;
+      if (Math.abs(off) < reach * 0.35) hot[i] = Math.max(hot[i], HOT * 0.4);
+      const dir = i & 1 ? 1 : -1; // half each way, so it runs both ways
+      vx[i] += (ux * dir * 0.6 + uy * off * 0.008 * k) * f * dt;
+      vy[i] += (uy * dir * 0.6 - ux * off * 0.008 * k) * f * dt;
+    };
+  }
+  if (fx === 'breath') {
+    const b = breathB;
+    if (Math.abs(b) < 0.02) return null;
+    const R = Math.min(w, h) * 0.7;
+    return (i, dt, ob) => {
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      const c = gy * ob.W + gx;
+      const d = ob.sd[c];
+      if (d <= 0 || d > R) return;
+      // In as you breathe in (shoulders up), out as you breathe out.
+      const f = -b * 0.45 * (1 - d / R) * dt;
+      vx[i] += ob.nx[c] * f;
+      vy[i] += ob.ny[c] * f;
+    };
+  }
+  return moreForces(fx);
+}
+// The beam's origin and direction: from between the eyes, where the head
+// points (its turn from the nose's sideways shift, its tilt up or down too).
+function gazeTick() {
+  const p = headPts[0];
+  if ((figFx() !== 'gaze' && figFx() !== 'swarm') || !p) return void (beam = null);
+  const bl = headBlend[0] ?? {};
+  const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+  const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+  const upx = (X(10) - X(152)) / S, upy = (Y(10) - Y(152)) / S;
+  // Turn and tilt from the tracker's depths: the farther cheek is the side
+  // you turned from; a farther forehead means you look up.
+  const f = cam.faces[0];
+  const RW = Math.hypot(X(454) - X(234), Y(454) - Y(234)) || 1;
+  const rx = (X(454) - X(234)) / RW, ry = (Y(454) - Y(234)) / RW;
+  let yaw = 0, pitch = 0;
+  if (f && f.z.length > 454) {
+    const fw = Math.hypot(f.x[454] - f.x[234], f.y[454] - f.y[234]) || 0.1;
+    yaw = ((f.z[234] - f.z[454]) / fw) * 2.2;
+    pitch = ((f.z[10] - f.z[152]) / fw) * 2.2 + ((bl.eyeLookUpLeft ?? 0) - (bl.eyeLookDownLeft ?? 0)) * 0.3;
+  }
+  let dx = rx * yaw + upx * pitch, dy = ry * yaw + upy * pitch;
+  const m = Math.hypot(dx, dy);
+  // Looking straight at the camera: a short glow ahead, mostly downward-out.
+  if (m < 0.12) (dx = -upx * 0.12), (dy = -upy * 0.12);
+  const l = Math.hypot(dx, dy);
+  const blink = Math.min(bl.eyeBlinkLeft ?? 0, bl.eyeBlinkRight ?? 0);
+  const k = Math.min(1, 0.35 + m * 2) * (blink > 0.45 ? 0 : 1);
+  beam = { x: X(168), y: Y(168), dx: dx / l, dy: dy / l, k: beam ? beam.k + (k - beam.k) * 0.4 : k, S };
+}
+function drawBeam(light: boolean) {
+  const b = beam;
+  if (!b || b.k < 0.05) return;
+  const L = Math.hypot(w, h);
+  const ex = b.x + b.dx * L, ey = b.y + b.dy * L;
+  const px0 = -b.dy, py0 = b.dx;
+  const w0 = b.S * 0.22, w1 = b.S * 0.22 + L * 0.08;
+  const gr = ctx.createLinearGradient(b.x, b.y, ex, ey);
+  gr.addColorStop(0, `rgba(255,240,200,${(0.16 * b.k).toFixed(3)})`);
+  gr.addColorStop(1, 'rgba(255,240,200,0)');
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  ctx.fillStyle = gr;
+  ctx.beginPath();
+  ctx.moveTo(b.x + px0 * w0, b.y + py0 * w0);
+  ctx.lineTo(ex + px0 * w1, ey + py0 * w1);
+  ctx.lineTo(ex - px0 * w1, ey - py0 * w1);
+  ctx.lineTo(b.x - px0 * w0, b.y - py0 * w0);
+  ctx.fill();
+  ctx.restore();
+}
+// Voice shaping's smile: the colours lean warm.
+function smileTick() {
+  const bl = headBlend[0];
+  const smile = bl ? Math.min(1, Math.max(0, ((bl.mouthSmileLeft ?? 0) + (bl.mouthSmileRight ?? 0)) / 2 - 0.1) * 1.6) : 0;
+  // Mood weather: a frown turns the colours cold (below 0).
+  const want = figFx() === 'voice' ? smile : figFx() === 'mood' ? smile - moodStorm : 0;
+  warmK += (want - warmK) * 0.2;
+  if (Math.abs(warmK - warmShown) > 0.04 || (Math.abs(warmK) < 0.01 && warmShown !== 0)) {
+    warmShown = Math.abs(warmK) < 0.01 ? 0 : warmK;
+    buildShades();
+  }
+}
+// Breathing: the tops of your shoulders in the cut-out, against their slow
+// average; a gentle slow breath when that's too still to read.
+let brAvg = -1;
+let brDev = 0;
+let brFrame = -1;
+let brSig = 0;
+function breathTick(now: number) {
+  const m = cam.body;
+  if (figFx() !== 'breath' || !m) return void (breathB = 0);
+  if (bodyFrame !== brFrame) {
+    brFrame = bodyFrame;
+    let x0 = m.w, x1 = -1;
+    for (let x = 0; x < m.w; x += 2) for (let y = 0; y < m.h; y += 2) if (m.data[y * m.w + x] > 0.5) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); break; }
+    if (x1 > x0) {
+      let sum = 0, cnt = 0;
+      const bw = x1 - x0;
+      for (const [a, b] of [[0.12, 0.3], [0.7, 0.88]])
+        for (let x = Math.round(x0 + bw * a); x < x0 + bw * b; x++)
+          for (let y = 0; y < m.h; y++) if (m.data[y * m.w + x] > 0.5) { sum += y; cnt++; break; }
+      if (cnt) {
+        const top = (sum / cnt) * (camMap.sc * cam.height) / m.h;
+        if (brAvg < 0) brAvg = top;
+        brAvg += (top - brAvg) * 0.03;
+        const dev = brAvg - top;
+        brDev += (Math.abs(dev) - brDev) * 0.05;
+        brSig = dev / Math.max(1.5, brDev * 1.6);
+      }
+    }
+  }
+  const slow = Math.sin((now / 5000) * Math.PI * 2);
+  const live = Math.min(1, brDev / 2);
+  breathB = Math.max(-1.5, Math.min(1.5, brSig * live + slow * (1 - live)));
+}
+
+// --- You (camera): the third batch of effects ---------------------------------------
+// Per-particle state for them, grown with the particle arrays.
+let ink = new Int8Array(0); // Ink trail: the colour picked up (index into your 32), or -1
+let inkT = new Float32Array(0); // frames it keeps it
+let sandOn = new Uint8Array(0); // Sand sculpture: resting on you
+let sandX = new Float32Array(0);
+let sandY = new Float32Array(0);
+let inkOn = false;
+function ensureMore() {
+  if (ink.length >= cap) return;
+  const grow = <T extends Int8Array | Float32Array | Uint8Array>(a: T, make: (n: number) => T, fill = 0) => {
+    const b = make(cap);
+    if (fill) b.fill(fill);
+    b.set(a.subarray(0, Math.min(a.length, cap)) as never);
+    return b;
+  };
+  ink = grow(ink, (n) => new Int8Array(n), -1);
+  inkT = grow(inkT, (n) => new Float32Array(n));
+  sandOn = grow(sandOn, (n) => new Uint8Array(n));
+  sandX = grow(sandX, (n) => new Float32Array(n));
+  sandY = grow(sandY, (n) => new Float32Array(n));
+}
+
+// Magnet hands: each raised hand's palm is a pole; the first pulls, the
+// second pushes, and a closed fist flips its pole.
+let poles: { x: number; y: number; sign: number }[] = [];
+function poleTick() {
+  poles = [];
+  if (figFx() !== 'magnet') return;
+  cam.hands.forEach((hd, k) => {
+    const fist = hd.gesture === 'Closed_Fist';
+    poles.push({ x: toSx(hd.x[9]), y: toSy(hd.y[9]), sign: (k === 0 ? -1 : 1) * (fist ? -1 : 1) });
+  });
+}
+function drawPoles(light: boolean) {
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  const R = Math.min(w, h) * 0.06;
+  for (const p of poles) {
+    const gr = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
+    gr.addColorStop(0, p.sign < 0 ? 'rgba(255,110,90,0.5)' : 'rgba(90,170,255,0.5)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = gr;
+    ctx.fillRect(p.x - R, p.y - R, R * 2, R * 2);
+  }
+  ctx.restore();
+}
+
+// Mirror twin: snapshots of you, a twin shown from half a second ago,
+// mirrored, on the side of the screen you're not on.
+const twinShots: { c: HTMLCanvasElement; at: number }[] = [];
+let twinShot: HTMLCanvasElement | null = null;
+let twinX = 0;
+let twinGen = 0;
+let twinAt = 0;
+function twinTick(now: number) {
+  if (figFx() !== 'twin' || !fxHasYou()) {
+    if (twinShot) (twinShot = null), twinGen++;
+    return;
+  }
+  if (now - twinAt < 100) return;
+  twinAt = now;
+  const c = twinShots.length >= 8 ? twinShots.shift()!.c : document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w / 2));
+  c.height = Math.max(1, Math.round(h / 2));
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, c.width, c.height);
+  g.drawImage(lookImage(), 0, 0, c.width, c.height);
+  twinShots.push({ c, at: now });
+  const old = twinShots.find((t) => now - t.at >= 450) ?? twinShots[0];
+  twinShot = old.c;
+  // Mirrored about your own middle, then moved to the far side.
+  const p = headPts[0];
+  const cx = p ? p[p.length - 2] : w / 2;
+  const across = cx < w / 2 ? Math.max(w * 0.42, w - 2 * cx) : -Math.max(w * 0.42, 2 * cx - w);
+  twinX = 2 * cx + across;
+  twinGen++;
+}
+
+// Mood weather: a smile calms and warms; a frown or furrowed brow stirs a
+// cold storm; surprise (brows up, eyes wide) sends out a burst.
+let moodStorm = 0;
+let moodCalm = 0;
+let moodBurst = 0;
+let surprised = false;
+function moodTick(dt: number) {
+  const bl = headBlend[0];
+  if (figFx() !== 'mood' || !bl) return void (moodStorm = moodCalm = moodBurst = 0);
+  const smile = ((bl.mouthSmileLeft ?? 0) + (bl.mouthSmileRight ?? 0)) / 2;
+  const frown = Math.max(((bl.browDownLeft ?? 0) + (bl.browDownRight ?? 0)) / 2, ((bl.mouthFrownLeft ?? 0) + (bl.mouthFrownRight ?? 0)) / 2);
+  const wow = Math.min(bl.browInnerUp ?? 0, ((bl.eyeWideLeft ?? 0) + (bl.eyeWideRight ?? 0)) / 2 + 0.2);
+  const k = 1 - Math.pow(0.1, dt);
+  moodCalm += (Math.min(1, Math.max(0, smile - 0.15) * 2) - moodCalm) * k;
+  moodStorm += (Math.min(1, Math.max(0, frown - 0.2) * 2.5) - moodStorm) * k;
+  if (wow > 0.45 && !surprised) moodBurst = 1;
+  surprised = wow > 0.45 || (surprised && wow > 0.3);
+  moodBurst *= Math.pow(0.02, dt);
+}
+
+// Afterimage burn: holding a pose burns you into the field (your style's
+// detail, in ember colours, and a glowing outline); it fades over about ten seconds.
+const burnCanvas = document.createElement('canvas');
+let burnShotAt = 0;
+function burnTick(now: number, dt: number) {
+  if (figFx() !== 'burn' || !fxHasYou()) {
+    if (burnCanvas.width > 1) burnCanvas.width = burnCanvas.height = 1;
+    return;
+  }
+  const W = Math.max(1, Math.round(w / 2)), H = Math.max(1, Math.round(h / 2));
+  if (burnCanvas.width !== W || burnCanvas.height !== H) (burnCanvas.width = W), (burnCanvas.height = H);
+  const g = burnCanvas.getContext('2d')!;
+  // Fading: about a tenth left after ten seconds.
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = `rgba(0,0,0,${Math.min(1, 1 - Math.pow(0.8, dt)).toFixed(4)})`;
+  g.fillRect(0, 0, W, H);
+  if (now - burnShotAt < 150 || youE > 0.35) return;
+  burnShotAt = now;
+  // Still: your outline, as a glowing edge, burns in a little more.
+  const look = lookImage();
+  const edge = document.createElement('canvas');
+  edge.width = W;
+  edge.height = H;
+  const eg = edge.getContext('2d')!;
+  eg.filter = 'blur(4px)';
+  eg.drawImage(look, 0, 0, W, H);
+  eg.filter = 'none';
+  eg.globalCompositeOperation = 'destination-out';
+  eg.drawImage(look, 0, 0, W, H);
+  eg.globalCompositeOperation = 'source-in';
+  eg.fillStyle = 'rgb(255,130,50)';
+  eg.fillRect(0, 0, W, H);
+  // The picture itself, its light and shade kept, recoloured as embers.
+  const inner = document.createElement('canvas');
+  inner.width = W;
+  inner.height = H;
+  const ig = inner.getContext('2d')!;
+  ig.drawImage(look, 0, 0, W, H);
+  ig.globalCompositeOperation = 'color';
+  ig.fillStyle = 'rgb(255,110,30)';
+  ig.fillRect(0, 0, W, H);
+  ig.globalCompositeOperation = 'destination-in';
+  ig.drawImage(look, 0, 0, W, H);
+  g.globalCompositeOperation = 'lighter';
+  g.globalAlpha = 0.25;
+  g.drawImage(edge, 0, 0);
+  // Lighten, not add: holding still builds it up to the picture, no brighter.
+  g.globalCompositeOperation = 'lighten';
+  g.globalAlpha = 0.3;
+  g.drawImage(inner, 0, 0);
+  g.globalAlpha = 1;
+}
+function drawBurn(light: boolean) {
+  if (burnCanvas.width <= 1) return;
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+  ctx.drawImage(burnCanvas, 0, 0, w, h);
+  ctx.restore();
+}
+
+// Heartbeat: a pulse out from your chest, lub-dub once a second, or on the
+// music's beat when it's playing.
+let heartAt = 0;
+let heartDub = 0;
+function heartTick(now: number) {
+  if (figFx() !== 'heart' || !fxHasYou()) return;
+  const p = headPts[0];
+  let x = w / 2, y = h * 0.75;
+  if (p) {
+    const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+    const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+    const ux = (X(10) - X(152)) / S, uy = (Y(10) - Y(152)) / S;
+    x = X(152) - ux * S * 1.3;
+    y = Math.min(h - 10, Y(152) - uy * S * 1.3);
+  }
+  const R = Math.min(w, h);
+  if (heartDub && now >= heartDub) {
+    heartDub = 0;
+    addWave('ripple', x, y, { force: 0.5, width: R * 0.05, speed: 1.4, quiet: true });
+  }
+  const beat = reacting() ? audio.levels.beat && now - heartAt > 280 : now - heartAt > 1000;
+  if (!beat) return;
+  heartAt = now;
+  heartDub = now + 230;
+  addWave('ripple', x, y, { force: 1, width: R * 0.07, speed: 1.4, quiet: true });
+}
+
+// Sand sculpture: the top of you, column by column, and how much sand is
+// piled on each; a shake sends it all sliding off.
+const SAND_COL = 4;
+let sandTop = new Float32Array(0);
+let sandPile = new Float32Array(0);
+let sandFor: ObField | null = null;
+function sandTick() {
+  if (figFx() !== 'sand') return;
+  ensureMore();
+  const f = obField;
+  if (f && f !== sandFor) {
+    sandFor = f;
+    const N = Math.ceil(w / SAND_COL);
+    if (sandTop.length !== N) (sandTop = new Float32Array(N)), (sandPile = new Float32Array(N));
+    for (let c = 0; c < N; c++) {
+      const gx = Math.min(f.W - 1, ((c * SAND_COL) / OB_CELL) | 0);
+      let top = -1;
+      for (let gy = 0; gy < f.H; gy++) if (f.sd[gy * f.W + gx] < 0) { top = gy * OB_CELL; break; }
+      sandTop[c] = top;
+    }
+  }
+  // Shaken (or moved fast): everything slides off.
+  if (youE > 1) {
+    sandPile.fill(0);
+    for (let i = 0; i < Math.min(n, sandOn.length); i++)
+      if (sandOn[i]) {
+        sandOn[i] = 0;
+        vx[i] = (Math.random() - 0.5) * 4;
+        vy[i] = -Math.random() * 2;
+      }
+  }
+}
+
+// The per-particle forces of this batch.
+function moreForces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: ObField | null) => void) | null {
+  inkOn = fx === 'ink' && !!rvShades;
+  const f2 = fx2Forces(fx);
+  if (f2) return f2;
+  if (fx === 'magnet') {
+    poleTick();
+    if (!poles.length) return null;
+    const R = Math.min(w, h) * 0.4;
+    return (i, dt) => {
+      for (const p of poles) {
+        const dx = px[i] - p.x, dy = py[i] - p.y;
+        const d = Math.hypot(dx, dy);
+        if (d > R || d < 2) continue;
+        const f = 0.7 * (1 - d / R) * Math.min(1, d / 20) * p.sign * dt;
+        // Pulled in a little round, so it swirls into the pole rather than piling.
+        vx[i] += (dx / d) * f + (p.sign < 0 ? (-dy / d) * f * -0.3 : 0);
+        vy[i] += (dy / d) * f + (p.sign < 0 ? (dx / d) * f * -0.3 : 0);
+      }
+    };
+  }
+  if (fx === 'ink' && rvShades) {
+    ensureMore();
+    return (i, dt, ob) => {
+      if (inkT[i] > 0) inkT[i] -= dt;
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      const c = gy * ob.W + gx;
+      const d = ob.sd[c];
+      if (d > 8) return;
+      // Touching you: your colour just inside the edge here.
+      const ix = px[i] - ob.nx[c] * (d + 10), iy = py[i] - ob.ny[c] * (d + 10);
+      const rx = (ix / RV) | 0, ry = (iy / RV) | 0;
+      if (rx < 0 || ry < 0 || rx >= rvW || ry >= rvH) return;
+      const r = rvGrid[ry * rvW + rx];
+      if (r < 0) return;
+      ink[i] = r;
+      inkT[i] = 600;
+    };
+  }
+  if (fx === 'mood' && (moodStorm > 0.02 || moodCalm > 0.02 || moodBurst > 0.02)) {
+    const st = moodStorm, calm = moodCalm, burst = moodBurst;
+    const T = performance.now() / 1000;
+    const R = Math.min(w, h) * 0.5;
+    return (i, dt, ob) => {
+      if (calm > 0) {
+        const k = Math.pow(1 - 0.04 * calm, dt);
+        vx[i] *= k;
+        vy[i] *= k;
+      }
+      if (st > 0) {
+        // Gusts: a swirling, shifting push, plus a shiver.
+        const a = Math.sin(px[i] * 0.011 + T * 1.7) + Math.cos(py[i] * 0.013 - T * 1.3);
+        vx[i] += (Math.cos(a * 2) * 0.5 + (Math.random() - 0.5) * 0.6) * st * dt;
+        vy[i] += (Math.sin(a * 2) * 0.5 + (Math.random() - 0.5) * 0.6) * st * dt;
+      }
+      if (burst > 0.02 && ob) {
+        const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+        if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+        const c = gy * ob.W + gx;
+        const d = ob.sd[c];
+        if (d > 0 && d < R) {
+          const f = burst * 2.2 * (1 - d / R) * dt;
+          vx[i] += ob.nx[c] * f;
+          vy[i] += ob.ny[c] * f;
+        }
+      }
+    };
+  }
+  if (fx === 'moons' && headPts[0]) {
+    ensureFxArrays();
+    const p = headPts[0];
+    const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+    const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+    const cx = p[p.length - 2], cy = p[p.length - 1];
+    const jaw = headBlend[0]?.jawOpen ?? 0;
+    moonA += (0.012 + Math.min(1.5, youE) * 0.05) * 1;
+    const r = S * (1.05 + jaw * 1.3);
+    const moons = [0, 1, 2, 3].map((k) => {
+      const a = moonA * (k % 2 ? -1.3 : 1) + (k * Math.PI) / 2;
+      return [cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.8] as const;
+    });
+    const R = S * 0.6;
+    return (i, dt) => {
+      // Only some particles are moon dust, so the field still flows.
+      if (i % 5) return;
+      const m = moons[(i / 5) & 3];
+      const dx = m[0] - px[i], dy = m[1] - py[i];
+      const d = Math.hypot(dx, dy) || 1;
+      const f = Math.min(1, d / R);
+      vx[i] += ((dx / d) * 1.2 * f - vx[i] * 0.08 - (dy / d) * 0.4) * dt;
+      vy[i] += ((dy / d) * 1.2 * f - vy[i] * 0.08 + (dx / d) * 0.4) * dt;
+      if (d < R) {
+        hot[i] = Math.max(hot[i], HOT * 0.5);
+        ghost[i] = Math.max(ghost[i], 2);
+      }
+    };
+  }
+  if (fx === 'sand' && sandTop.length) {
+    ensureMore();
+    return (i, dt) => {
+      if (sandOn[i]) {
+        // Resting: stays put on you.
+        px[i] = ox[i] = sandX[i];
+        py[i] = oy[i] = sandY[i];
+        vx[i] = vy[i] = 0;
+        return;
+      }
+      vy[i] += 0.22 * dt;
+      const c = (px[i] / SAND_COL) | 0;
+      if (c < 0 || c >= sandTop.length || sandTop[c] < 0 || vy[i] <= 0) return;
+      const surf = sandTop[c] - sandPile[c];
+      if (py[i] < surf - 3 || py[i] > sandTop[c] + 6) return;
+      // Too steep a heap: rolls to the lower side.
+      const lo = c > 0 ? sandTop[c - 1] - sandPile[c - 1] : -1e9;
+      const ro = c < sandTop.length - 1 ? sandTop[c + 1] - sandPile[c + 1] : -1e9;
+      if (Math.max(lo, ro) - surf > 3) {
+        vx[i] += (ro > lo ? 1 : -1) * 0.8;
+        return;
+      }
+      if (sandPile[c] > Math.min(w, h) * 0.12) return;
+      sandOn[i] = 1;
+      sandX[i] = px[i];
+      sandY[i] = surf;
+      sandPile[c] += 0.8;
+    };
+  }
+  if (fx === 'portal' && headPts[0]) {
+    ensureFxArrays();
+    const p = headPts[0];
+    const bl = headBlend[0] ?? {};
+    const jaw = bl.jawOpen ?? 0;
+    if (jaw < 0.12) return null;
+    const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+    const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+    const mx = (X(13) + X(14)) / 2, my = (Y(13) + Y(14)) / 2;
+    const eyes = FACE_EYES.map((ring) => {
+      let ex = 0, ey = 0;
+      for (const q of ring) (ex += X(q)), (ey += Y(q));
+      return [ex / ring.length, ey / ring.length] as const;
+    });
+    const cx = p[p.length - 2], cy = p[p.length - 1];
+    const R = S * (1.5 + jaw * 2.5);
+    const core = S * 0.12;
+    return (i, dt) => {
+      const dx = mx - px[i], dy = my - py[i];
+      const d = Math.hypot(dx, dy) || 1;
+      if (d > R) return;
+      if (d < core) {
+        // Through: out of an eye, flung away from your face.
+        const e = eyes[i & 1];
+        const ox2 = e[0] - cx, oy2 = e[1] - cy;
+        const ol = Math.hypot(ox2, oy2) || 1;
+        px[i] = ox[i] = e[0];
+        py[i] = oy[i] = e[1];
+        const v = S * 0.06 * (0.6 + Math.random() * 0.8);
+        vx[i] = (ox2 / ol) * v + (Math.random() - 0.5) * v * 0.5;
+        vy[i] = (oy2 / ol) * v + (Math.random() - 0.5) * v * 0.5;
+        ghost[i] = 60;
+        hot[i] = HOT;
+        return;
+      }
+      ghost[i] = Math.max(ghost[i], 3);
+      const f = jaw * 1.6 * (1 - d / R) * dt;
+      vx[i] += (dx / d) * f - (dy / d) * f * 0.35;
+      vy[i] += (dy / d) * f + (dx / d) * f * 0.35;
+    };
+  }
+  if (fx === 'swarm' && beam) {
+    ensureFxArrays();
+    const b = beam;
+    const tx = b.x + b.dx * b.S * 3.2, ty = b.y + b.dy * b.S * 3.2;
+    const blink = b.k < 0.1;
+    return (i, dt) => {
+      if (i % 4) return;
+      const dx = tx - px[i], dy = ty - py[i];
+      const d = Math.hypot(dx, dy) || 1;
+      if (blink) {
+        // Blink: scattered.
+        if (d < b.S * 2) {
+          vx[i] -= (dx / d) * 1.5 * dt;
+          vy[i] -= (dy / d) * 1.5 * dt;
+        }
+        return;
+      }
+      const f = Math.min(1, d / (b.S * 0.8));
+      vx[i] += ((dx / d) * 0.9 * f - (dy / d) * 0.3 - vx[i] * 0.05) * dt;
+      vy[i] += ((dy / d) * 0.9 * f + (dx / d) * 0.3 - vy[i] * 0.05) * dt;
+      if (d < b.S) hot[i] = Math.max(hot[i], HOT * 0.35);
+    };
+  }
+  return null;
+}
+let moonA = 0;
+
+// ---- Effects, second set: hands, small face moves, body, time and sound ----
+// A particle taken from the field and put somewhere, hot, as if just made.
+function fxSpawn(x: number, y: number, vX: number, vY: number) {
+  for (let tries = 0; tries < 6; tries++) {
+    const i = (Math.random() * n) | 0;
+    if (free[i] || dead[i] || kid[i]) continue;
+    px[i] = ox[i] = x;
+    py[i] = oy[i] = y;
+    vx[i] = vX;
+    vy[i] = vY;
+    ghost[i] = 90;
+    hot[i] = HOT;
+    if (age[i] > span[i] - FADE_OUT) age[i] = FADE_IN;
+    return i;
+  }
+  return -1;
+}
+// A hand's points on screen, its size (wrist to the middle knuckle) and pinch.
+function handInfo(k: number) {
+  const hd = cam.hands[k];
+  if (!hd) return null;
+  const P = (q: number): [number, number] => [toSx(hd.x[q]), toSy(hd.y[q])];
+  const [wx, wy] = P(0), [mx, my] = P(9);
+  const size = Math.hypot(mx - wx, my - wy) || 40;
+  const [tx, ty] = P(4), [ix, iy] = P(8);
+  return { P, size, palm: [mx, my] as [number, number], tip: [ix, iy] as [number, number], pinch: Math.hypot(tx - ix, ty - iy) / size, pinchAt: [(tx + ix) / 2, (ty + iy) / 2] as [number, number] };
+}
+// The face's centre, size and up direction on screen.
+function faceInfo() {
+  const p = headPts[0];
+  if (!p) return null;
+  const X = (q: number) => p[q * 2], Y = (q: number) => p[q * 2 + 1];
+  const S = Math.hypot(X(10) - X(152), Y(10) - Y(152)) || 100;
+  return { X, Y, S, cx: p[p.length - 2], cy: p[p.length - 1], ux: (X(10) - X(152)) / S, uy: (Y(10) - Y(152)) / S };
+}
+let grabbed = new Uint8Array(0);
+let grabWas = false;
+let grabAt: [number, number] = [0, 0];
+let grabV: [number, number] = [0, 0];
+let grabThrow = 0;
+let clapWas = 1e9;
+let blinkBoth = false;
+let winkWas = [false, false];
+let kissAt = 0;
+let bubbles: { x: number; y: number; r: number; vx: number; vy: number; life: number }[] = [];
+let tongueAt = 0;
+let jawWas = 0;
+let bolts: { pts: [number, number][]; a: number } | null = null;
+let quakeY: number | null = null;
+let quakeAt = 0;
+let beatFlash = 0;
+let beatAt = 0;
+let loud = 0;
+function fx2Tick(now: number, dt: number) {
+  const fx = figFx();
+  if (grabbed.length < cap) grabbed = new Uint8Array(cap);
+  if (fx !== 'grab' && grabWas) (grabbed.fill(0), (grabWas = false));
+  if (fx !== 'kiss') bubbles = [];
+  bolts = null;
+  beatFlash *= Math.pow(0.02, dt);
+  if (n < 50) return;
+  ensureFxArrays();
+  const f = faceInfo();
+  const bl = headBlend[0] ?? {};
+  if (fx === 'grab') {
+    // Pinch: grab what's near; let go: it flies off the way your hand moved.
+    const h = handInfo(0);
+    const pinching = !!h && h.pinch < 0.45;
+    if (h && pinching) {
+      const [x, y] = h.pinchAt;
+      if (grabWas && dt > 0) grabV = [(x - grabAt[0]) / dt, (y - grabAt[1]) / dt];
+      grabAt = [x, y];
+    }
+    if (!pinching && grabWas) grabThrow = 1;
+    grabWas = pinching;
+  }
+  if (fx === 'paint') {
+    // Each fingertip in view leaves a stream behind it.
+    cam.hands.forEach((_, k) => {
+      const h = handInfo(k);
+      if (!h) return;
+      for (let j = 0; j < 6; j++) fxSpawn(h.tip[0] + (Math.random() - 0.5) * 6, h.tip[1] + (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.6);
+    });
+  }
+  if (fx === 'clap') {
+    // Two palms meeting: a shockwave from between them.
+    const a = handInfo(0), b = handInfo(1);
+    const d = a && b ? Math.hypot(a.palm[0] - b.palm[0], a.palm[1] - b.palm[1]) / ((a.size + b.size) / 2) : 1e9;
+    if (d < 1.1 && clapWas >= 1.1 && a && b) {
+      const R = Math.min(w, h);
+      addWave('ripple', (a.palm[0] + b.palm[0]) / 2, (a.palm[1] + b.palm[1]) / 2, { force: 2.2, width: R * 0.08, speed: 2.2 });
+    }
+    clapWas = d;
+  }
+  if (fx === 'blink' && f) {
+    // Both eyes shut: every particle's colour flips round the palette.
+    const both = (bl.eyeBlinkLeft ?? 0) > 0.5 && (bl.eyeBlinkRight ?? 0) > 0.5;
+    if (both && !blinkBoth) for (let i = 0; i < n; i++) (tone[i] = (tone[i] + 0.5) % 1), (hot[i] = Math.max(hot[i], HOT * 0.4));
+    blinkBoth = both;
+  }
+  if (fx === 'wink' && f) {
+    // One eye shut, the other open: a burst of sparks from the shut one.
+    (['eyeBlinkRight', 'eyeBlinkLeft'] as const).forEach((key, s) => {
+      const other = s ? 'eyeBlinkRight' : 'eyeBlinkLeft';
+      const on = (bl[key] ?? 0) > 0.55 && (bl[other] ?? 0) < 0.3;
+      if (on && !winkWas[s]) {
+        const ring = FACE_EYES[s];
+        let ex = 0, ey = 0;
+        ring.forEach((q) => ((ex += f.X(q)), (ey += f.Y(q))));
+        ex /= ring.length;
+        ey /= ring.length;
+        for (let j = 0; j < 140; j++) {
+          const a = Math.random() * Math.PI * 2, v = f.S * (0.02 + Math.random() * 0.05);
+          fxSpawn(ex, ey, Math.cos(a) * v, Math.sin(a) * v);
+        }
+      }
+      winkWas[s] = on;
+    });
+  }
+  if (fx === 'kiss' && f) {
+    // Puckered lips blow bubbles; they float up and pop into particles.
+    const pk = bl.mouthPucker ?? 0;
+    if (pk > 0.45 && now - kissAt > 450) {
+      kissAt = now;
+      const mx = (f.X(13) + f.X(14)) / 2, my = (f.Y(13) + f.Y(14)) / 2;
+      bubbles.push({ x: mx, y: my, r: f.S * (0.06 + Math.random() * 0.06), vx: (Math.random() - 0.5) * f.S * 0.3, vy: -f.S * (0.25 + Math.random() * 0.2), life: 1.6 + Math.random() * 1.2 });
+    }
+    bubbles = bubbles.filter((b) => {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.x += Math.sin(now / 300 + b.r) * 0.4;
+      b.r *= 1 + 0.15 * dt;
+      b.life -= dt;
+      if (b.life > 0) return true;
+      for (let j = 0; j < 70; j++) {
+        const a = (j / 70) * Math.PI * 2, v = b.r * 0.03 * (0.6 + Math.random());
+        fxSpawn(b.x + Math.cos(a) * b.r, b.y + Math.sin(a) * b.r, Math.cos(a) * v, Math.sin(a) * v);
+      }
+      addWave('ripple', b.x, b.y, { force: 0.5, width: b.r, speed: 1.2, quiet: true });
+      return false;
+    });
+  }
+  if (fx === 'tongue' && f) {
+    // Tongue out, or the jaw snapping open: a whip of particles cracks out of the mouth.
+    const jaw = bl.jawOpen ?? 0;
+    const snap = dt > 0 ? (jaw - jawWas) / dt : 0;
+    jawWas = jaw;
+    if (((bl.tongueOut ?? 0) > 0.3 || snap > 4) && now - tongueAt > 600) {
+      tongueAt = now;
+      const mx = (f.X(13) + f.X(14)) / 2, my = (f.Y(13) + f.Y(14)) / 2;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      for (let j = 0; j < 160; j++) {
+        const t = j / 160;
+        // Down from the chin and curling to one side, faster toward the tip.
+        const dx = -f.ux * t + -f.uy * side * t * t * 0.8, dy = -f.uy * t + f.ux * side * t * t * 0.8;
+        const v = f.S * 0.09 * t;
+        fxSpawn(mx + dx * f.S * 0.2, my + dy * f.S * 0.2, dx * v, dy * v);
+      }
+    }
+  }
+  if (fx === 'lightning') {
+    // Between your hands: a jagged arc, brighter as they come together.
+    const a = handInfo(0), b = handInfo(1);
+    if (a && b) {
+      const [x0, y0] = a.palm, [x1, y1] = b.palm;
+      const d = Math.hypot(x1 - x0, y1 - y0);
+      const near = Math.max(0, 1 - d / (Math.min(w, h) * 0.9));
+      const pts: [number, number][] = [];
+      const N = 14;
+      for (let j = 0; j <= N; j++) {
+        const t = j / N, jit = j && j < N ? (Math.random() - 0.5) * d * 0.18 * Math.sin(t * Math.PI) : 0;
+        pts.push([x0 + (x1 - x0) * t + (-(y1 - y0) / (d || 1)) * jit, y0 + (y1 - y0) * t + ((x1 - x0) / (d || 1)) * jit]);
+      }
+      bolts = { pts, a: 0.35 + 0.65 * near };
+    }
+  }
+  if (fx === 'quake' && f) {
+    // A sudden jump or drop of your head: a quake along the floor.
+    const y = f.cy;
+    if (quakeY !== null && dt > 0) {
+      const v = (y - quakeY) / dt / f.S;
+      if (Math.abs(v) > 3.2 && now - quakeAt > 700) {
+        quakeAt = now;
+        addWave('ripple', f.cx, h + Math.min(w, h) * 0.05, { force: 2.4, width: Math.min(w, h) * 0.1, speed: 2 });
+      }
+    }
+    quakeY = y;
+  }
+  if (fx === 'beat' && fxHasYou()) {
+    // On the beat (or twice a second with no music): you flash and the field kicks.
+    const on = reacting() ? audio.levels.beat && now - beatAt > 250 : now - beatAt > 500;
+    if (on) {
+      beatAt = now;
+      beatFlash = 1;
+      const cx = f ? f.cx : w / 2, cy = f ? f.cy + f.S : h * 0.6;
+      addWave('ripple', cx, cy, { force: 1.2, width: Math.min(w, h) * 0.06, speed: 1.8, quiet: true });
+    }
+  }
+  if (fx === 'whisper') {
+    // How loud: the music or microphone level, or how wide your mouth is with none.
+    const lv = reacting() ? audio.levels.level : (bl.jawOpen ?? 0) * 1.2;
+    loud += (lv - loud) * Math.min(1, dt * 8);
+  }
+}
+// The second set's per-particle forces.
+function fx2Forces(fx: Settings['obsFigureFx']): ((i: number, dt: number, ob: ObField | null) => void) | null {
+  if (fx === 'grab' && (grabWas || grabThrow)) {
+    const [gx, gy] = grabAt;
+    const R = Math.min(w, h) * 0.14;
+    const thr = grabThrow;
+    const [tvx, tvy] = grabV;
+    grabThrow = 0;
+    return (i, dt) => {
+      if (thr) {
+        if (grabbed[i]) (grabbed[i] = 0), (vx[i] += tvx / 60 * 1.3 + (Math.random() - 0.5) * 2), (vy[i] += tvy / 60 * 1.3 + (Math.random() - 0.5) * 2);
+        return;
+      }
+      const dx = gx - px[i], dy = gy - py[i];
+      const d = Math.hypot(dx, dy);
+      if (!grabbed[i] && d < R) grabbed[i] = 1;
+      if (!grabbed[i]) return;
+      // Held: sprung to the pinch, swirling a little.
+      vx[i] = vx[i] * 0.8 + (dx * 0.08 - dy * 0.01) * dt;
+      vy[i] = vy[i] * 0.8 + (dy * 0.08 + dx * 0.01) * dt;
+      hot[i] = Math.max(hot[i], HOT * 0.3);
+    };
+  }
+  if (fx === 'lightning' && bolts) {
+    const pts = bolts.pts, a = bolts.a;
+    const R = Math.min(w, h) * 0.06;
+    const [x0, y0] = pts[0], [x1, y1] = pts[pts.length - 1];
+    const L = Math.hypot(x1 - x0, y1 - y0) || 1;
+    const ux = (x1 - x0) / L, uy = (y1 - y0) / L;
+    return (i, dt) => {
+      const rx = px[i] - x0, ry = py[i] - y0;
+      const t = rx * ux + ry * uy;
+      if (t < 0 || t > L) return;
+      const s = -rx * uy + ry * ux;
+      if (Math.abs(s) > R) return;
+      // Thrown off the arc, crackling.
+      const k = (1 - Math.abs(s) / R) * a * dt;
+      vx[i] += (-uy * Math.sign(s || 1) * 1.6 + (Math.random() - 0.5) * 2) * k;
+      vy[i] += (ux * Math.sign(s || 1) * 1.6 + (Math.random() - 0.5) * 2) * k;
+      hot[i] = Math.max(hot[i], HOT * a);
+    };
+  }
+  if (fx === 'rain') {
+    // Rain: everything falls; on you it runs down your outline and drips off.
+    return (i, dt, ob) => {
+      vy[i] += 0.16 * dt;
+      vx[i] *= Math.pow(0.985, dt);
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      const c = gy * ob.W + gx;
+      const d = ob.sd[c];
+      if (d > 6) return;
+      // Along the surface, downhill, and a little off it.
+      let tx = -ob.ny[c], ty = ob.nx[c];
+      if (ty < 0) (tx = -tx), (ty = -ty);
+      vx[i] += (tx * 0.5 + ob.nx[c] * 0.25) * dt;
+      vy[i] += (ty * 0.2 + ob.ny[c] * 0.25) * dt;
+      ghost[i] = Math.max(ghost[i], 2);
+    };
+  }
+  if (fx === 'slowmo' && youE > 0.05) {
+    // Moving fast: the field round you slows right down.
+    const k = Math.min(1, youE * 0.6);
+    const R = Math.min(w, h) * 0.35;
+    return (i, dt, ob) => {
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      const d = ob.sd[gy * ob.W + gx];
+      if (d > R) return;
+      const damp = Math.pow(1 - 0.22 * k * (1 - Math.max(0, d) / R), dt);
+      vx[i] *= damp;
+      vy[i] *= damp;
+    };
+  }
+  if (fx === 'beat' && beatFlash > 0.05) {
+    const fl = beatFlash;
+    return (i, _dt, ob) => {
+      if (!ob) return;
+      const gx = (px[i] / OB_CELL) | 0, gy = (py[i] / OB_CELL) | 0;
+      if (gx < 0 || gy < 0 || gx >= ob.W || gy >= ob.H) return;
+      if (ob.sd[gy * ob.W + gx] < 40) hot[i] = Math.max(hot[i], HOT * fl);
+    };
+  }
+  if (fx === 'whisper' && headPts[0]) {
+    const f = faceInfo()!;
+    const lv = loud;
+    const R = f.S * 3;
+    const mx = (f.X(13) + f.X(14)) / 2, my = (f.Y(13) + f.Y(14)) / 2;
+    return (i, dt) => {
+      const dx = px[i] - mx, dy = py[i] - my;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d > R * (1 + lv * 2)) return;
+      if (lv < 0.45) {
+        // A whisper: a shimmer close to you.
+        const s = (0.1 + lv) * (1 - d / R) * dt;
+        vx[i] += (Math.random() - 0.5) * 3 * s;
+        vy[i] += (Math.random() - 0.5) * 3 * s;
+        if (lv > 0.08) hot[i] = Math.max(hot[i], HOT * 0.2);
+      } else {
+        // A shout: blown away from your mouth.
+        const s = (lv - 0.4) * 3 * (1 - d / (R * (1 + lv * 2))) * dt;
+        vx[i] += (dx / d) * s;
+        vy[i] += (dy / d) * s;
+      }
+    };
+  }
+  return null;
+}
+// What the second set draws: lightning, bubbles, your beat flash.
+function drawFx2(light: boolean) {
+  const fx = figFx();
+  if (fx === 'lightning' && bolts) {
+    ctx.save();
+    ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+    ctx.lineJoin = 'round';
+    for (const [lw, al, col] of [[10, 0.18, '170,200,255'], [4, 0.5, '200,220,255'], [1.6, 1, '255,255,255']] as const) {
+      ctx.lineWidth = lw;
+      ctx.strokeStyle = `rgba(${col},${al * bolts.a})`;
+      ctx.beginPath();
+      bolts.pts.forEach(([x, y], k) => (k ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  if (fx === 'kiss' && bubbles.length) {
+    ctx.save();
+    ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+    for (const b of bubbles) {
+      const gr = ctx.createRadialGradient(b.x - b.r * 0.3, b.y - b.r * 0.3, b.r * 0.1, b.x, b.y, b.r);
+      gr.addColorStop(0, 'rgba(255,255,255,0.25)');
+      gr.addColorStop(0.8, 'rgba(180,220,255,0.06)');
+      gr.addColorStop(1, 'rgba(220,240,255,0.5)');
+      ctx.fillStyle = gr;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (fx === 'beat' && beatFlash > 0.03 && fxHasYou()) {
+    ctx.save();
+    ctx.globalCompositeOperation = light ? 'source-over' : 'lighter';
+    ctx.globalAlpha = beatFlash * 0.45;
+    ctx.drawImage(lookImage(), 0, 0, w, h);
+    ctx.restore();
+  }
+}
+
+let figFxAt = 0;
+function figureFxTick(now: number) {
+  const dt = figFxAt ? Math.min(0.1, (now - figFxAt) / 1000) : 0;
+  figFxAt = now;
+  revealTick(now);
+  dissolveTick(now, dt);
+  echoTick(now);
+  if (figFx() === 'contour') ctPhase += dt * (reacting() ? 0.4 + audio.levels.level * 2.2 : 0.8);
+  emitTick(dt * 60);
+  gazeTick();
+  smileTick();
+  breathTick(now);
+  moodTick(dt);
+  twinTick(now);
+  burnTick(now, dt);
+  heartTick(now);
+  sandTick();
+  fx2Tick(now, dt);
+}
+
+// The silhouette (or the whole head) with the face cut out of it and the
+// features drawn in, in screen pixels; one picture per colour, redrawn when
+// the cut-out or the face moves.
+const faceCuts = new Map<string, { key: string; c: HTMLCanvasElement }>();
+function withFace(colour: string, base: 'body' | 'head') {
+  // The distance grid's copy is plain shapes: never the one to show.
+  const key = [obGridPass, base, bodyFrame, headFrame, settings.obsHead, settings.obsFaceStyle, settings.obsFaceSkin, styleTick() + (base === 'head' ? headLook() + headShape() + headTick3d() : `${headShape()}${headTick3d()}${settings.obsBodyFace}${bodyStyle()}${BODY_MOVING.includes(bodyStyle() ?? '') ? Math.floor(performance.now() / 50) : ''}${settings.obsYouBodyShape}${settings.obsYouBodyAlpha}${cam.poseAt}${settings.obsYouHeadKeep}${settings.obsYouCutAt}${settings.obsYouCutSoft}`), w, h, base === 'head' && headLook() === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  let e = faceCuts.get(colour);
+  if (!e) {
+    if (faceCuts.size > 8) faceCuts.clear();
+    faceCuts.set(colour, (e = { key: '', c: document.createElement('canvas') }));
+  }
+  const c = e.c;
+  if (e.key === key) return c;
+  e.key = key;
+  c.width = Math.max(1, Math.round(w));
+  c.height = Math.max(1, Math.round(h));
+  const g = c.getContext('2d')!;
+  g.fillStyle = colour;
+  const grow = base === 'head' ? settings.obsHead : 1;
+  const st = base === 'body' ? styledBody(colour) : null;
+  if (base === 'body' && !obGridPass) g.globalAlpha = settings.obsYouBodyAlpha;
+  if (st) g.drawImage(st, 0, 0, w, h);
+  else if (base === 'body') {
+    g.drawImage(youBodyMask(colour), 0, 0, w, h);
+    if (youBodyStyle() === 'outline' && !obGridPass) {
+      // Outline: only a line round you, a few pixels in from your edge.
+      const t = document.createElement('canvas');
+      t.width = c.width;
+      t.height = c.height;
+      const tg = t.getContext('2d')!;
+      tg.drawImage(c, 0, 0);
+      const px = Math.max(2, Math.min(w, h) * 0.004);
+      // Erode: what stays inside every shifted copy is the inside; take it away.
+      const inner = document.createElement('canvas');
+      inner.width = c.width;
+      inner.height = c.height;
+      const ig = inner.getContext('2d')!;
+      ig.drawImage(t, 0, 0);
+      ig.globalCompositeOperation = 'destination-in';
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        ig.drawImage(t, Math.cos(a) * px, Math.sin(a) * px);
+      }
+      g.globalCompositeOperation = 'destination-out';
+      g.drawImage(inner, 0, 0);
+      g.globalCompositeOperation = 'source-over';
+    }
+  } else if (!(STYLE_FLOAT.includes(youFaceStyle()) && headShape() === 'face')) {
+    // (A mask that stands on its own is worn with no head under it.)
+    headPts.forEach((p, k) => traceHead(g, p, 'head', headGrow(), undefined, k));
+    paintHead(g);
+  }
+  // Under a drawn head or face, your real head's outline (hair, headphones,
+  // a hood) goes: the body stops at your chin, so the head shape and face
+  // stand on their own instead of over the bumps of your silhouette.
+  g.globalAlpha = 1;
+  if (base === 'body') youHeadBehind(g, colour);
+  if (base === 'head' || settings.obsBodyFace) {
+    // The face a little inside its outline, so a rim stays round it.
+    g.globalCompositeOperation = 'destination-out';
+    for (const p of headPts) traceHead(g, p, 'face', grow * 0.94);
+    g.globalCompositeOperation = 'source-over';
+    headPts.forEach((p, k) => traceHead(g, p, 'features', grow, headBlend[k], k));
+  }
+  drawHeadFront(g);
+  return c;
+}
+// A head shape (a crown, orbits…) with the whole body: what's behind your face,
+// drawn before it; drawHeadFront adds what passes in front.
+// Under a drawn head or face, your own head's outline (hair, headphones, a
+// hood) fades by Your head, cut at Cut line with a soft edge; and with the
+// face on, an open mouth is always a hole through the body too.
+function bodyBelowChin(g: CanvasRenderingContext2D) {
+  const S = settings;
+  g.save();
+  g.globalCompositeOperation = 'destination-out';
+  g.fillStyle = '#000';
+  for (const p of headPts) {
+    // Up the face (chin 152 to forehead 10), and across it.
+    const cx = p[152 * 2], cy = p[152 * 2 + 1];
+    let ux = p[10 * 2] - cx, uy = p[10 * 2 + 1] - cy;
+    const L = Math.hypot(ux, uy);
+    if (!(L > 1)) continue;
+    ux /= L;
+    uy /= L;
+    const rx = -uy, ry = ux;
+    if (S.obsYouHeadKeep < 1) {
+      // From the cut line (the chin at 0), as wide as the shoulders' inner edge, up past the top of the head.
+      const at = S.obsYouCutAt >= 0 ? S.obsYouCutAt * 0.9 : S.obsYouCutAt * 0.6;
+      const bx = cx + ux * L * (at - 0.04), by = cy + uy * L * (at - 0.04), half = L * 1.25, up = L * 3;
+      // The bottom edge slopes down past the neck, so hair over the shoulders
+      // goes too and the shoulders keep a natural slope instead of a flat top.
+      const neck = L * 0.32, drop = L * 0.5 * (1 - Math.max(0, S.obsYouCutAt));
+      g.globalAlpha = 1 - S.obsYouHeadKeep;
+      g.filter = S.obsYouCutSoft > 0 ? `blur(${(S.obsYouCutSoft * L * 0.12).toFixed(1)}px)` : 'none';
+      g.beginPath();
+      g.moveTo(bx + rx * half - ux * drop, by + ry * half - uy * drop);
+      g.lineTo(bx + rx * neck, by + ry * neck);
+      g.lineTo(bx - rx * neck, by - ry * neck);
+      g.lineTo(bx - rx * half - ux * drop, by - ry * half - uy * drop);
+      g.lineTo(bx - rx * half + ux * up, by - ry * half + uy * up);
+      g.lineTo(bx + rx * half + ux * up, by + ry * half + uy * up);
+      g.closePath();
+      g.fill();
+      g.filter = 'none';
+      g.globalAlpha = 1;
+    }
+    if (youLayer('face')) {
+      // The open mouth: the inner lips' outline.
+      g.beginPath();
+      INNER_LIP_LOOP.forEach((q, k) => (k ? g.lineTo(p[q * 2], p[q * 2 + 1]) : g.moveTo(p[q * 2], p[q * 2 + 1])));
+      g.closePath();
+      g.fill();
+    }
+  }
+  g.restore();
+}
+const INNER_LIP_LOOP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
+function youHeadBehind(g: CanvasRenderingContext2D, colour: string) {
+  head3dOn = false;
+  if (headShape() === 'face') return;
+  headPts.forEach((p, k) => {
+    const r = head3d(k, p, 1, colour);
+    if (!r) return;
+    head3dOn = true;
+    g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
+    if (obGridPass && r.split) g.drawImage(r.cf, r.at.x, r.at.y, r.at.s, r.at.s);
+  });
+}
+// The face over a styled body, in the face's own style, with the head shape round it.
+function figFace(g: CanvasRenderingContext2D, colour: string) {
+  youHeadBehind(g, colour);
+  const look = { style: settings.obsFaceStyle, skin: settings.obsFaceSkin };
+  if (settings.obsBodyFace) headPts.forEach((q, k) => traceHead(g, q, 'features', 1, headBlend[k], k, look));
+  drawHeadFront(g);
+}
+
+// Head obstacle: from face tracking, every landmark in screen pixels, eased
+// toward each new detection. Drawn as the whole head (the face outline grown
+// up over the skull) or as the face's features, which move with expressions.
+// Landmark loops, in order: the face outline from the top of the forehead,
+// the eyes, the brows (lines), the nose bridge, and each lip as its own shape
+// so an open mouth opens on the field too.
+const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+const FACE_EYES = [
+  [33, 246, 161, 160, 159, 158, 157, 173, 133, 155, 154, 153, 145, 144, 163, 7],
+  [263, 466, 388, 387, 386, 385, 384, 398, 362, 382, 381, 380, 374, 373, 390, 249],
+];
+const FACE_BROWS = [
+  [70, 63, 105, 66, 107, 55, 65, 52, 53, 46],
+  [300, 293, 334, 296, 336, 285, 295, 282, 283, 276],
+];
+const FACE_NOSE = [168, 6, 197, 195, 5, 4];
+const FACE_NOSE_TIP = [98, 97, 2, 326, 327, 4];
+const faceStyleCanvases: HTMLCanvasElement[] = [];
+const faceStyleCanvas = (slot: number) => (faceStyleCanvases[slot] ??= document.createElement('canvas'));
+// The inside edge of the lips, round the mouth's opening.
+const INNER_LIP = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324, 318, 402, 317, 14, 87, 178, 88, 95];
+const FACE_LIPS = [
+  [61, 185, 40, 39, 37, 0, 267, 269, 270, 409, 291, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191, 78],
+  [291, 375, 321, 405, 314, 17, 84, 181, 91, 146, 61, 78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308],
+];
+let headPts: Float32Array[] = [];
+// The tracked points, eased, before Face shape bends them (headPts is after).
+let headRaw: Float32Array[] = [];
+let faceShapeSig = '';
+// Each face's expression scores (MediaPipe blendshapes, 0..1), for the Cartoon style.
+let headBlend: Record<string, number>[] = [];
+let headFrame = 0;
+let headAt = 0;
+function headTick(now: number) {
+  const faces = cam.faces;
+  if (!faces.length || !cam.ready) {
+    if (headPts.length) (headPts = []), (headRaw = []), headFrame++;
+    return;
+  }
+  // The distance grid rebuilds with each move: at most 60 times a second.
+  if (now - headAt < 16) return;
+  const dt = Math.min(0.1, (now - headAt) / 1000);
+  headAt = now;
+  const same = headPts.length === faces.length;
+  // Follow eases where the head is (how much of the way it gets in a 30th of
+  // a second); the expression (each landmark's place on the face) follows
+  // nearly at once, so a fast mouth or blink isn't smoothed away.
+  const ease = same ? 1 - Math.pow(1 - (0.15 + settings.obsHeadFollow * 0.85), dt * 30) : 1;
+  const snap = same ? 1 - Math.pow(0.1, dt * 30) : 1;
+  const next: Float32Array[] = [];
+  let moved = 0;
+  faces.forEach((f, slot) => {
+    const N = f.x.length;
+    if (N <= 454) return;
+    const prev = headRaw[slot];
+    const fresh = !(prev && prev.length === N * 2 + 2 && same);
+    const out = fresh ? new Float32Array(N * 2 + 2) : prev;
+    // The face's centre (nose bridge, 168), eased; stored after the landmarks.
+    const rx = toSx(f.x[168]), ry = toSy(f.y[168]);
+    const pcx = fresh ? rx : out[N * 2], pcy = fresh ? ry : out[N * 2 + 1];
+    const cx = pcx + (rx - pcx) * ease, cy = pcy + (ry - pcy) * ease;
+    out[N * 2] = cx;
+    out[N * 2 + 1] = cy;
+    for (let k = 0; k < N; k++) {
+      const ox = out[k * 2] - pcx, oy = out[k * 2 + 1] - pcy;
+      const tx = toSx(f.x[k]) - rx, ty = toSy(f.y[k]) - ry;
+      const x = cx + (fresh ? tx : ox + (tx - ox) * snap);
+      const y = cy + (fresh ? ty : oy + (ty - oy) * snap);
+      moved = Math.max(moved, Math.abs(x - out[k * 2]), Math.abs(y - out[k * 2 + 1]));
+      out[k * 2] = x;
+      out[k * 2 + 1] = y;
+    }
+    next.push(out);
+  });
+  headBlend = faces.map((f) => f.blend);
+  const S = settings;
+  const sig = [S.faceWide, S.faceJaw, S.faceChin, S.faceNose, S.faceNoseW, S.faceEyes, S.faceMouth, S.faceExag].join(',');
+  if (next.length !== headPts.length || moved > 0.75 || sig !== faceShapeSig) headFrame++;
+  faceShapeSig = sig;
+  headRaw = next;
+  headPts = sig === '0,0,0,0,0,0,0,0' ? next : next.map(shapeFace);
+}
+// Face shape: the tracked face bent in its own frame (x across, y up, in face
+// lengths from its centre), each part by how near a point is to it. The
+// styles, masks and head shapes are all drawn from these points.
+function shapeFace(p: Float32Array): Float32Array {
+  const S = settings;
+  const ex = S.faceExag;
+  // Exaggerate: bigger eyes, longer nose and chin, a wider mouth, a narrower jaw.
+  const wide = S.faceWide, jaw = S.faceJaw - 0.5 * ex, chin = S.faceChin + 0.7 * ex, nose = S.faceNose + 0.9 * ex, eyes = S.faceEyes + 1 * ex, mouth = S.faceMouth + 0.7 * ex;
+  const o = new Float32Array(p);
+  const tx = p[20], ty = p[21], bx = p[304], by = p[305];
+  const len = Math.hypot(tx - bx, ty - by) || 1;
+  const ux = (tx - bx) / len, uy = (ty - by) / len, rx = -uy, ry = ux;
+  const cx = (tx + bx) / 2, cy = (ty + by) / 2;
+  const loc = (q: number): [number, number] => {
+    const dx = p[q * 2] - cx, dy = p[q * 2 + 1] - cy;
+    return [(dx * rx + dy * ry) / len, (dx * ux + dy * uy) / len];
+  };
+  const mid = (a: number, b: number): [number, number] => {
+    const [ax, ay] = loc(a), [bx2, by2] = loc(b);
+    return [(ax + bx2) / 2, (ay + by2) / 2];
+  };
+  const eyeL = mid(33, 133), eyeR = mid(362, 263), noseTop = loc(168), noseTip = loc(1), mouthC = mid(13, 14);
+  const near = (x: number, y: number, c: [number, number], r: number) => Math.exp(-((x - c[0]) ** 2 + (y - c[1]) ** 2) / (r * r));
+  const N = (p.length - 2) / 2;
+  for (let q = 0; q < N; q++) {
+    let [x, y] = loc(q);
+    const x0 = x, y0 = y;
+    // Width: the whole face; jaw: the lower half, more toward the chin.
+    x *= 1 + 0.22 * wide;
+    if (y0 < 0.05) x *= 1 + 0.3 * jaw * Math.min(1, (0.05 - y0) / 0.4);
+    // Chin: the lowest points move down (or up), the jaw following.
+    if (y0 < -0.15) y -= 0.26 * chin * Math.min(1, (-0.15 - y0) / 0.35);
+    // Eyes: grown about each eye's centre.
+    for (const e of [eyeL, eyeR]) {
+      const w = near(x0, y0, e, 0.12) * 0.8 * eyes;
+      x += (x0 - e[0]) * w;
+      y += (y0 - e[1]) * w;
+    }
+    // Nose: stretched down from the bridge, so the tip goes lower.
+    const wn = near(x0, y0, [noseTip[0], (noseTop[1] + noseTip[1]) / 2], 0.16);
+    y += (y0 - noseTop[1]) * 0.8 * nose * wn;
+    x += (x0 - noseTip[0]) * 0.35 * nose * near(x0, y0, noseTip, 0.08);
+    // Nose width: the nostrils and bridge wider (or narrower) about the nose's middle line.
+    x += (x0 - noseTip[0]) * 0.75 * S.faceNoseW * near(x0, y0, [noseTip[0], noseTip[1] + 0.04], 0.11);
+    // Mouth: wider (or narrower) about its centre.
+    x += (x0 - mouthC[0]) * 0.8 * mouth * near(x0, y0, mouthC, 0.15);
+    o[q * 2] = cx + (rx * x + ux * y) * len;
+    o[q * 2 + 1] = cy + (ry * x + uy * y) * len;
+  }
+  return o;
+}
+// Parts of a mask that stand out from the face: a lion's mane, a bull's horns
+// and nose ring, an eagle's beak, a god's laurel wreath. Anchored to the
+// face's landmarks; in the distance grid, just their shapes.
+// A steady pseudo-random number for strand k, so the mane doesn't flicker.
+const hash = (k: number) => {
+  const v = Math.sin(k * 127.1 + 311.7) * 43758.5453;
+  return v - Math.floor(v);
+};
+function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle' | 'god' | 'oni' | 'ghibli' | 'light' | 'dark', layer: 'back' | 'front', at: (q: number, skull: boolean) => [number, number], cx: number, cy: number, ux: number, uy: number, S: number) {
+  const rx = -uy, ry = ux;
+  const L = ([ox, oy]: [number, number], x: number, y: number): [number, number] => [ox + (rx * x + ux * y) * S, oy + (ry * x + uy * y) * S];
+  const grid = obGridPass;
+  const flat = String(g.fillStyle);
+  g.save();
+  g.lineCap = g.lineJoin = 'round';
+  const paint = (fill: string | CanvasGradient) => {
+    g.fillStyle = grid ? flat : fill;
+    g.fill();
+  };
+  if ((kind === 'lion' || kind === 'oni') && layer === 'back') {
+    // The mane: a ring of fur round the face, and strands over it (an oni's is wild and black).
+    const oni = kind === 'oni';
+    const oval = FACE_OVAL.map((q) => at(q, false));
+    const N = oval.length;
+    const out = oval.map(([x, y], k) => {
+      const dx = x - cx, dy = y - cy;
+      const l = Math.hypot(dx, dy) || 1;
+      const reach = (0.3 + hash(k) * 0.12) * S;
+      return [x + (dx / l) * reach, y + (dy / l) * reach] as [number, number];
+    });
+    g.beginPath();
+    for (let k = 0; k <= N; k++) {
+      const a = out[k % N], b = out[(k + 1) % N];
+      const m: [number, number] = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      k ? g.quadraticCurveTo(a[0], a[1], m[0], m[1]) : g.moveTo(m[0], m[1]);
+    }
+    g.closePath();
+    const rad = g.createRadialGradient(cx, cy, S * 0.3, cx, cy, S * 0.85);
+    rad.addColorStop(0, oni ? '#050505' : '#4a2a0c');
+    rad.addColorStop(0.45, oni ? '#121212' : '#8a5520');
+    rad.addColorStop(0.8, oni ? '#262626' : '#c88a3a');
+    rad.addColorStop(1, oni ? '#3a3a3a' : '#e0aa5a');
+    paint(rad);
+    if (!grid) {
+      const cols = oni ? ['#000', '#1c1c1c', '#333', '#0c0c0c', '#4a4a4a'] : ['#5a3510', '#a56a2a', '#d49a48', '#7a4a18', '#e8b868'];
+      for (let k = 0; k < 260; k++) {
+        const t = (k / 260) * N;
+        const i = Math.floor(t), f = t - i;
+        const a = oval[i % N], b = oval[(i + 1) % N];
+        const x = a[0] + (b[0] - a[0]) * f, y = a[1] + (b[1] - a[1]) * f;
+        const dx = x - cx, dy = y - cy;
+        const l = Math.hypot(dx, dy) || 1;
+        const reach = (0.2 + hash(k + 7) * 0.25) * S;
+        const bend = (hash(k + 13) - 0.5) * 0.5;
+        g.strokeStyle = cols[k % cols.length];
+        g.lineWidth = 1.5 + hash(k + 3) * 3;
+        g.beginPath();
+        g.moveTo(x - (dx / l) * 4, y - (dy / l) * 4);
+        g.quadraticCurveTo(x + (dx / l) * reach * 0.5 - (dy / l) * reach * bend, y + (dy / l) * reach * 0.5 + (dx / l) * reach * bend, x + (dx / l) * reach, y + (dy / l) * reach);
+        g.stroke();
+      }
+    }
+  }
+  if ((kind === 'light' || kind === 'dark') && layer === 'back' && !grid) {
+    // A glow round the head (light only; it isn't part of the obstacle).
+    const L = kind === 'light';
+    const gr = g.createRadialGradient(cx, cy, S * 0.35, cx, cy, S * 0.95);
+    gr.addColorStop(0, L ? 'rgba(255,235,170,0.9)' : 'rgba(110,40,220,0.85)');
+    gr.addColorStop(0.5, L ? 'rgba(255,210,120,0.35)' : 'rgba(60,10,140,0.35)');
+    gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr;
+    g.beginPath();
+    g.arc(cx, cy, S * 0.95, 0, Math.PI * 2);
+    g.fill();
+  }
+  if (kind === 'oni' && layer === 'front') {
+    // Two horns from the brow, gold, curving up.
+    for (const q of [67, 297]) {
+      const base = at(q, false);
+      const s = Math.sign((base[0] - cx) * rx + (base[1] - cy) * ry) || 1;
+      g.beginPath();
+      g.moveTo(...L(base, -s * 0.05, 0));
+      g.quadraticCurveTo(...L(base, s * 0.02, 0.2), ...L(base, s * 0.14, 0.34));
+      g.quadraticCurveTo(...L(base, s * 0.06, 0.15), ...L(base, s * 0.06, -0.01));
+      g.closePath();
+      const gr = g.createLinearGradient(...L(base, 0, 0), ...L(base, s * 0.14, 0.34));
+      gr.addColorStop(0, '#8a5a10');
+      gr.addColorStop(0.5, '#ffd76a');
+      gr.addColorStop(1, '#fff6d0');
+      paint(gr);
+    }
+  } else if (kind === 'ghibli') {
+    // Hair: a soft dark bob behind, and bangs over the brow in front.
+    const oval = FACE_OVAL.map((q) => at(q, true));
+    const N = oval.length;
+    if (layer === 'back') {
+      g.beginPath();
+      oval.forEach(([x, y], k) => {
+        const dx = x - cx, dy = y - cy;
+        const l = Math.hypot(dx, dy) || 1;
+        // Fuller round the crown and sides, ending at the jaw.
+        const up = (dx * ux + dy * uy) / l;
+        const reach = S * (0.06 + Math.max(0, up + 0.3) * 0.08);
+        const px = x + (dx / l) * reach, py = y + (dy / l) * reach;
+        k ? g.lineTo(px, py) : g.moveTo(px, py);
+      });
+      g.closePath();
+      g.moveTo(...L(at(152, false), -0.25, 0.35));
+      const hg = g.createLinearGradient(...L([cx, cy], 0, 0.6), ...L([cx, cy], 0, -0.4));
+      hg.addColorStop(0, '#3a2416');
+      hg.addColorStop(1, '#22140a');
+      // The bob: round the head down to the jaw.
+      g.beginPath();
+      g.moveTo(...L([cx, cy], -0.48, -0.25));
+      g.quadraticCurveTo(...L([cx, cy], -0.62, 0.75), ...L([cx, cy], 0, 0.78));
+      g.quadraticCurveTo(...L([cx, cy], 0.62, 0.75), ...L([cx, cy], 0.48, -0.25));
+      g.quadraticCurveTo(...L([cx, cy], 0, -0.36), ...L([cx, cy], -0.48, -0.25));
+      g.closePath();
+      paint(hg);
+      void N;
+    } else {
+      // Bangs: from temple to temple over the forehead, with a soft uneven fringe.
+      const pts = [127, 162, 21, 54, 103, 67, 109, 10, 338, 297, 332, 284, 251, 389, 356].map((q) => at(q, true));
+      g.beginPath();
+      g.moveTo(...pts[0]);
+      for (const p of pts.slice(1)) g.lineTo(...p);
+      const brow = [356, 300, 293, 334, 296, 336, 9, 107, 66, 105, 63, 70, 127].map((q) => at(q, false));
+      brow.forEach((p, k) => {
+        const lift = k % 2 ? 0.035 : 0.06;
+        g.lineTo(...L(p, 0, lift));
+      });
+      g.closePath();
+      const bg2 = g.createLinearGradient(...L([cx, cy], 0, 0.55), ...L([cx, cy], 0, 0.2));
+      bg2.addColorStop(0, '#22140a');
+      bg2.addColorStop(0.6, '#3e2818');
+      bg2.addColorStop(1, '#2a180c');
+      paint(bg2);
+      if (!grid) {
+        // A soft sheen across the bangs.
+        g.strokeStyle = 'rgba(140,100,70,0.45)';
+        g.lineWidth = S * 0.02;
+        g.beginPath();
+        g.moveTo(...L([cx, cy], -0.25, 0.42));
+        g.quadraticCurveTo(...L([cx, cy], 0, 0.5), ...L([cx, cy], 0.25, 0.42));
+        g.stroke();
+      }
+    }
+  } else if (kind === 'bull' && layer === 'back') {
+    // Horns from the temples: out, then up to a point.
+    for (const [q, side] of [[54, -1], [284, 1]] as const) {
+      const base = at(q, false);
+      const s = Math.sign((base[0] - cx) * rx + (base[1] - cy) * ry) || side;
+      g.beginPath();
+      g.moveTo(...L(base, 0, 0.05));
+      g.quadraticCurveTo(...L(base, s * 0.3, 0.06), ...L(base, s * 0.42, 0.36));
+      g.quadraticCurveTo(...L(base, s * 0.26, 0.0), ...L(base, -s * 0.02, -0.04));
+      g.closePath();
+      const gr = g.createLinearGradient(...L(base, 0, 0), ...L(base, s * 0.42, 0.36));
+      gr.addColorStop(0, '#efe4c8');
+      gr.addColorStop(0.6, '#cdb88c');
+      gr.addColorStop(1, '#2a1c10');
+      paint(gr);
+      if (!grid) {
+        g.strokeStyle = 'rgba(90,70,40,0.5)';
+        g.lineWidth = Math.max(1, S * 0.006);
+        for (let k = 1; k <= 3; k++) {
+          g.beginPath();
+          g.moveTo(...L(base, s * (0.03 + k * 0.035), 0.06 - k * 0.002));
+          g.lineTo(...L(base, s * (0.02 + k * 0.03), -0.035 + k * 0.004));
+          g.stroke();
+        }
+      }
+    }
+  } else if (kind === 'bull' && layer === 'front' && !grid) {
+    // A gold ring through the nose.
+    const n = at(2, false);
+    const c = L(n, 0, -0.045);
+    g.lineWidth = S * 0.014;
+    const gr = g.createLinearGradient(c[0] - S * 0.05, c[1], c[0] + S * 0.05, c[1]);
+    gr.addColorStop(0, '#8a6214');
+    gr.addColorStop(0.5, '#ffe58a');
+    gr.addColorStop(1, '#8a6214');
+    g.strokeStyle = gr;
+    g.beginPath();
+    g.ellipse(c[0], c[1], S * 0.05, S * 0.045, Math.atan2(ry, rx), 0, Math.PI * 2);
+    g.stroke();
+  } else if (kind === 'eagle' && layer === 'front') {
+    // The beak: a lower mandible that drops with the jaw, then the hooked upper beak.
+    const top = at(6, false), nose = at(4, false), lip = at(13, false), low = at(14, false);
+    g.beginPath();
+    g.moveTo(...L(at(61, false), 0.01, 0.01));
+    g.quadraticCurveTo(...L(low, 0, -0.01), ...L(at(291, false), -0.01, 0.01));
+    g.lineTo(...L(low, 0, -0.06));
+    g.closePath();
+    const lg = g.createLinearGradient(...L(low, 0, 0.02), ...L(low, 0, -0.06));
+    lg.addColorStop(0, '#e9b23a');
+    lg.addColorStop(1, '#a86d10');
+    paint(lg);
+    g.beginPath();
+    g.moveTo(...L(top, -0.07, 0.03));
+    g.quadraticCurveTo(...L(nose, -0.19, 0.04), ...L(lip, -0.1, 0.01));
+    g.quadraticCurveTo(...L(lip, -0.03, -0.03), ...L(lip, 0, -0.1));
+    g.quadraticCurveTo(...L(lip, 0.03, -0.03), ...L(lip, 0.1, 0.01));
+    g.quadraticCurveTo(...L(nose, 0.19, 0.04), ...L(top, 0.07, 0.03));
+    g.closePath();
+    const ug = g.createLinearGradient(...L(top, -0.08, 0), ...L(top, 0.08, 0));
+    ug.addColorStop(0, '#c98b16');
+    ug.addColorStop(0.45, '#ffd968');
+    ug.addColorStop(1, '#b07812');
+    paint(ug);
+    if (!grid) {
+      g.strokeStyle = 'rgba(90,55,5,0.7)';
+      g.lineWidth = Math.max(1, S * 0.005);
+      g.stroke();
+      // Nostril slits and a dark hooked tip.
+      g.beginPath();
+      for (const s of [-1, 1]) {
+        g.moveTo(...L(nose, s * 0.03, 0.03));
+        g.lineTo(...L(nose, s * 0.055, 0.015));
+      }
+      g.stroke();
+      g.fillStyle = 'rgba(70,45,10,0.75)';
+      g.beginPath();
+      g.moveTo(...L(lip, -0.02, -0.035));
+      g.quadraticCurveTo(...L(lip, 0, -0.03), ...L(lip, 0.02, -0.035));
+      g.lineTo(...L(lip, 0, -0.1));
+      g.closePath();
+      g.fill();
+    }
+  } else if (kind === 'god' && layer === 'front') {
+    // A laurel wreath over the brow, temple to temple.
+    const path = [162, 21, 54, 103, 67, 109, 10, 338, 297, 332, 284, 251, 389].map((q) => at(q, false));
+    const pts = path.map(([x, y]) => {
+      const dx = x - cx, dy = y - cy;
+      const l = Math.hypot(dx, dy) || 1;
+      return [x + (dx / l) * S * 0.01, y + (dy / l) * S * 0.01] as [number, number];
+    });
+    const leaf = S * 0.045;
+    for (let k = 0; k < pts.length - 1; k++)
+      for (const f of [0, 0.5]) {
+        const [x0, y0] = pts[k], [x1, y1] = pts[k + 1];
+        const x = x0 + (x1 - x0) * f, y = y0 + (y1 - y0) * f;
+        const ang = Math.atan2(y1 - y0, x1 - x0) + (k < pts.length / 2 - 1 ? 0 : Math.PI);
+        for (const s of [-1, 1]) {
+          g.beginPath();
+          g.ellipse(x, y, leaf, leaf * 0.38, ang + s * 0.7, 0, Math.PI * 2);
+          const gr = g.createLinearGradient(x - leaf, y - leaf, x + leaf, y + leaf);
+          gr.addColorStop(0, '#7a5a10');
+          gr.addColorStop(0.5, '#ffe07a');
+          gr.addColorStop(1, '#a07a18');
+          paint(gr);
+        }
+      }
+  }
+  g.restore();
+}
+
+// One face as obstacle shapes, in the colour g is set to.
+// 3D head shapes: the head's pose from the tracker's landmarks (with depth),
+// rendered once per tracked move and drawn as a picture. The obstacle pass
+// reuses the picture whatever its colour.
+let head3dOn = false;
+const head3dCache = new Map<number, { geo: string; key: string; c: HTMLCanvasElement; cf: HTMLCanvasElement; split: boolean; at: { x: number; y: number; s: number } }>();
+// Shapes that wrap round the face: what passes in front of it is drawn over it.
+const HEAD_WRAP = ['round', 'egg', 'horns', 'ears', 'crown', 'spikes', 'antlers', 'orbits', 'crystals', 'thorns', 'lattice', 'melt', 'halo', 'laurel', 'circlet', 'veil', 'visor', 'plumes', 'shards', 'ribbon', 'stars', 'petals', 'smoke', 'atom', 'helm', 'flowers', 'phones', 'jelly', 'cloud', 'saturn', 'cranes', 'gears', 'candles', 'fireflies', 'word', 'perk', 'antennae', 'hair', 'mohawk', 'braids', 'beard', 'collar', 'scarf', 'ruff', 'pauldrons', 'mantle', 'wings', 'hood', 'wizard', 'tophat', 'turban', 'beanie', 'catears', 'lantern', 'fishbowl', 'snowglobe', 'balloon', 'mushroom', 'coral', 'ivy', 'nest', 'bonsai', 'tentacles', 'unicorn', 'frills', 'crest', 'flame', 'waterhalo', 'storm', 'icespikes', 'planets', 'brain', 'cage'];
+function drawHeadFront(g: CanvasRenderingContext2D) {
+  if (!head3dOn) return;
+  headPts.forEach((_, k) => {
+    const e = head3dCache.get(k);
+    if (e?.split) g.drawImage(e.cf, e.at.x, e.at.y, e.at.s, e.at.s);
+  });
+}
+function rgbOf(c: string): [number, number, number] {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(c);
+  if (m) return [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255];
+  const n = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)/.exec(c);
+  return n ? [+n[1] / 255, +n[2] / 255, +n[3] / 255] : [0.8, 0.7, 0.4];
+}
+// Moving shapes redraw 20 times a second; others only when the head moves.
+const headTick3d = () => (HEAD_3D_MOVING.includes(headShape()) ? Math.floor(performance.now() / 50) : 0);
+const headMotion = new Map<number, { x: number; y: number; t: number; move: number; stillAt: number }>();
+// Your head's pose for the 3D heads and avatars: its axes on screen, centre,
+// length, and how it moves.
+function facePose(slot: number, p: Float32Array, grow: number): HeadPose | null {
+  const f = cam.faces[slot];
+  if (!f || f.z.length <= 454) return null;
+  const sc = camMap.sc, mir = camMap.mir;
+  const v = (a: number, b: number): [number, number, number] => [(f.x[b] - f.x[a]) * sc * mir, (f.y[b] - f.y[a]) * sc, (f.z[b] - f.z[a]) * sc];
+  const len = (a: number[]) => Math.hypot(a[0], a[1], a[2]) || 1;
+  const up = v(152, 10);
+  const Lpx = len(up);
+  const U = up.map((x) => x / Lpx) as [number, number, number];
+  const rt = v(234, 454);
+  const d = rt[0] * U[0] + rt[1] * U[1] + rt[2] * U[2];
+  const r0 = rt.map((x, i) => x - U[i] * d);
+  const R = r0.map((x) => x / len(r0)) as [number, number, number];
+  let F: [number, number, number] = [R[1] * U[2] - R[2] * U[1], R[2] * U[0] - R[0] * U[2], R[0] * U[1] - R[1] * U[0]];
+  if (F[2] > 0) F = [-F[0], -F[1], -F[2]];
+  const cx = (p[20] + p[304]) / 2, cy = (p[21] + p[305]) / 2;
+  // How fast the head moves (face lengths a second, eased) and how long it's been still.
+  const now = performance.now();
+  let mo = headMotion.get(slot);
+  if (!mo) headMotion.set(slot, (mo = { x: cx, y: cy, t: now, move: 0, stillAt: now }));
+  const dt = Math.max(0.001, (now - mo.t) / 1000);
+  const spd = Math.hypot(cx - mo.x, cy - mo.y) / Lpx / dt;
+  if (dt < 1) mo.move += (Math.min(1, spd / 1.5) - mo.move) * Math.min(1, dt * 4);
+  if (spd > 0.35) mo.stillAt = now;
+  Object.assign(mo, { x: cx, y: cy, t: now });
+  return { R, U, F, cx, cy, L: Lpx * grow, time: now / 1000, move: mo.move, still: (now - mo.stillAt) / 1000, voice: headBlend[slot]?.jawOpen ?? 0, smile: ((headBlend[slot]?.mouthSmileLeft ?? 0) + (headBlend[slot]?.mouthSmileRight ?? 0)) / 2, brow: headBlend[slot]?.browInnerUp ?? 0 };
+}
+function head3d(slot: number, p: Float32Array, grow: number, colour: string) {
+  const f = cam.faces[slot];
+  if (!f || f.z.length <= 454 || !HEAD_3D_SHAPES.includes(headShape())) return null;
+  const look = headLook();
+  // Same as style, with a shared style (Kintsugi, the masks…): the shape is painted in it.
+  const sty = youLayer('head') && settings.obsYouHead === 'match' ? STYLE_IDS[youFaceStyle()] ?? 0 : 0;
+  const geo = [headFrame, headShape(), grow, w, h, headTick3d(), sty ? `s${sty}:${styleTick()}` : '', HEAD_3D_SHOULDERS.includes(headShape()) ? bodyFrame : 0, headShape() === 'word' ? settings.obsText : ''].join('|');
+  const key = [geo, colour, look, look === 'camera' ? Math.floor(performance.now() / 33) : 0].join('|');
+  let e = head3dCache.get(slot);
+  if (e && (e.key === key || (obGridPass && e.geo === geo))) return e;
+  const pose = facePose(slot, p, grow);
+  if (!pose) return null;
+  const P = cam.poses[0];
+  if (slot === 0 && P && P.v[11] > 0.4 && P.v[12] > 0.4) pose.sh = [[toSx(P.x[11]), toSy(P.y[11])], [toSx(P.x[12]), toSy(P.y[12])]];
+  const sc = camMap.sc, mir = camMap.mir;
+  const paint: HeadPaint = { col: rgbOf(colour), fill: 'colour', glow: look === 'light' ? 1 : look === 'dark' ? 2 : 0, word: settings.obsText };
+  if (look === 'camera') Object.assign(paint, { fill: 'camera', video: cam.video, vid: [toSx(0), toSy(0), sc * mir, sc] });
+  else if (look !== 'plain') Object.assign(paint, { fill: 'texture', tex: bodyMaterial(look as MaskKind), texKey: look });
+  if (sty) paint.style = { id: sty, inp: styleInputs(colour, slot) };
+  if (!e) head3dCache.set(slot, (e = { geo: '', key: '', c: document.createElement('canvas'), cf: document.createElement('canvas'), split: false, at: { x: 0, y: 0, s: 0 } }));
+  e.split = HEAD_WRAP.includes(headShape());
+  const at = renderHead3D(e.c, headShape(), pose, paint, e.split ? e.cf : undefined);
+  if (!at) return null;
+  e.at = at;
+  e.geo = geo;
+  e.key = key;
+  return e;
+}
+// Head shapes, in the face's own frame: x across, y up the face, in face
+// lengths (chin to forehead) from its centre. The face sits at y -0.5..0.5,
+// about 0.8 wide. Own shapes replace the face outline; the rest add to it.
+const HEAD_OWN = ['round', 'egg', 'block'];
+// 3D shapes that are a whole head; the rest sit round your face.
+const HEAD_SOLID = ['block', 'shatter', 'sliced', 'metal'];
+function headShapeTrace(g: CanvasRenderingContext2D, shape: string, cx: number, cy: number, ux: number, uy: number, L: number) {
+  const rx = -uy, ry = ux;
+  const at = (x: number, y: number): [number, number] => [cx + (rx * x + ux * y) * L, cy + (ry * x + uy * y) * L];
+  const poly = (pts: [number, number][]) => {
+    g.beginPath();
+    pts.forEach(([x, y], k) => (k ? g.lineTo(...at(x, y)) : g.moveTo(...at(x, y))));
+    g.closePath();
+    g.fill();
+  };
+  // A closed outline round the centre, radius x and y from t (0 = right, π/2 = top).
+  const loop = (f: (t: number) => [number, number]) => {
+    const pts: [number, number][] = [];
+    for (let k = 0; k < 64; k++) pts.push(f((k / 64) * Math.PI * 2));
+    poly(pts);
+  };
+  const both = (pts: [number, number][]) => {
+    poly(pts);
+    poly(pts.map(([x, y]) => [-x, y]));
+  };
+  if (shape === 'round') loop((t) => [Math.cos(t) * 0.68, 0.1 + Math.sin(t) * 0.68]);
+  else if (shape === 'egg') loop((t) => [Math.cos(t) * 0.52 * (1 + 0.16 * Math.sin(t)), 0.12 + Math.sin(t) * 0.72]);
+  else if (shape === 'block') {
+    const pts: [number, number][] = [];
+    const r = 0.14, x0 = 0.5 - r, yT = 0.78 - r, yB = -0.6 + r;
+    const arc = (ox: number, oy: number, a0: number) => {
+      for (let k = 0; k <= 6; k++) pts.push([ox + Math.cos(a0 + (k / 6) * (Math.PI / 2)) * r, oy + Math.sin(a0 + (k / 6) * (Math.PI / 2)) * r]);
+    };
+    arc(x0, yT, 0);
+    arc(-x0, yT, Math.PI / 2);
+    arc(-x0, yB, Math.PI);
+    arc(x0, yB, Math.PI * 1.5);
+    poly(pts);
+  } else if (shape === 'horns') {
+    for (const s of [1, -1]) {
+      g.beginPath();
+      g.moveTo(...at(s * 0.44, 0.4));
+      g.quadraticCurveTo(...at(s * 0.82, 0.55), ...at(s * 0.7, 1.12));
+      g.quadraticCurveTo(...at(s * 0.5, 0.72), ...at(s * 0.16, 0.62));
+      g.closePath();
+      g.fill();
+    }
+  } else if (shape === 'ears') both([[0.12, 0.66], [0.46, 1.1], [0.5, 0.38]]);
+  else if (shape === 'crown') {
+    const pts: [number, number][] = [[-0.44, 0.5], [-0.46, 1.0], [-0.3, 0.8], [-0.15, 1.04], [0, 0.82], [0.15, 1.04], [0.3, 0.8], [0.46, 1.0], [0.44, 0.5]];
+    poly(pts);
+  } else if (shape === 'spikes') {
+    const pts: [number, number][] = [];
+    const n = 9;
+    for (let k = 0; k <= n * 2; k++) {
+      const t = Math.PI * (0.04 + (0.92 * k) / (n * 2));
+      const r = k % 2 ? 1.05 : 0.6;
+      pts.push([Math.cos(t) * r * 0.9, 0.12 + Math.sin(t) * r]);
+    }
+    pts.push([-0.4, 0.1], [0.4, 0.1]);
+    poly(pts);
+  }
+}
+function traceHead(g: CanvasRenderingContext2D, p: Float32Array, parts: 'head' | 'features' | 'face', grow: number, blend?: Record<string, number>, slot = 0, look?: { style: Settings['obsFaceStyle']; skin: Settings['obsFaceSkin'] }) {
+  // Up the face: chin (152) to the top of the forehead (10).
+  const tx = p[20], ty = p[21], bx = p[304], by = p[305];
+  const len = Math.hypot(tx - bx, ty - by) || 1;
+  const ux = (tx - bx) / len, uy = (ty - by) / len;
+  const cx = (tx + bx) / 2, cy = (ty + by) / 2;
+  // A landmark, grown about the face's centre; skull: the upper half rises above the hairline.
+  const at = (q: number, skull: boolean): [number, number] => {
+    let dx = p[q * 2] - cx;
+    let dy = p[q * 2 + 1] - cy;
+    if (skull) {
+      const up = dx * ux + dy * uy;
+      if (up > 0) (dx += ux * up * 0.45), (dy += uy * up * 0.45);
+    }
+    return [cx + dx * grow, cy + dy * grow];
+  };
+  // A smooth curve through the midpoints, the points as handles.
+  const curve = (idx: number[], closed: boolean, skull = false) => {
+    const P = idx.map((q) => at(q, skull));
+    const N = P.length;
+    const mid = (a: number, b: number) => [(P[a][0] + P[b][0]) / 2, (P[a][1] + P[b][1]) / 2] as const;
+    if (closed) {
+      g.moveTo(...mid(0, 1));
+      for (let k = 1; k <= N; k++) g.quadraticCurveTo(P[k % N][0], P[k % N][1], ...mid(k % N, (k + 1) % N));
+      g.closePath();
+    } else {
+      g.moveTo(P[0][0], P[0][1]);
+      for (let k = 1; k < N - 1; k++) g.quadraticCurveTo(P[k][0], P[k][1], ...mid(k, k + 1));
+      g.lineTo(P[N - 1][0], P[N - 1][1]);
+    }
+  };
+  if (parts !== 'features') {
+    // The whole head, or just the face outline (to cut out of the silhouette).
+    const shape = parts === 'head' ? headShape() : 'face';
+    if (shape !== 'face') {
+      const r = head3d(slot, p, grow, String(g.fillStyle));
+      head3dOn = !!r;
+      if (r) {
+        // Pieces round the face (a crown, horns…) keep your face's own outline.
+        if (!HEAD_SOLID.includes(shape)) {
+          g.beginPath();
+          curve(FACE_OVAL, true, false);
+          g.fill();
+        }
+        g.drawImage(r.c, r.at.x, r.at.y, r.at.s, r.at.s);
+        // The obstacle is all of it; on screen the front goes over the face (drawHeadFront).
+        if (obGridPass && r.split) g.drawImage(r.cf, r.at.x, r.at.y, r.at.s, r.at.s);
+        return;
+      }
+    }
+    if (!HEAD_OWN.includes(shape)) {
+      g.beginPath();
+      curve(FACE_OVAL, true, parts === 'head');
+      g.fill();
+    }
+    if (shape !== 'face') headShapeTrace(g, shape, cx, cy, ux, uy, len * grow);
+    return;
+  }
+  // Face features: line widths scale with the face, so they hold at any distance.
+  // No outline: the flow runs across the face and round each feature.
+  const lw = Math.max(2.5, len * grow * 0.016);
+  const style = look?.style ?? settings.obsFaceStyle;
+  if (style !== 'drawn') {
+    g.save();
+    g.strokeStyle = g.fillStyle;
+    g.lineCap = g.lineJoin = 'round';
+    const N = Math.min(p.length >> 1, 478);
+    if (style === 'skin') {
+      // The whole face as filled triangles of the tracker's mesh.
+      const tris = FACE_TRIS;
+      const skin = look?.skin ?? settings.obsFaceSkin;
+      const f = cam.faces[slot];
+      // How lit a triangle is (0..1): facing the camera, and a little from above.
+      const litOf = (a: number, b2: number, c: number) => {
+        if (!f || f.z.length <= c) return 1;
+        const x1 = f.x[b2] - f.x[a], y1 = f.y[b2] - f.y[a], z1 = f.z[b2] - f.z[a];
+        const x2 = f.x[c] - f.x[a], y2 = f.y[c] - f.y[a], z2 = f.z[c] - f.z[a];
+        const nx = y1 * z2 - z1 * y2, ny = z1 * x2 - x1 * z2, nz = x1 * y2 - y1 * x2;
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        return Math.min(1, Math.abs(nz / nl) * 0.8 + Math.max(0, -ny / nl) * 0.25);
+      };
+      const tri = (a: number, b2: number, c: number) => {
+        g.beginPath();
+        g.moveTo(...at(a, false));
+        g.lineTo(...at(b2, false));
+        g.lineTo(...at(c, false));
+        g.closePath();
+      };
+      const extras = skin === 'lion' || skin === 'bull' || skin === 'eagle' || skin === 'god' || skin === 'oni' || skin === 'ghibli' || skin === 'light' || skin === 'dark';
+      if (extras) headExtras(g, skin, 'back', at, cx, cy, ux, uy, len * grow);
+      if (obGridPass || skin === 'flat' || skin === 'shaded' || (skin === 'camera' && !cam.ready)) {
+        // The distance grid only needs the shape; Flat is one colour, Shaded
+        // each triangle lit by how much it faces the camera.
+        const base = g.globalAlpha;
+        g.lineWidth = 0.75;
+        for (let t = 0; t < tris.length; t += 3) {
+          const a = tris[t], b2 = tris[t + 1], c = tris[t + 2];
+          if (!obGridPass && skin === 'shaded') {
+            const lit = litOf(a, b2, c);
+            g.globalAlpha = base * (0.5 + 0.5 * lit * lit);
+          }
+          tri(a, b2, c);
+          g.fill();
+          // A hairline of the same colour closes the seams between triangles.
+          if (obGridPass || skin !== 'shaded') g.stroke();
+        }
+        g.globalAlpha = base;
+      } else if (skin === 'thermal') {
+        // Heat by depth: the parts nearest the camera hottest.
+        let zLo = 1e9, zHi = -1e9;
+        if (f) for (let k = 0; k < Math.min(468, f.z.length); k++) (zLo = Math.min(zLo, f.z[k])), (zHi = Math.max(zHi, f.z[k]));
+        g.lineWidth = 0.75;
+        for (let t = 0; t < tris.length; t += 3) {
+          const a = tris[t], b2 = tris[t + 1], c = tris[t + 2];
+          const z = f && f.z.length > c ? (f.z[a] + f.z[b2] + f.z[c]) / 3 : zHi;
+          const u = zHi > zLo ? (zHi - z) / (zHi - zLo) : 0.5;
+          const [r, gg, b] = heatRgb(0.45 + 0.55 * u * (0.8 + 0.2 * litOf(a, b2, c)));
+          g.fillStyle = g.strokeStyle = `rgb(${r | 0} ${gg | 0} ${b | 0})`;
+          tri(a, b2, c);
+          g.fill();
+          g.stroke();
+        }
+      } else if (skin === 'camera') {
+        // Your own face from the camera, inside the mesh (grown with Head size).
+        g.save();
+        g.beginPath();
+        for (let t = 0; t < tris.length; t += 3) {
+          g.moveTo(...at(tris[t], false));
+          g.lineTo(...at(tris[t + 1], false));
+          g.lineTo(...at(tris[t + 2], false));
+          g.closePath();
+        }
+        g.clip('nonzero');
+        g.translate(cx, cy);
+        g.scale(grow, grow);
+        g.translate(-cx, -cy);
+        g.translate(toSx(0), toSy(0));
+        g.scale(camMap.sc * camMap.mir, camMap.sc);
+        g.drawImage(cam.video, 0, 0);
+        g.restore();
+      } else if (STYLE_IDS[skin]) {
+        // The procedural styles, drawn on the GPU over the face's 3D mesh.
+        const zs = f ? camMap.sc * grow : 0;
+        const r = renderFace(faceStyleCanvas(slot), skin, (q) => at(q, false), (q) => (f && f.z.length > q ? f.z[q] * zs : 0), len * grow, styleInputs(String(g.fillStyle), slot));
+        if (r) g.drawImage(faceStyleCanvas(slot), r.x, r.y, r.w, r.h);
+      } else {
+        // A painted mask, each triangle of it warped onto its triangle of
+        // your face, then shaded so it takes the face's shape.
+        const img = faceMask(skin as MaskKind);
+        // Painted, flat-lit styles take less shading.
+        const shadeK = skin === 'ghibli' || skin === 'light' ? 0.3 : 0.65;
+        const W = img.width;
+        for (let t = 0; t < tris.length; t += 3) {
+          const a = tris[t], b2 = tris[t + 1], c = tris[t + 2];
+          let [x0, y0] = at(a, false), [x1, y1] = at(b2, false), [x2, y2] = at(c, false);
+          const u0 = FACE_UV[a * 2] * W, v0 = FACE_UV[a * 2 + 1] * W;
+          const u1 = FACE_UV[b2 * 2] * W, v1 = FACE_UV[b2 * 2 + 1] * W;
+          const u2 = FACE_UV[c * 2] * W, v2 = FACE_UV[c * 2 + 1] * W;
+          const d = u0 * (v1 - v2) + u1 * (v2 - v0) + u2 * (v0 - v1);
+          if (!d) continue;
+          // The affine map from the texture's triangle to the face's.
+          const ma = (x0 * (v1 - v2) + x1 * (v2 - v0) + x2 * (v0 - v1)) / d;
+          const mb = (y0 * (v1 - v2) + y1 * (v2 - v0) + y2 * (v0 - v1)) / d;
+          const mc = (x0 * (u2 - u1) + x1 * (u0 - u2) + x2 * (u1 - u0)) / d;
+          const md = (y0 * (u2 - u1) + y1 * (u0 - u2) + y2 * (u1 - u0)) / d;
+          const me = (x0 * (u1 * v2 - u2 * v1) + x1 * (u2 * v0 - u0 * v2) + x2 * (u0 * v1 - u1 * v0)) / d;
+          const mf = (y0 * (u1 * v2 - u2 * v1) + y1 * (u2 * v0 - u0 * v2) + y2 * (u0 * v1 - u1 * v0)) / d;
+          // Clip a hair outside the triangle, so no seams show between them.
+          const gx = (x0 + x1 + x2) / 3, gy = (y0 + y1 + y2) / 3;
+          const grow1 = (x: number, y: number): [number, number] => {
+            const l = Math.hypot(x - gx, y - gy) || 1;
+            return [x + ((x - gx) / l) * 0.6, y + ((y - gy) / l) * 0.6];
+          };
+          [x0, y0] = grow1(x0, y0);
+          [x1, y1] = grow1(x1, y1);
+          [x2, y2] = grow1(x2, y2);
+          g.save();
+          g.beginPath();
+          g.moveTo(x0, y0);
+          g.lineTo(x1, y1);
+          g.lineTo(x2, y2);
+          g.closePath();
+          g.clip();
+          g.save();
+          g.transform(ma, mb, mc, md, me, mf);
+          g.drawImage(img, 0, 0);
+          g.restore();
+          const shade = 1 - litOf(a, b2, c);
+          if (shade > 0.02) {
+            g.fillStyle = `rgba(0,0,0,${(shade * shadeK).toFixed(3)})`;
+            g.fill();
+          }
+          g.restore();
+        }
+      }
+      // An open mouth is a hole through the face, not stretched lips.
+      if (Math.hypot(p[26] - p[28], p[27] - p[29]) > len * 0.012) {
+        g.save();
+        g.globalCompositeOperation = 'destination-out';
+        g.beginPath();
+        INNER_LIP.forEach((q, k) => (k ? g.lineTo(...at(q, false)) : g.moveTo(...at(q, false))));
+        g.closePath();
+        g.fill();
+        g.restore();
+      }
+      if (extras) headExtras(g, skin, 'front', at, cx, cy, ux, uy, len * grow);
+    } else if (style === 'mesh' || style === 'lines') {
+      // The tracker's own edges: the whole triangle mesh, or the feature contours.
+      const edges = style === 'mesh' ? cam.mesh : cam.features;
+      g.lineWidth = style === 'mesh' ? Math.max(1.5, lw * 0.35) : Math.max(2, lw * 0.7);
+      g.beginPath();
+      for (const { start, end } of edges) {
+        if (start >= N || end >= N) continue;
+        g.moveTo(...at(start, false));
+        g.lineTo(...at(end, false));
+      }
+      g.stroke();
+    } else if (style === 'dots') {
+      // Every landmark as a dot.
+      const r = Math.max(1.5, lw * 0.4);
+      g.beginPath();
+      for (let k = 0; k < N; k++) {
+        const [x, y] = at(k, false);
+        g.moveTo(x + r, y);
+        g.arc(x, y, r, 0, Math.PI * 2);
+      }
+      g.fill();
+    } else if (style === 'anime' || style === 'demon' || style === 'shonen' || style === 'oni') {
+      const b = blend ?? {};
+      const S = len * grow;
+      // Face-space: right (rx, ry) and up (ux, uy), in units of the face's height.
+      const rx = -uy, ry = ux;
+      const L = (ox: number, oy: number, x: number, y: number): [number, number] => [ox + (rx * x + ux * y) * S, oy + (ry * x + uy * y) * S];
+      const mid = (a: number, c: number) => {
+        const [x1, y1] = at(a, false), [x2, y2] = at(c, false);
+        return [(x1 + x2) / 2, (y1 + y2) / 2] as [number, number];
+      };
+      const smile = ((b.mouthSmileLeft ?? 0) + (b.mouthSmileRight ?? 0)) / 2;
+      const jaw = b.jawOpen ?? 0;
+      const [mx, my] = mid(13, 14);
+      const poly = (pts: [number, number][]) => {
+        g.moveTo(pts[0][0], pts[0][1]);
+        for (const [x, y] of pts.slice(1)) g.lineTo(x, y);
+        g.closePath();
+      };
+      // Each eye: its centre, which way is outward (-1 or 1 along right), how shut it is.
+      const eyes = ([[33, 133, 'Right', 468], [263, 362, 'Left', 473]] as const).map(([o, i, side, iris]) => {
+        const [ex, ey] = mid(o, i);
+        const [ox, oy] = at(o, false);
+        const out = Math.sign((ox - ex) * rx + (oy - ey) * ry) || 1;
+        const shut = Math.min(1, (b[`eyeBlink${side}`] ?? 0) * 1.15);
+        const [ix, iy] = p.length >= 478 * 2 ? at(iris, false) : [ex, ey];
+        return { ex, ey, out, shut, ix, iy, wide: b[`eyeWide${side}`] ?? 0 };
+      });
+      if (style === 'anime') {
+        for (const e of eyes) {
+          const ew = 0.1, eh = 0.13 * (1 + e.wide * 0.25);
+          if (e.shut > 0.6) {
+            // Shut: a curve, smiling eyes bend the other way.
+            const bend = smile > 0.3 ? 0.035 : -0.02;
+            g.lineWidth = lw * 1.3;
+            g.beginPath();
+            g.moveTo(...L(e.ex, e.ey, -ew, 0));
+            g.quadraticCurveTo(...L(e.ex, e.ey, 0, bend * 2), ...L(e.ex, e.ey, ew, 0));
+            g.stroke();
+            continue;
+          }
+          const open = 1 - e.shut;
+          // The lash line: heavy, flicked out at the corner.
+          g.lineWidth = lw * 1.8;
+          g.beginPath();
+          g.moveTo(...L(e.ex, e.ey, -e.out * ew, eh * 0.3 * open));
+          g.quadraticCurveTo(...L(e.ex, e.ey, 0, eh * 0.75 * open), ...L(e.ex, e.ey, e.out * ew, eh * 0.3 * open));
+          g.lineTo(...L(e.ex, e.ey, e.out * ew * 1.25, eh * 0.42 * open));
+          g.stroke();
+          // A big iris with a highlight cut out of it.
+          const [cx2, cy2] = [e.ex + (e.ix - e.ex) * 0.6, e.ey + (e.iy - e.ey) * 0.6];
+          const ir = 0.066 * S;
+          g.beginPath();
+          g.ellipse(cx2, cy2, ir, ir * 1.3 * open, Math.atan2(ry, rx), 0, Math.PI * 2);
+          const [hx, hy] = L(cx2, cy2, 0.02, 0.025 * open);
+          g.moveTo(hx + ir * 0.3, hy);
+          g.arc(hx, hy, ir * 0.3, 0, Math.PI * 2);
+          g.fill('evenodd');
+          // A thin lower lid.
+          g.lineWidth = lw * 0.6;
+          g.beginPath();
+          g.moveTo(...L(e.ex, e.ey, -ew * 0.5, -eh * 0.62 * open));
+          g.quadraticCurveTo(...L(e.ex, e.ey, 0, -eh * 0.72 * open), ...L(e.ex, e.ey, ew * 0.5, -eh * 0.62 * open));
+          g.stroke();
+          // A thin brow, high, lifting with the brows.
+          const lift = ((b.browInnerUp ?? 0) * 0.5 + (b[`browOuterUp${e.out > 0 ? 'Left' : 'Right'}`] ?? 0) * 0.3) * 0.05;
+          g.lineWidth = lw * 0.8;
+          g.beginPath();
+          g.moveTo(...L(e.ex, e.ey, -ew * 0.9, 0.16 + lift));
+          g.quadraticCurveTo(...L(e.ex, e.ey, 0, 0.19 + lift), ...L(e.ex, e.ey, ew * 0.9, 0.16 + lift));
+          g.stroke();
+        }
+        // A tiny nose.
+        const [nx, ny] = at(4, false);
+        g.lineWidth = lw * 0.8;
+        g.beginPath();
+        g.moveTo(...L(nx, ny, 0, 0.03));
+        g.lineTo(...L(nx, ny, 0.012, -0.005));
+        g.stroke();
+        // Blush: three short strokes on each cheek.
+        g.lineWidth = lw * 0.6;
+        g.beginPath();
+        for (const q of [50, 280]) {
+          const [kx, ky] = at(q, false);
+          for (let k = -1; k <= 1; k++) {
+            g.moveTo(...L(kx, ky, k * 0.025 - 0.01, -0.012));
+            g.lineTo(...L(kx, ky, k * 0.025 + 0.01, 0.012));
+          }
+        }
+        g.stroke();
+        // A small mouth: a line, or a rounded open shape that drops with the jaw.
+        const mw = 0.05 * (1 + smile * 0.5);
+        if (jaw < 0.12) {
+          g.lineWidth = lw;
+          g.beginPath();
+          g.moveTo(...L(mx, my, -mw, smile * 0.015));
+          g.quadraticCurveTo(...L(mx, my, 0, -0.01 - smile * 0.03), ...L(mx, my, mw, smile * 0.015));
+          g.stroke();
+        } else {
+          const mh = 0.02 + jaw * 0.11;
+          g.beginPath();
+          g.moveTo(...L(mx, my, -mw, 0.01));
+          g.quadraticCurveTo(...L(mx, my, 0, 0.02), ...L(mx, my, mw, 0.01));
+          g.quadraticCurveTo(...L(mx, my, mw * 0.6, -mh), ...L(mx, my, 0, -mh));
+          g.quadraticCurveTo(...L(mx, my, -mw * 0.6, -mh), ...L(mx, my, -mw, 0.01));
+          g.fill();
+        }
+      } else if (style === 'shonen') {
+        // Action anime: sharp eyes under heavy brows, bold ink lines, hatching
+        // for shadow, a set jaw; teeth show when the mouth opens.
+        for (const e of eyes) {
+          const o = e.out;
+          const open = Math.max(0, 1 - e.shut);
+          const glare = 1 + e.wide * 0.4;
+          if (open < 0.25) {
+            // Shut: one hard line, slanting down to the nose.
+            g.lineWidth = lw * 1.6;
+            g.beginPath();
+            g.moveTo(...L(e.ex, e.ey, -o * 0.07, -0.005));
+            g.lineTo(...L(e.ex, e.ey, o * 0.1, 0.012));
+            g.stroke();
+          } else {
+            // The eye: a sharp almond, pointed at the outer corner, with a thick upper lid.
+            const top = 0.05 * open * glare, bot = 0.028 * open * glare;
+            g.lineWidth = lw * 2;
+            g.beginPath();
+            g.moveTo(...L(e.ex, e.ey, -o * 0.075, 0.004));
+            g.lineTo(...L(e.ex, e.ey, -o * 0.03, top));
+            g.lineTo(...L(e.ex, e.ey, o * 0.06, top * 0.9));
+            g.lineTo(...L(e.ex, e.ey, o * 0.11, 0.022));
+            g.stroke();
+            g.lineWidth = lw * 0.8;
+            g.beginPath();
+            g.moveTo(...L(e.ex, e.ey, -o * 0.06, -bot * 0.3));
+            g.lineTo(...L(e.ex, e.ey, o * 0.02, -bot));
+            g.lineTo(...L(e.ex, e.ey, o * 0.09, 0.012));
+            g.stroke();
+            // A small, fierce iris and a ring round the pupil, clipped to the eye.
+            g.save();
+            g.beginPath();
+            poly([L(e.ex, e.ey, -o * 0.075, 0.004), L(e.ex, e.ey, -o * 0.03, top), L(e.ex, e.ey, o * 0.06, top * 0.9), L(e.ex, e.ey, o * 0.11, 0.022), L(e.ex, e.ey, o * 0.02, -bot)]);
+            g.clip();
+            const [px, py] = [e.ex + (e.ix - e.ex) * 0.8, e.ey + (e.iy - e.ey) * 0.8];
+            const ir = 0.028 * S;
+            g.beginPath();
+            g.arc(px, py, ir, 0, Math.PI * 2);
+            g.moveTo(px + ir * 0.45, py);
+            g.arc(px, py, ir * 0.45, 0, Math.PI * 2);
+            g.moveTo(px + ir * 0.22, py);
+            g.arc(px, py, ir * 0.22, 0, Math.PI * 2);
+            g.fill('evenodd');
+            g.restore();
+          }
+          // Heavy brows: thick at the nose, down low over the eye, a hard angle up and out.
+          const up = (b.browInnerUp ?? 0) * 0.035;
+          const down = ((b.browDownLeft ?? 0) + (b.browDownRight ?? 0)) * 0.012;
+          g.beginPath();
+          poly([
+            L(e.ex, e.ey, -o * 0.08, 0.075 - down + up),
+            L(e.ex, e.ey, o * 0.04, 0.105 + up * 0.5),
+            L(e.ex, e.ey, o * 0.14, 0.095),
+            L(e.ex, e.ey, o * 0.035, 0.085 + up * 0.5),
+            L(e.ex, e.ey, -o * 0.075, 0.058 - down + up),
+          ]);
+          g.fill();
+          // Hatching under the eye and down the cheek for shadow.
+          g.lineWidth = lw * 0.55;
+          g.beginPath();
+          for (let k = 0; k < 4; k++) {
+            g.moveTo(...L(e.ex, e.ey, o * (0.0 + k * 0.025), -0.05));
+            g.lineTo(...L(e.ex, e.ey, o * (0.02 + k * 0.025), -0.085));
+          }
+          g.moveTo(...L(e.ex, e.ey, o * 0.13, -0.08));
+          g.lineTo(...L(e.ex, e.ey, o * 0.11, -0.2));
+          g.stroke();
+        }
+        // The nose: a hard line down one side and a short base.
+        const [nx, ny] = at(4, false);
+        g.lineWidth = lw;
+        g.beginPath();
+        g.moveTo(...L(nx, ny, -0.012, 0.09));
+        g.lineTo(...L(nx, ny, -0.02, 0.005));
+        g.lineTo(...L(nx, ny, 0.015, -0.01));
+        g.stroke();
+        // The mouth: a set line with a frown at the corners, or bared teeth when open.
+        const frown = ((b.mouthFrownLeft ?? 0) + (b.mouthFrownRight ?? 0)) / 2;
+        const mw = 0.09 * (1 + smile * 0.3);
+        const corner = (smile - frown) * 0.02 - 0.006;
+        if (jaw < 0.1) {
+          g.lineWidth = lw * 1.3;
+          g.beginPath();
+          g.moveTo(...L(mx, my, -mw, corner));
+          g.lineTo(...L(mx, my, -mw * 0.3, 0));
+          g.lineTo(...L(mx, my, mw * 0.4, 0.002));
+          g.lineTo(...L(mx, my, mw, corner));
+          g.stroke();
+          g.lineWidth = lw * 0.6;
+          g.beginPath();
+          g.moveTo(...L(mx, my, -mw * 0.3, -0.03));
+          g.lineTo(...L(mx, my, mw * 0.3, -0.03));
+          g.stroke();
+        } else {
+          const mh = 0.02 + jaw * 0.1;
+          // The open mouth, squared off, with a row of teeth at the top.
+          g.lineWidth = lw * 1.2;
+          g.beginPath();
+          poly([L(mx, my, -mw, corner + 0.005), L(mx, my, mw, corner + 0.005), L(mx, my, mw * 0.7, -mh), L(mx, my, -mw * 0.7, -mh)]);
+          g.stroke();
+          g.beginPath();
+          poly([L(mx, my, -mw * 0.9, corner + 0.004), L(mx, my, mw * 0.9, corner + 0.004), L(mx, my, mw * 0.85, -0.012), L(mx, my, -mw * 0.85, -0.012)]);
+          g.fill();
+        }
+      } else if (style === 'oni') {
+        // Oni mask: curved horns, bulging eyes under furrowed brows, a flared
+        // nose and a huge mouth with tusks; it gapes wider as the jaw opens.
+        const [fx, fy] = at(10, false);
+        g.beginPath();
+        for (const side of [-1, 1]) {
+          const [hx, hy] = L(fx, fy, side * 0.2, -0.04);
+          // A thick horn curving out then up, to a point.
+          g.moveTo(...L(hx, hy, -side * 0.06, 0));
+          g.quadraticCurveTo(...L(hx, hy, side * 0.02, 0.2), ...L(hx, hy, side * 0.2, 0.3));
+          g.quadraticCurveTo(...L(hx, hy, side * 0.1, 0.12), ...L(hx, hy, side * 0.07, 0));
+          g.closePath();
+        }
+        g.fill();
+        for (const e of eyes) {
+          const o = e.out;
+          const open = Math.max(0.15, 1 - e.shut);
+          const r = 0.065 * (1 + e.wide * 0.3);
+          // A bulging eye with a small pupil cut out, and a heavy lid that drops as it closes.
+          g.beginPath();
+          g.ellipse(e.ex, e.ey, r * S, r * S * (0.55 + 0.45 * open), Math.atan2(ry, rx), 0, Math.PI * 2);
+          const [px, py] = [e.ex + (e.ix - e.ex) * 0.5, e.ey + (e.iy - e.ey) * 0.5];
+          if (open > 0.4) {
+            g.moveTo(px + r * S * 0.28, py);
+            g.arc(px, py, r * S * 0.28, 0, Math.PI * 2);
+          }
+          g.fill('evenodd');
+          // Furrowed brows: a thick wavy band, angry at the nose, raised with the brows.
+          const up = (b.browInnerUp ?? 0) * 0.03;
+          g.beginPath();
+          g.moveTo(...L(e.ex, e.ey, -o * 0.1, 0.06 + up));
+          g.quadraticCurveTo(...L(e.ex, e.ey, -o * 0.02, 0.14 + up), ...L(e.ex, e.ey, o * 0.05, 0.1 + up));
+          g.quadraticCurveTo(...L(e.ex, e.ey, o * 0.12, 0.17), ...L(e.ex, e.ey, o * 0.17, 0.12));
+          g.lineTo(...L(e.ex, e.ey, o * 0.15, 0.09));
+          g.quadraticCurveTo(...L(e.ex, e.ey, o * 0.07, 0.11), ...L(e.ex, e.ey, o * 0.03, 0.075 + up));
+          g.quadraticCurveTo(...L(e.ex, e.ey, -o * 0.04, 0.1 + up), ...L(e.ex, e.ey, -o * 0.09, 0.035 + up));
+          g.closePath();
+          g.fill();
+          // Wrinkles at the outer corner.
+          g.lineWidth = lw * 0.8;
+          g.beginPath();
+          for (const k of [0, 1, 2]) {
+            g.moveTo(...L(e.ex, e.ey, o * 0.09, 0.02 - k * 0.025));
+            g.quadraticCurveTo(...L(e.ex, e.ey, o * 0.12, 0.01 - k * 0.025), ...L(e.ex, e.ey, o * 0.14, 0.03 - k * 0.03));
+          }
+          g.stroke();
+        }
+        // A furrow between the brows.
+        const [gx, gy] = at(9, false);
+        g.lineWidth = lw * 0.9;
+        g.beginPath();
+        g.moveTo(...L(gx, gy, -0.012, 0.04));
+        g.lineTo(...L(gx, gy, -0.006, -0.01));
+        g.moveTo(...L(gx, gy, 0.012, 0.04));
+        g.lineTo(...L(gx, gy, 0.006, -0.01));
+        g.stroke();
+        // A flared nose: wide nostrils either side of the tip.
+        const [nx, ny] = at(4, false);
+        g.beginPath();
+        for (const side of [-1, 1]) {
+          g.moveTo(...L(nx, ny, side * 0.015, 0.02));
+          g.quadraticCurveTo(...L(nx, ny, side * 0.1, 0.03), ...L(nx, ny, side * 0.085, -0.04));
+          g.quadraticCurveTo(...L(nx, ny, side * 0.04, -0.05), ...L(nx, ny, side * 0.01, -0.025));
+          g.closePath();
+        }
+        g.fill();
+        // The mouth: huge and downturned, a row of teeth, tusks up from the lower jaw.
+        const mw = 0.22 * (1 + smile * 0.15);
+        const gape = 0.04 + jaw * 0.14;
+        // Thick lips round the opening.
+        g.lineWidth = lw * 2.2;
+        g.beginPath();
+        g.moveTo(...L(mx, my, -mw, -0.02));
+        g.quadraticCurveTo(...L(mx, my, 0, 0.08), ...L(mx, my, mw, -0.02));
+        g.quadraticCurveTo(...L(mx, my, 0, -gape * 2 - 0.03), ...L(mx, my, -mw, -0.02));
+        g.closePath();
+        g.stroke();
+        // Square upper teeth, with gaps between.
+        g.beginPath();
+        for (let k = 0; k < 6; k++) {
+          const t0 = -0.66 + (k / 6) * 1.32 + 0.015, t1 = -0.66 + ((k + 1) / 6) * 1.32 - 0.015;
+          const lift = 0.045 - Math.abs((t0 + t1) / 2) * 0.03;
+          poly([L(mx, my, t0 * mw, lift), L(mx, my, t1 * mw, lift), L(mx, my, t1 * mw, lift - 0.032), L(mx, my, t0 * mw, lift - 0.032)]);
+        }
+        // Tusks up from the lower jaw.
+        for (const side of [-1, 1]) {
+          const base = -gape * 1.45 - 0.01;
+          poly([L(mx, my, side * mw * 0.4, base), L(mx, my, side * mw * 0.68, base - 0.005), L(mx, my, side * mw * 0.6, base + 0.11 + gape * 0.25)]);
+        }
+        g.fill();
+      } else {
+        // Demon mask: horns, angry brows, slit eyes, a wide grin with fangs.
+        const [fx, fy] = at(10, false);
+        g.beginPath();
+        for (const side of [-1, 1]) {
+          const base: [number, number] = L(fx, fy, side * 0.16, -0.02);
+          poly([
+            L(base[0], base[1], -side * 0.05, 0),
+            L(base[0], base[1], side * 0.04, 0.12),
+            L(base[0], base[1], side * 0.14, 0.3),
+            L(base[0], base[1], side * 0.1, 0.12),
+            L(base[0], base[1], side * 0.05, 0),
+          ]);
+        }
+        g.fill();
+        for (const e of eyes) {
+          const o = e.out;
+          const open = Math.max(0.12, 1 - e.shut);
+          // A slanted, sharp eye with a slit pupil cut out of it.
+          g.beginPath();
+          poly([
+            L(e.ex, e.ey, -o * 0.07, 0.015),
+            L(e.ex, e.ey, -o * 0.01, 0.035 * open),
+            L(e.ex, e.ey, o * 0.1, 0.06 * open + 0.02),
+            L(e.ex, e.ey, o * 0.03, -0.03 * open),
+          ]);
+          if (open > 0.4) {
+            const [px, py] = [e.ex + (e.ix - e.ex) * 0.7, e.ey + (e.iy - e.ey) * 0.7];
+            poly([L(px, py, 0, 0.028 * open), L(px, py, 0.008, 0), L(px, py, 0, -0.022 * open), L(px, py, -0.008, 0)]);
+          }
+          g.fill('evenodd');
+          // An angry brow: low at the nose, sweeping up and out; brows up make it fiercer.
+          const up = (b.browInnerUp ?? 0) * 0.03;
+          g.beginPath();
+          poly([
+            L(e.ex, e.ey, -o * 0.07, 0.05 - up),
+            L(e.ex, e.ey, o * 0.13, 0.13 + up),
+            L(e.ex, e.ey, o * 0.1, 0.1),
+            L(e.ex, e.ey, -o * 0.06, 0.025 - up),
+          ]);
+          g.fill();
+          // Two war stripes under each eye.
+          g.lineWidth = lw * 1.2;
+          g.beginPath();
+          for (const k of [0, 1]) {
+            g.moveTo(...L(e.ex, e.ey, o * (0.02 + k * 0.035), -0.06));
+            g.lineTo(...L(e.ex, e.ey, o * (0.05 + k * 0.035), -0.15));
+          }
+          g.stroke();
+        }
+        // A mark on the brow.
+        const [gx, gy] = at(9, false);
+        g.beginPath();
+        poly([L(gx, gy, 0, 0.05), L(gx, gy, 0.018, 0.02), L(gx, gy, 0, -0.005), L(gx, gy, -0.018, 0.02)]);
+        g.fill();
+        // The grin: wider than your mouth, opening with the jaw, a row of teeth along each lip.
+        const mw = 0.16 * (1 + smile * 0.3);
+        const gap = 0.015 + jaw * 0.12;
+        const teeth = 7;
+        g.lineWidth = lw;
+        g.beginPath();
+        g.moveTo(...L(mx, my, -mw, 0.02 + smile * 0.02));
+        g.quadraticCurveTo(...L(mx, my, 0, gap * 0.4 - 0.01), ...L(mx, my, mw, 0.02 + smile * 0.02));
+        g.quadraticCurveTo(...L(mx, my, 0, -gap - 0.04), ...L(mx, my, -mw, 0.02 + smile * 0.02));
+        g.stroke();
+        g.beginPath();
+        for (let k = 0; k < teeth; k++) {
+          const t0 = -0.75 + (k / teeth) * 1.5, t1 = -0.75 + ((k + 1) / teeth) * 1.5, tm = (t0 + t1) / 2;
+          const fang = k === 1 || k === teeth - 2;
+          const top = gap * 0.4 - 0.005, bot = -gap - 0.015;
+          poly([L(mx, my, t0 * mw, top), L(mx, my, t1 * mw, top), L(mx, my, tm * mw, top - (fang ? 0.05 + gap * 0.3 : 0.02))]);
+          if (gap > 0.04) poly([L(mx, my, t0 * mw, bot), L(mx, my, t1 * mw, bot), L(mx, my, tm * mw, bot + 0.018)]);
+        }
+        g.fill();
+      }
+    } else {
+      // Cartoon: round eyes, bold brows and a mouth, sized by the expression scores.
+      const b = blend ?? {};
+      const d = (a: number, c: number) => Math.hypot(p[a * 2] - p[c * 2], p[a * 2 + 1] - p[c * 2 + 1]) * grow;
+      const ang = Math.atan2(-ux, uy);
+      const eyes: [number, number, string][] = [[33, 133, 'Right'], [263, 362, 'Left']];
+      for (const [o, i, side] of eyes) {
+        const [ax, ay] = at(o, false), [bx2, by2] = at(i, false);
+        const ex = (ax + bx2) / 2, ey = (ay + by2) / 2;
+        const r = d(o, i) * 0.42 * (1 + (b[`eyeWide${side}`] ?? 0) * 0.5);
+        const open = Math.max(0.08, 1 - (b[`eyeBlink${side}`] ?? 0) * 1.1);
+        g.lineWidth = lw * 1.1;
+        g.beginPath();
+        g.ellipse(ex, ey, r, r * open, ang, 0, Math.PI * 2);
+        g.stroke();
+        if (open > 0.3) {
+          // The pupil, where the iris is.
+          const c = side === 'Right' ? 468 : 473;
+          const [px, py] = p.length >= 478 * 2 ? at(c, false) : [ex, ey];
+          g.beginPath();
+          g.arc(px, py, r * 0.38 * open, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+      // Brows, lifted further when they go up.
+      const lift = ((b.browInnerUp ?? 0) * 0.6 + ((b.browOuterUpLeft ?? 0) + (b.browOuterUpRight ?? 0)) * 0.2) * len * grow * 0.12;
+      g.lineWidth = lw * 2;
+      g.beginPath();
+      for (const br of FACE_BROWS) {
+        const pts = br.slice(0, 5).map((q) => at(q, false));
+        g.moveTo(pts[0][0] + ux * lift, pts[0][1] + uy * lift);
+        for (const [x, y] of pts.slice(1)) g.lineTo(x + ux * lift, y + uy * lift);
+      }
+      g.stroke();
+      // Mouth: an oval that opens with the jaw, widens with a smile and narrows to a pucker.
+      const [mx1, my1] = at(13, false), [mx2, my2] = at(14, false);
+      const mx = (mx1 + mx2) / 2, my = (my1 + my2) / 2;
+      const smile = ((b.mouthSmileLeft ?? 0) + (b.mouthSmileRight ?? 0)) / 2;
+      const mw = d(61, 291) * 0.5 * (1 + smile * 0.35) * (1 - (b.mouthPucker ?? 0) * 0.5);
+      const mh = Math.max(lw * 0.6, d(13, 14) * 0.6 + (b.jawOpen ?? 0) * len * grow * 0.12);
+      g.lineWidth = lw * 1.2;
+      g.beginPath();
+      if (mh < lw * 1.5) {
+        // Closed: a line that curves up with a smile and down with a frown.
+        const frown = ((b.mouthFrownLeft ?? 0) + (b.mouthFrownRight ?? 0)) / 2;
+        const bend = (smile - frown) * mw * 0.6;
+        g.moveTo(mx - Math.cos(ang) * mw + ux * bend * 0.5, my - Math.sin(ang) * mw + uy * bend * 0.5);
+        g.quadraticCurveTo(mx - ux * bend, my - uy * bend, mx + Math.cos(ang) * mw + ux * bend * 0.5, my + Math.sin(ang) * mw + uy * bend * 0.5);
+        g.stroke();
+      } else {
+        g.ellipse(mx, my, mw, mh, ang, 0, Math.PI * 2);
+        g.fill();
+      }
+    }
+    g.restore();
+    return;
+  }
+  g.save();
+  g.strokeStyle = g.fillStyle;
+  g.lineCap = g.lineJoin = 'round';
+  // Brows: filled, thick at the inner end and tapering out.
+  g.lineWidth = lw * 0.6;
+  g.beginPath();
+  for (const b of FACE_BROWS) curve(b, true);
+  g.fill();
+  g.stroke();
+  // Nose: the bridge, and the tip and nostrils as one shape.
+  g.lineWidth = lw * 0.8;
+  g.beginPath();
+  curve(FACE_NOSE, false);
+  g.stroke();
+  g.lineWidth = lw * 0.6;
+  g.beginPath();
+  curve(FACE_NOSE_TIP, true);
+  g.fill();
+  g.stroke();
+  // Eyes: the outline, a heavier upper lid, and the iris (inside the eye, so a blink hides it).
+  g.beginPath();
+  for (const e of FACE_EYES) curve(e, true);
+  g.stroke();
+  g.lineWidth = lw * 1.7;
+  g.beginPath();
+  for (const e of FACE_EYES) curve(e.slice(0, 9), false);
+  g.stroke();
+  if (p.length >= 478 * 2) {
+    FACE_EYES.forEach((e, k) => {
+      const c = k === 0 ? 468 : 473;
+      const [ix, iy] = at(c, false);
+      const [ex, ey] = at(c + 1, false);
+      g.save();
+      g.beginPath();
+      curve(e, true);
+      g.clip();
+      g.beginPath();
+      g.arc(ix, iy, Math.max(lw, Math.hypot(ex - ix, ey - iy) * 0.9), 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    });
+  }
+  // Lips: each its own shape, so an open mouth opens on the field too.
+  g.lineWidth = lw * 0.6;
+  g.beginPath();
+  for (const l of FACE_LIPS) curve(l, true);
+  g.fill();
+  g.stroke();
+  g.restore();
+}
+
 // Mirror world: the left half, mirrored onto the right in other colours.
 const mBuf = document.createElement('canvas');
 const mCtx = mBuf.getContext('2d')!;
@@ -5768,6 +9689,7 @@ function faceIdle() {
 }
 function cameraTick(now: number) {
   syncPreview();
+  figureFxTick(now);
   // Person on a still picture: look again until the cut-out arrives (the model loads, or answers from its worker).
   if (settings.shape === 'image' && settings.imageMode === 'person' && !shapeMedia && shapeImage && cam.status.body === 'ready' && (cam.mediaGen === personFor.gen || personFor.shown !== cam.mediaGen) && now - personAt > 300) {
     personAt = now;
@@ -5794,6 +9716,8 @@ function cameraTick(now: number) {
   if (!handsTracked()) cam.hands = [];
   if (!poseTracked()) cam.poses = [];
   updateCamMap();
+  if (headObs() || bodyFaceOn() || FACE_FX.includes(figFx())) headTick(now);
+  else if (headPts.length) (headPts = []), headFrame++;
   if (isCam() && faceMode()) faceHomes();
   if (isCam() && skelMode()) skelHomes();
   if (faceOn) faceExpressions();
@@ -7888,6 +11812,7 @@ function buildShades() {
   if (own) {
     shadeRgb = own.map((c) => c.map((v) => Math.min(255, v)) as Rgb);
     shades = shadeRgb.map(([r, g, b]) => `rgb(${r.toFixed(0)} ${g.toFixed(0)} ${b.toFixed(0)})`);
+    revealMix();
     return;
   }
   const target: Rgb[] = [];
@@ -7905,6 +11830,23 @@ function buildShades() {
   // While crossfading, blend from the old palette's colours.
   const u = palMix ? (palMix.fixed ?? Math.min(1, (performance.now() - palMix.start) / palMix.dur)) : 1;
   shadeRgb = target.map((c, k) => (palMix && palMix.from[k] ? (c.map((v, i) => palMix!.from[k][i] + (v - palMix!.from[k][i]) * u) as Rgb) : c));
+  shades = shadeRgb.map(([r, g, b]) => `rgb(${r.toFixed(0)} ${g.toFixed(0)} ${b.toFixed(0)})`);
+  revealMix();
+}
+// Revealed by flow: the scene's shades in the lower half (every other one),
+// your colours in the upper half.
+function revealMix() {
+  // Voice shaping's smile: every shade leans toward a warm orange.
+  if (warmShown !== 0) {
+    const k = Math.abs(warmShown) * 0.45;
+    const [tr, tg, tb] = warmShown > 0 ? [255, 150, 60] : [90, 160, 255];
+    shadeRgb = shadeRgb.map(([r, g, b]) => [r + (tr - r) * k, g + (tg - g) * k, b + (tb - b) * k] as Rgb);
+    shades = shadeRgb.map(([r, g, b]) => `rgb(${r.toFixed(0)} ${g.toFixed(0)} ${b.toFixed(0)})`);
+  }
+  if (!rvShades) return;
+  const half: Rgb[] = [];
+  for (let k = 0; k < SHADES; k += 2) half.push(shadeRgb[k]);
+  shadeRgb = [...half, ...rvShades];
   shades = shadeRgb.map(([r, g, b]) => `rgb(${r.toFixed(0)} ${g.toFixed(0)} ${b.toFixed(0)})`);
 }
 
@@ -8004,7 +11946,17 @@ function shadeIndex(i: number) {
     default:
       u = tone[i];
   }
-  return Math.max(0, Math.min(SHADES - 1, (u * SHADES) | 0));
+  // Breathed out by Feature emitters: hot for a moment.
+  if (i < hot.length && hot[i] > 0) u = Math.max(u, 0.7 + (0.3 * hot[i]) / HOT);
+  const k = Math.max(0, Math.min(SHADES - 1, (u * SHADES) | 0));
+  if (rvShades) {
+    // Revealed by flow: inside you, your colour there; elsewhere the scene's.
+    // Ink trail: the colour each particle picked up from you.
+    const gx = (px[i] / RV) | 0, gy = (py[i] / RV) | 0;
+    const r = inkOn ? (i < ink.length && inkT[i] > 0 ? ink[i] : -1) : gx >= 0 && gy >= 0 && gx < rvW && gy < rvH ? rvGrid[gy * rvW + gx] : -1;
+    return r >= 0 ? (SHADES >> 1) + r : k >> 1;
+  }
+  return k;
 }
 
 function audioSizeBoost() {
@@ -11636,9 +15588,18 @@ function draw() {
   else if (settings.render === 'links') drawLinks();
   if (res && !resSurface()) {
     // Drawn from the GPU's copy (queued above).
-  } else if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
-  else if (SCENE_STYLES.has(settings.render)) drawScene(settings.render, s, light);
-  else {
+  } else if (SUBSTANCES.has(settings.render) || SCENE_STYLES.has(settings.render)) {
+    if (SUBSTANCES.has(settings.render)) drawSubstance(settings.render, s, light);
+    else drawScene(settings.render, s, light);
+    // These paint the whole field, over what was drawn before: your
+    // character goes on top again, so it isn't buried in lava or glass.
+    if (youOn() && settings.obsShow) {
+      const op = ctx.globalCompositeOperation;
+      drawObstacles(fadeA, light);
+      glTake2d('over');
+      ctx.globalCompositeOperation = op;
+    }
+  } else {
     drawBuckets(buckets, s);
     // Fading particles, drawn in a few alpha steps to keep draw calls batched.
     for (let L = 0; L < FADE_LEVELS; L++) {
@@ -12319,6 +16280,7 @@ if (TOP_LAYER) {
 
 function frame(now: number) {
   topTick();
+  youSync();
   // dt is in 60fps frames, clamped so a background tab doesn't explode the sim.
   const rawMs = Math.min(250, now - last);
   const dt = Math.min(3, (now - last) / (1000 / 60));
@@ -12510,10 +16472,10 @@ function adaptQuality(dt: number, ms: number) {
 type Control = ControlBody & { show?: () => boolean };
 // Cards live on a page; pages are grouped by what you're trying to do:
 // Create the look, Perform with it, or make it React to music and camera.
-type Tab = 'presets' | 'look' | 'fx' | 'shape' | 'motion' | 'sound' | 'music' | 'camera' | 'timeline' | 'xfader' | 'knobs' | 'record' | 'links';
+type Tab = 'presets' | 'look' | 'fx' | 'shape' | 'character' | 'motion' | 'sound' | 'music' | 'camera' | 'timeline' | 'xfader' | 'knobs' | 'record' | 'links';
 type Intent = 'create' | 'perform' | 'react';
 const TABS: [Tab, string][] = [
-  ['look', 'Look'], ['fx', 'FX'], ['shape', 'Shape'], ['motion', 'Motion'],
+  ['look', 'Look'], ['fx', 'FX'], ['shape', 'Shape'], ['character', 'Character'], ['motion', 'Motion'],
   ['presets', 'Scenes'], ['timeline', 'Timeline'], ['xfader', 'Crossfader'], ['knobs', 'On-screen controls'], ['record', 'Device'],
   ['sound', 'Sound'], ['music', 'Music'], ['camera', 'Camera'], ['links', 'Connections'],
 ];
@@ -12523,6 +16485,7 @@ const TAB_ICONS: Record<Tab, string> = {
   fx: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z"/>',
   shape: '<path d="M12 3.5l2.5 5.5 6 .6-4.5 4 1.3 5.9L12 16.6l-5.3 2.9L8 13.6l-4.5-4 6-.6z"/>',
   motion: '<path d="M3 9c3-3 6 3 9 0s6 3 9 0M3 15c3-3 6 3 9 0s6 3 9 0"/>',
+  character: '<circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c.8-4 3.8-6.2 7.5-6.2s6.7 2.2 7.5 6.2"/>',
   presets: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
   timeline: '<path d="M4 6v12M20 6v12"/><rect x="7" y="9" width="5" height="6" rx="1"/><rect x="13" y="9" width="4" height="6" rx="1"/>',
   xfader: '<path d="M4 12h16"/><rect x="10" y="6.5" width="4" height="11" rx="1.2"/>',
@@ -12534,7 +16497,7 @@ const TAB_ICONS: Record<Tab, string> = {
   links: '<path d="M10.5 13.5a3.5 3.5 0 0 0 5 0l3-3a3.5 3.5 0 0 0-5-5l-1 1M13.5 10.5a3.5 3.5 0 0 0-5 0l-3 3a3.5 3.5 0 0 0 5 5l1-1"/>',
 };
 const INTENTS: [Intent, string, Tab[]][] = [
-  ['create', 'Edit', ['shape', 'motion', 'look', 'fx', 'sound']],
+  ['create', 'Edit', ['shape', 'character', 'motion', 'look', 'fx', 'sound']],
   ['react', 'React', ['music', 'camera', 'links']],
   ['perform', 'Play', ['presets', 'timeline', 'knobs', 'record']],
 ];
@@ -12557,6 +16520,7 @@ type Folder = { id: string; label: string; tabs: Tab[]; icon: string };
 const FOLDERS: Folder[] = [
   { id: 'scenes', label: 'Scenes', tabs: ['presets'], icon: TAB_ICONS.presets },
   { id: 'shape', label: 'Shape', tabs: ['shape'], icon: TAB_ICONS.shape },
+  { id: 'character', label: 'Character', tabs: ['character'], icon: TAB_ICONS.character },
   { id: 'motion', label: 'Motion', tabs: ['motion'], icon: TAB_ICONS.motion },
   { id: 'look', label: 'Look', tabs: ['look'], icon: TAB_ICONS.look },
   { id: 'fx', label: 'FX', tabs: ['fx'], icon: TAB_ICONS.fx },
@@ -12605,7 +16569,7 @@ type ControlBody =
   | { kind: 'mypals' }
   | { kind: 'heading'; label: string; tab: Tab }
   | { kind: 'range'; key: keyof Settings; label: string; min: number; max: number; step: number; format?: (v: number) => string; curve?: number }
-  | { kind: 'select'; key: keyof Settings; label: string; options: [string, string][]; font?: boolean; swatch?: boolean }
+  | { kind: 'select'; key: keyof Settings; label: string; options: [string, string][]; font?: boolean; swatch?: boolean; gallery?: () => GallerySpec }
   | { kind: 'toggle'; key: keyof Settings; label: string }
   | { kind: 'choice'; key: keyof Settings; label: string; options: [string, string][] }
   | { kind: 'color'; key: keyof Settings; label: string }
@@ -12615,7 +16579,8 @@ type ControlBody =
   | { kind: 'text'; key: keyof Settings; label: string; placeholder?: string }
   | { kind: 'buttons'; buttons: [string, () => void][]; active?: (text: string) => boolean; limit?: number }
   | { kind: 'icons'; buttons: [string, string, () => void, string?, Tab?][] }
-  | { kind: 'note'; text: string }
+  // text as a function: worked out again whenever the panel refreshes; tag: a data-key, so a fold can move it.
+  | { kind: 'note'; text: string | (() => string); tag?: string }
   | { kind: 'swatch' }
   | { kind: 'audio' };
 
@@ -13461,7 +17426,7 @@ const EMIT_MODES: [string, string][] = [['steady', 'Steady stream'], ['burst', '
 const SPAWN_ON: [string, string][] = [['none', 'Off'], ['death', 'Burst when they die'], ['hit', 'Splash when they hit'], ['trail', 'A trail as they move'], ['beat', 'Bursts on the beat']];
 const HIT_WALLS: [string, string][] = [['none', 'Nothing (obstacles only)'], ['floor', 'A floor'], ['box', 'A floor and walls'], ['bowl', 'A bowl']];
 const HIT_DO: [string, string][] = [['bounce', 'Bounce'], ['slide', 'Slide'], ['stick', 'Stick'], ['pile', 'Pile up']];
-const hitOn = () => settings.hitWalls !== 'none' || (settings.hitObstacles && settings.obstacles !== 'none');
+const hitOn = () => settings.hitWalls !== 'none' || (settings.hitObstacles && (settings.obstacles !== 'none' || youOn()));
 const hasPointer = () => settings.pointerMode !== 'none';
 const hasClick = () => settings.click !== 'none';
 
@@ -14162,13 +18127,49 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
+  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceNoseW', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsAlpha', 'camRate'],
+    power: { on: youOn, off: { character: false }, start: { character: true, obsColour: 'contrast' } },
+    summary: () => (!youOn() ? 'off' : avatarOn() ? label(AVATAR_OPTS, settings.obsYouAvatar) : label(YOU_STYLES, settings.obsYouStyle)) },
+  { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
+  { kind: 'multi', key: 'obsYouLayers', label: 'Layers', options: YOU_LAYERS, show: () => youOn() && !avatarOn() },
+  { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
+  { kind: 'buttons', buttons: [['Load a VRM or GLB…', () => avatarInput.click()]], show: () => avatarOn() && settings.obsYouAvatar === 'file' },
+  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, gallery: () => styleGallery(YOU_STYLES), show: () => youOn() && !avatarOn() },
+  { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
+  { kind: 'range', key: 'obsAlpha', label: 'Opacity', min: 0.05, max: 1, step: 0.05, format: pct, show: youOn },
+  { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
+  { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_BODY_STYLES, show: () => youMixing() && youLayer('body') },
+  { kind: 'select', key: 'obsYouBodyShape', label: 'Body shape', options: BODY_SHAPES, show: () => youLayer('body') },
+  { kind: 'range', key: 'obsYouBodyAlpha', label: 'Body opacity', min: 0.1, max: 1, step: 0.05, format: pct, show: () => youLayer('body') },
+  { kind: 'range', key: 'obsYouHeadKeep', label: 'Your head', min: 0, max: 1, step: 0.05, format: (v) => (v >= 1 ? 'kept' : v <= 0 ? 'cut' : pct(v)), show: () => youLayer('body') && (youLayer('head') || youLayer('face')) },
+  { kind: 'range', key: 'obsYouCutAt', label: 'Cut line', min: -1, max: 1, step: 0.05, format: (v) => (Math.abs(v) < 0.03 ? 'chin' : v < 0 ? 'lower' : 'higher'), show: () => youLayer('body') && (youLayer('head') || youLayer('face')) && settings.obsYouHeadKeep < 1 },
+  { kind: 'range', key: 'obsYouCutSoft', label: 'Cut softness', min: 0, max: 1, step: 0.05, format: pct, show: () => youLayer('body') && (youLayer('head') || youLayer('face')) && settings.obsYouHeadKeep < 1 },
+  { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
+  { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
+  { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
+  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
+  { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
+  { kind: 'range', key: 'faceWide', label: 'Face width', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceJaw', label: 'Jaw', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceChin', label: 'Chin', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceNose', label: 'Nose length', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceNoseW', label: 'Nose width', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceEyes', label: 'Eyes', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceMouth', label: 'Mouth', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'faceExag', label: 'Exaggerate', min: 0, max: 1, step: 0.05, format: pct, show: FACE_SHAPE_ON },
+  { kind: 'range', key: 'obsHead', label: 'Head size', min: 0.8, max: 2.5, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && settings.obsYouShow !== 'body' },
+  { kind: 'range', key: 'obsHeadFollow', label: 'Follow', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && (settings.obsYouShow !== 'body' || bodyFaceOn()) },
+  { kind: 'range', key: 'camRate', label: 'Cut-out updates per second', min: 1, max: 15, step: 1, show: () => youOn() && settings.obsYouShow === 'body' },
+  { kind: 'select', key: 'obsColour', label: 'Colour', options: OB_COLOURS, show: youOn },
+  { kind: 'range', key: 'obsForce', label: 'Push', min: 0.2, max: 2, step: 0.1, format: (v) => `${v.toFixed(1)}×`, show: youOn },
+  { kind: 'note', text: 'Uses the camera: it starts when you switch this on (it asks once). It works alongside any Obstacles.', show: () => !youOn() },
+
   { kind: 'section', about: 'Circles, a word, a wall or a ring the particles flow around.', id: 'obstacles', label: 'Obstacles', tab: 'motion', lock: ['obstacles', 'obsIcon', 'obsFractal', 'obsCircles', 'obsRadius', 'obsText', 'obsSize', 'obsForce', 'obsShow', 'obsX', 'obsY', 'obsAngle', 'obsFont', 'obsStyle', 'obsColour', 'obsAlpha', ...OB_SLOT_KEYS, ...OB_SLOT_LOOK_KEYS, 'obsSpin', 'obsDrift', 'obsInside', 'obsPulse'],
     power: { on: () => settings.obstacles !== 'none', off: { obstacles: 'none' }, start: { obstacles: 'circles' } },
-    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : settings.obstacles === 'body' ? 'your silhouette' : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
-  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring'], ['body', 'Your silhouette (camera)']] },
+    summary: () => (settings.obstacles === 'circles' ? `${obCircleList().length} circles` : settings.obstacles === 'text' ? `“${settings.obsText}”` : settings.obstacles === 'icon' ? label(ICON_SHAPES, settings.obsIcon).toLowerCase() : settings.obstacles === 'fractal' ? label(FRACTAL_ICONS, settings.obsFractal).toLowerCase() : settings.obstacles === 'wall' ? 'a wall' : settings.obstacles === 'ring' ? 'a ring' : youOn() ? youSummary() : 'off') + (settings.obstacles !== 'none' && obSlotsOn().length ? ` + ${obSlotsOn().length} more` : '') },
+  { kind: 'select', key: 'obstacles', label: 'Kind', options: [['circles', 'Circles'], ['text', 'A word'], ['icon', 'A shape'], ['fractal', 'A fractal'], ['wall', 'A wall'], ['ring', 'A ring']] },
   { kind: 'select', key: 'obsIcon', label: 'Shape', options: ICON_SHAPES, show: () => settings.obstacles === 'icon' },
   { kind: 'select', key: 'obsFractal', label: 'Fractal', options: FRACTAL_ICONS, show: () => settings.obstacles === 'fractal' },
-  { kind: 'range', key: 'camRate', label: 'Silhouette updates per second', min: 1, max: 15, step: 1, show: bodyObs },
   { kind: 'toggle', key: 'obsPlace', label: 'Tap adds or removes circles, drag moves them', show: () => settings.obstacles === 'circles' },
   { kind: 'range', key: 'obsRadius', label: 'Circle size', min: 15, max: 220, step: 5, format: (v) => `${v}px`, show: () => settings.obstacles === 'circles' },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => settings.obstacles === 'text' },
@@ -14180,7 +18181,7 @@ const CONTROLS: Control[] = [
   { kind: 'buttons', buttons: [['Move it on the field', () => placeObstacle()]], show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
   { kind: 'range', key: 'obsSpin', label: 'Spin', min: -90, max: 90, step: 1, format: (v) => (v === 0 ? 'still' : `${v}°/s`), show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
   { kind: 'range', key: 'obsDrift', label: 'Drift', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'still' : pct(v)), show: () => ['text', 'wall', 'ring', 'icon', 'fractal'].includes(settings.obstacles) },
-  { kind: 'select', key: 'obsStyle', label: 'Look', options: OB_LOOKS, show: () => settings.obsShow },
+  { kind: 'select', key: 'obsStyle', label: 'Look', options: OB1_LOOKS, show: () => settings.obsShow },
   { kind: 'select', key: 'obsColour', label: 'Colour', options: OB_COLOURS, show: () => settings.obsShow },
   { kind: 'range', key: 'obsAlpha', label: 'Strength', min: 0.05, max: 1, step: 0.05, format: pct, show: () => settings.obsShow && !(settings.obsStyle === 'faint' && settings.obsColour === 'white') },
   { kind: 'toggle', key: 'obsInside', label: 'Keep particles inside the shapes' },
@@ -14647,10 +18648,29 @@ const CONTROLS: Control[] = [
 
   { kind: 'heading', label: 'Your body', tab: 'camera' },
   { kind: 'section', id: 'mirror', label: 'Silhouette & mirror world', tab: 'camera', about: 'Particles flow round you, or the left half is reflected.',
-    summary: () => [settings.obstacles === 'body' ? 'silhouette' : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
-  { kind: 'buttons', buttons: [['Particles flow round your silhouette', () => set('obstacles', settings.obstacles === 'body' ? 'none' : 'body')]], active: () => settings.obstacles === 'body' },
+    summary: () => [youOn() ? youSummary() : '', settings.mirrorWorld ? 'mirror world' : ''].filter(Boolean).join(' · ') || 'off' },
+  { kind: 'buttons', buttons: [['Particles flow round you', () => set('obstacles', youOn() ? 'none' : 'you')]], active: youOn },
+  { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
+  { kind: 'multi', key: 'obsYouLayers', label: 'Layers', options: YOU_LAYERS, show: () => youOn() && !avatarOn() },
+  { kind: 'select', key: 'obsYouAvatar', label: 'Avatar', options: AVATAR_OPTS, show: avatarOn },
+  { kind: 'buttons', buttons: [['Load a VRM or GLB…', () => avatarInput.click()]], show: () => avatarOn() && settings.obsYouAvatar === 'file' },
+  { kind: 'select', key: 'obsYouStyle', label: 'Style', options: YOU_STYLES, gallery: () => styleGallery(YOU_STYLES), show: () => youOn() && !avatarOn() },
+  { kind: 'range', key: 'obsYouTint', label: 'Tint', min: 0, max: 1, step: 0.05, format: pct, show: youOn },
+  { kind: 'range', key: 'obsAlpha', label: 'Opacity', min: 0.05, max: 1, step: 0.05, format: pct, show: youOn },
+  { kind: 'select', key: 'obsYouFaceStyle', label: 'Face style', options: YOU_PART_STYLES, show: () => youMixing() && youLayer('face') },
+  { kind: 'select', key: 'obsYouBodyStyle', label: 'Body style', options: YOU_BODY_STYLES, show: () => youMixing() && youLayer('body') },
+  { kind: 'select', key: 'obsYouBodyShape', label: 'Body shape', options: BODY_SHAPES, show: () => youLayer('body') },
+  { kind: 'range', key: 'obsYouBodyAlpha', label: 'Body opacity', min: 0.1, max: 1, step: 0.05, format: pct, show: () => youLayer('body') },
+  { kind: 'range', key: 'obsYouHeadKeep', label: 'Your head', min: 0, max: 1, step: 0.05, format: (v) => (v >= 1 ? 'kept' : v <= 0 ? 'cut' : pct(v)), show: () => youLayer('body') && (youLayer('head') || youLayer('face')) },
+  { kind: 'range', key: 'obsYouCutAt', label: 'Cut line', min: -1, max: 1, step: 0.05, format: (v) => (Math.abs(v) < 0.03 ? 'chin' : v < 0 ? 'lower' : 'higher'), show: () => youLayer('body') && (youLayer('head') || youLayer('face')) && settings.obsYouHeadKeep < 1 },
+  { kind: 'range', key: 'obsYouCutSoft', label: 'Cut softness', min: 0, max: 1, step: 0.05, format: pct, show: () => youLayer('body') && (youLayer('head') || youLayer('face')) && settings.obsYouHeadKeep < 1 },
+  { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
+  { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
+  { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
+  { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
+  { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
-  { kind: 'note', text: 'The silhouette is an obstacle: Push and how often it updates are in Obstacles on the Motion tab.' },
+  { kind: 'note', text: 'You are an obstacle: Push, Head size, Follow and how often the cut-out updates are in Obstacles on the Motion tab.' },
 
   { kind: 'section', id: 'actions', label: 'Actions', fixed: true },
   {
@@ -17280,6 +21300,7 @@ if (settings.sndTick < 0) settings.sndTick = tickLevelNow();
 let prevEmitter: Emitter = settings.emitter;
 let dragHinted = false;
 function changed(keys: Set<keyof Settings>, morphing = false) {
+  youSync();
   if (settings.sndTick < 0) settings.sndTick = tickLevelNow();
   // Turning a Sound reaction on by hand while Music is off turns Music back on.
   if (!morphing && keys.size === 1 && bypass.has('music') && SND_REACT_KEYS.some((k) => keys.has(k) && settings[k])) setBypass('music', false);
@@ -17390,6 +21411,8 @@ const ESSENTIALS: Record<string, (keyof Settings)[]> = {
   plife: ['plife', 'plifeKinds', 'plifeReach'],
   water: ['water', 'waterSize', 'waterThick'],
   obstacles: ['obstacles', 'obsText', 'obsShow', 'obsForce'],
+  // Character: all but Face shape, which waits under Fine-tune.
+  character: ['obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouTint', 'obsAlpha', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsText', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'camRate', 'obsColour', 'obsForce'],
   pointer: ['pointerMode', 'click', 'radius', 'playTwo', 'playPinch', 'tapTwice', 'twistTwo', 'holdTwo', 'swipeThree', 'swipeOne', 'tapThree', 'thumbWall'],
   drums: ['audioKick', 'audioPulse', 'audioSpeed'],
   mcolour: ['audioHue', 'audioHueAmt', 'audioBright'],
@@ -18522,7 +22545,7 @@ const CAMERA_GRID: MgGrid = {
       group: 'Your body',
       when: 'Stand in view',
       cells: [
-        [{ label: 'flow round', get: () => (settings.obstacles === 'body' ? 1 : 0), put: (v) => set('obstacles', v > 0.05 ? 'body' : 'none') }],
+        [{ label: 'flow round', get: () => (youOn() ? 1 : 0), put: (v) => set('obstacles', v > 0.05 ? 'you' : 'none') }],
         null,
         null,
         null,
@@ -20138,7 +24161,12 @@ function renderControls() {
     if (ctl.kind === 'note') {
       const pEl = document.createElement('p');
       pEl.className = 'note';
-      pEl.textContent = ctl.text;
+      const txt = ctl.text;
+      if (typeof txt === 'function') {
+        pEl.textContent = txt();
+        refreshers.push(() => (pEl.textContent = txt()));
+      } else pEl.textContent = txt;
+      if (ctl.tag) pEl.dataset.key = ctl.tag;
       dest.append(pEl);
       if (ctl.show) conditional.push([pEl, ctl.show]);
       continue;
@@ -20642,7 +24670,7 @@ function stopWatching() {
 // The scene rack: every setting the scene changed, playable, grouped by tab
 // and card. Tap a card's name to go to it.
 const OV_COLS: [string, Tab[]][] = [
-  ['Look', ['look']], ['FX', ['fx']], ['Shape', ['shape']], ['Motion', ['motion']], ['Music', ['music']], ['Camera', ['camera']],
+  ['Look', ['look']], ['FX', ['fx']], ['Shape', ['shape']], ['Character', ['character']], ['Motion', ['motion']], ['Music', ['music']], ['Camera', ['camera']],
   ['Play', ['presets', 'timeline', 'knobs', 'record', 'links']],
 ];
 function openSection(id: string) {
@@ -23024,7 +27052,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
@@ -23035,7 +27063,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     folds.push([1, wrap, det]);
     refreshers.push(() => {
       const o = settings.obstacles;
-      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'body' ? 'Your silhouette' : 'off';
+      name.querySelector('small')!.textContent = o === 'circles' ? `${obCircleList().length} circles` : o === 'text' ? `“${settings.obsText.trim() || '…'}”` : o === 'icon' ? label(ICON_SHAPES, settings.obsIcon) : o === 'wall' ? 'A wall' : o === 'ring' ? 'A ring' : o === 'you' ? youSummary(true): 'off';
     });
     wrap.append(row, det);
     list.append(wrap);
@@ -24023,7 +28051,8 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
   // Palettes: each choice shows its colours, and so does the value.
   const fontPick = c.kind === 'select' && !!c.font;
   const swatch = c.kind === 'select' && !!c.swatch;
-  out.addEventListener('click', () => choiceMenu(out, c.label, c.options, String(src.get(c.key)), (v) => src.put(c.key, v), fontPick ? fontStyle : undefined, swatch ? paintStrip : undefined));
+  const gal = c.kind === 'select' ? c.gallery?.() : undefined;
+  out.addEventListener('click', () => (gal ? galleryMenu(out, gal, () => String(src.get(c.key)), (v) => src.put(c.key, v)) : choiceMenu(out, c.label, c.options, String(src.get(c.key)), (v) => src.put(c.key, v), fontPick ? fontStyle : undefined, swatch ? paintStrip : undefined)));
   const txt = document.createElement('i');
   out.prepend(txt);
   const strip = document.createElement('s');
@@ -24031,6 +28060,13 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
   if (swatch) {
     out.classList.add('has-strip');
     out.append(strip);
+  }
+  // A gallery's value shows its picture too.
+  const pic = document.createElement('span');
+  pic.className = 'gal-pic';
+  if (gal) {
+    out.classList.add('has-pic');
+    out.prepend(pic);
   }
   el.append(name, prev, out, next);
   return {
@@ -24042,6 +28078,7 @@ function rackRow(c: Extract<Control, { kind: 'select' | 'choice' | 'toggle' }>, 
         txt.style.cssText = fontStyle(String(src.get(c.key)));
       }
       if (swatch) paintStrip(strip, String(src.get(c.key)));
+      if (gal) thumbStyle(gal, String(src.get(c.key)), pic);
       el.classList.toggle('moved', src.get(c.key) !== home());
     },
   };
@@ -25307,7 +29344,7 @@ const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, f
 const REMIX_KEY = 'particle-field:remix';
 let remixCardList: RemixCard[] | null = null;
 // Scenes usable as donors: not ones that need your camera, a drawing or an image.
-const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && p.obstacles !== 'body' && !p.camHands && !p.poseOn;
+const remixDonor = (p: Partial<Settings>) => !['image', 'drawing', 'camera'].includes(p.shape ?? '') && !p.character && p.obstacles !== 'you' && p.obstacles !== 'body' && p.obstacles !== 'head' && p.obstacles !== 'figure' && !p.camHands && !p.poseOn;
 function remixCards(): RemixCard[] {
   if (remixCardList) return remixCardList;
   const cards: RemixCard[] = [];
@@ -25415,7 +29452,7 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
         if (Math.random() < (lead ? (wild ? 0.6 : 0.4) : wild ? 0.25 : 0.12)) {
           let opts = c.options.map(([o]) => o);
           if (c.key === 'shape') opts = opts.filter((o) => !['image', 'drawing', 'camera', 'none'].includes(o));
-          if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'body');
+          if (c.key === 'obstacles') opts = opts.filter((o) => o !== 'you');
           // A mask from your camera or your own picture needs you: not in a shuffle.
           if (c.key === 'maskShape') opts = opts.filter((o) => o !== 'body' && o !== 'image');
           if (opts.length) patch[k] = pickFresh(opts, (o) => `${k}=${o}`, seen);
@@ -25509,9 +29546,9 @@ function shuffle() {
       S[k] = D[k];
       keys.add(k as keyof Settings);
     }
-    if (settings.obstacles === 'body' && !('obstacles' in patch) && !locked.has('obstacles')) {
-      settings.obstacles = 'none';
-      keys.add('obstacles');
+    if (youOn() && !('character' in patch) && patch.obstacles !== 'you' && !locked.has('character')) {
+      settings.character = false;
+      keys.add('character');
     }
     keys.add('camMode');
     // The instruments drawn over the field go too, so the new look shows
@@ -26506,6 +30543,24 @@ document.addEventListener('pointerdown', (e) => {
 addEventListener('scroll', (e) => {
   if (knobMenuEl?.classList.contains('choice-menu') && !knobMenuEl.contains(e.target as Node)) closeKnobMenu();
 }, true);
+// A long list of looks as a picture gallery (gallery.ts): beside the panel
+// on desktop, a sheet on phones.
+function galleryMenu(anchor: HTMLElement, spec: GallerySpec, cur: () => string, pick: (v: string) => void) {
+  closeKnobMenu();
+  const m = buildGallery(spec, cur, pick, closeKnobMenu);
+  document.body.append(m);
+  knobMenuEl = m;
+  if (innerWidth > 720) {
+    const r = anchor.getBoundingClientRect();
+    const panel = anchor.closest('aside, .panel, #panel')?.getBoundingClientRect() ?? r;
+    const mw = m.offsetWidth, mh = m.offsetHeight;
+    // Beside the panel, on the side with room; else over it.
+    const left = panel.left - mw - 12 >= 8 ? panel.left - mw - 12 : panel.right + 12 + mw <= innerWidth - 8 ? panel.right + 12 : innerWidth - mw - 8;
+    m.style.left = `${Math.max(8, left)}px`;
+    m.style.top = `${Math.max(8, Math.min(innerHeight - mh - 8, r.top - 60))}px`;
+  }
+  m.querySelector<HTMLInputElement>('input')?.focus({ preventScroll: true });
+}
 // A setting's options as a list under its value (Studio and Deck rows).
 function choiceMenu(anchor: HTMLElement, label: string, options: [string, string][], cur: string, pick: (v: string) => void, styleOf?: (v: string) => string, stripOf?: (el: HTMLElement, v: string) => void) {
   closeKnobMenu();
@@ -29206,7 +33261,7 @@ type LayerId = 'particles' | 'form' | 'motion' | 'colour' | 'depth' | 'reacts' |
 // device's, not the scene's, so it has none.
 const LAYER_OF: Record<string, LayerId | null> = {
   look: 'particles',
-  shape: 'form', place: 'form', life: 'form', camshape: 'form', spawning: 'form',
+  shape: 'form', character: 'form', place: 'form', life: 'form', camshape: 'form', spawning: 'form',
   particles: 'motion', flow: 'motion', forces: 'motion', swarm: 'motion', obstacles: 'motion', collide: 'motion',
   colour: 'colour',
   depth: 'depth',
@@ -29964,6 +34019,7 @@ playEntrance();
 // until a reload), so on load only start it straight away when it's already
 // allowed; otherwise wait for the first tap or key.
 syncLinks();
+youSync();
 if (camWanted() && !cam.on) {
   const later = () => {
     removeEventListener('pointerdown', later, true);
