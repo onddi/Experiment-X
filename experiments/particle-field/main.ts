@@ -8511,14 +8511,46 @@ function hairStep(dt: number, now: number) {
   });
   if (moved) hairTick++;
 }
+// The cape goes under what's drawn (behind you); hair, ribbons, earrings and
+// the veil go over it, except on your face, which is cut out of them.
+const hairFront = document.createElement('canvas');
 function drawHairCloth(g: CanvasRenderingContext2D) {
   if (!hairOn() || !hairRigs.size) return;
-  hairRigs.forEach((r, k) => {
-    const f = hairFrame(k);
-    if (!f) return;
-    r.draw(g, f, 'back', obGridPass);
-    r.draw(g, f, 'front', obGridPass);
-  });
+  const frames = [...hairRigs].map(([k, r]) => [r, hairFrame(k), k] as const).filter(([, f]) => f);
+  for (const [r, f] of frames) r.draw(g, f!, 'back', obGridPass);
+  // The obstacle grid is all of it, face or not.
+  if (obGridPass) {
+    for (const [r, f] of frames) r.draw(g, f!, 'front', true);
+    return;
+  }
+  const c = hairFront;
+  if (c.width !== g.canvas.width || c.height !== g.canvas.height) (c.width = g.canvas.width), (c.height = g.canvas.height);
+  const fg = c.getContext('2d')!;
+  fg.setTransform(1, 0, 0, 1, 0, 0);
+  fg.clearRect(0, 0, c.width, c.height);
+  fg.setTransform(g.getTransform());
+  fg.fillStyle = g.fillStyle;
+  for (const [r, f] of frames) r.draw(fg, f!, 'front', false);
+  fg.globalCompositeOperation = 'destination-out';
+  fg.fillStyle = '#000';
+  const grow = youAs === 'head' ? settings.obsHead : 1;
+  for (const [, , k] of frames) {
+    const p = headPts[k];
+    const cx = (p[20] + p[304]) / 2, cy = (p[21] + p[305]) / 2;
+    fg.beginPath();
+    FACE_OVAL.forEach((q, i) => {
+      const x = cx + (p[q * 2] - cx) * grow * 0.97, y = cy + (p[q * 2 + 1] - cy) * grow * 0.97;
+      if (i) fg.lineTo(x, y);
+      else fg.moveTo(x, y);
+    });
+    fg.closePath();
+    fg.fill();
+  }
+  fg.globalCompositeOperation = 'source-over';
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.drawImage(c, 0, 0);
+  g.restore();
 }
 
 // One face as obstacle shapes, in the colour g is set to.
