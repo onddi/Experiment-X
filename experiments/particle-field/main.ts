@@ -977,7 +977,8 @@ function trimGone() {
     setN(n - 1);
   }
   // A shape gave spots to the ones that left: re-fit once they're gone.
-  if (n < was && settings.shape !== 'none') densityFit = performance.now() + 250;
+  // (Curves and solids just drop those spots, see animateShape.)
+  if (n < was && settings.shape !== 'none' && !paramShape) densityFit = performance.now() + 250;
 }
 let fadeClock = 0;
 
@@ -2080,6 +2081,56 @@ if (import.meta.env.DEV)
       settings.morph = m;
       return true;
     },
+    // Transitions: a scene the way the library plays it (with the Morph),
+    // a ready-made set from its first clip, and the crossfader.
+    play: (name: string) => {
+      const p = PRESETS.find(([k]) => k === name)?.[1];
+      if (!p) return false;
+      playPreset(name, p);
+      return true;
+    },
+    set: (name: string) => {
+      const s = TL_SETS.find(([k]) => k === name);
+      if (!s) return false;
+      tl.clips = s[1].map((c) => ({ ...c }));
+      tl.set = name;
+      tlSetOn(true);
+      tlGo(0);
+      return true;
+    },
+    next: () => tlGo(tlIdx + 1),
+    // One timeline transition into a scene, as a set would play it.
+    via: (how: TlHow, name: string) => {
+      const p = PRESETS.find(([k]) => k === name)?.[1];
+      if (!p) return false;
+      tlTransition(how, (morph) => {
+        apply(p, !ownSound(p), { now: true, morph });
+        lastSceneName = name;
+      });
+      return true;
+    },
+    xf: (a: string, b: string, pos: number) => {
+      xf.a = { name: a };
+      xf.b = { name: b };
+      if (!xf.on) xfSetOn(true);
+      xfLast = -1;
+      settings.xfPos = pos;
+    },
+    xfPos: (v: number) => (settings.xfPos = v),
+    xfOff: () => xf.on && xfSetOn(false),
+    target: (name: string) => {
+      const p = PRESETS.find(([k]) => k === name)?.[1];
+      return p ? JSON.parse(JSON.stringify(sceneTarget(fitToScreen(upgradeShape(p)), true))) : null;
+    },
+    settings: () => JSON.parse(JSON.stringify(settings)),
+    // Where every k-th particle is now (and its home), for spotting jumps.
+    pos: (k = 50) => {
+      simSync();
+      const out: number[] = [];
+      for (let i = 0; i < n; i += k) out.push(px[i], py[i], hx[i], hy[i], dead[i]);
+      return { n, builds: shapeBuilds, out };
+    },
+    busy: () => ({ morph: !!morphState, fx: tlFx?.how ?? '', pal: !!palMix, dip: xfDip, pending: !!pendingLook }),
     audit: () => {
       const A = auditNow();
       const out = JSON.parse(JSON.stringify(A));
@@ -10233,7 +10284,7 @@ function buildParamShape() {
     tx[k] = o[0];
     ty[k] = o[1];
   }
-  const owner = matchNearest(tx, ty);
+  const owner = matchHomes(tx, ty);
   const u = new Float32Array(n);
   const v = new Float32Array(n);
   for (let k = 0; k < n; k++) {
@@ -10244,7 +10295,8 @@ function buildParamShape() {
   const fx = hx.slice(0, n);
   const fy = hy.slice(0, n);
   paramShape = { kind, u, v };
-  paramGlide = { fx, fy, start: performance.now(), dur: S.shape === settingsShapeBefore ? 300 : 900 };
+  // In a morph the shape forms over the morph's own time, not a fixed 0.9 s.
+  paramGlide = { fx, fy, start: performance.now(), dur: glideHomes ? Math.max(300, glideHomes.ms) : S.shape === settingsShapeBefore ? 300 : 900 };
   settingsShapeBefore = S.shape;
 }
 let paramGlide: { fx: Float32Array; fy: Float32Array; start: number; dur: number } | null = null;
@@ -10289,6 +10341,12 @@ function animateShape(now: number) {
   const ps = paramShape;
   // Curves and solids glide on their own; a traced-shape glide would fight it.
   if (ps && homeGlide) homeGlide = null;
+  // Fewer particles (the extra ones have faded out): the rest keep their
+  // spots. A rebuild would deal out new ones mid-morph, and everyone jumped.
+  if (ps && ps.u.length > n && n > 0) {
+    paramShape = { kind: ps.kind, u: ps.u.slice(0, n), v: ps.v.slice(0, n) };
+    return animateShape(now);
+  }
   if (!ps || ps.u.length !== n) {
     resParamOff();
     resHomes();
@@ -10681,7 +10739,9 @@ function inkSync() {
   inkSvg.classList.toggle('outline', settings.drawOutline);
 }
 
+let shapeBuilds = 0;
 function buildShape() {
+  shapeBuilds++;
   const S = settings;
   // An animated size plays as a scale on the built shape (see placeFrame), so
   // the shape is built once at the knob's own size, not every frame.
@@ -10820,8 +10880,7 @@ function buildShape() {
   }
   // A live picture (camera or video) re-shapes several times a second: the
   // quick match keeps up where the careful one would eat the frame.
-  // The careful match takes seconds at very high counts: past 40k the quick one.
-  const owner = liveShape || n > 40000 ? matchCurve(tx, ty) : matchNearest(tx, ty);
+  const owner = liveShape ? matchCurve(tx, ty) : matchHomes(tx, ty);
   shapeInfo = { targets: pts.length, ms: performance.now() - tShape };
   for (let t = 0; t < n; t++) {
     hx[owner[t]] = tx[t];
@@ -11129,6 +11188,18 @@ function matchCurve(tx: Float32Array, ty: Float32Array, fx: ArrayLike<number> = 
   const owner = new Int32Array(m);
   for (let r = 0; r < m; r++) owner[b[r]] = a[r];
   return owner;
+}
+
+// The careful match grows with the count and with how far the new shape is
+// from the old (a second or more for 40k particles between two attractors),
+// and it runs in the frame the scene changes, so the picture froze. Past a
+// few thousand the quick match along a space-filling curve: still short,
+// even paths, in a few ms.
+const MATCH_CAREFUL_MAX = 6000;
+function matchHomes(tx: Float32Array, ty: Float32Array): Int32Array {
+  if (tx.length <= MATCH_CAREFUL_MAX) return matchNearest(tx, ty);
+  simSync();
+  return matchCurve(tx, ty);
 }
 
 // Pairs each particle with a target spot so the total travel is small:
@@ -15898,7 +15969,11 @@ function densityRefit(now: number) {
   if (!densityFit || now < densityFit || n !== countNow()) return;
   densityFit = 0;
   shapeKey = '';
+  // Glide to the re-fitted spots instead of springing straight there.
+  const fx = hx.slice(0, n);
+  const fy = hy.slice(0, n);
   buildShape();
+  if (!paramShape) homeGlide = { fx, fy, tx: hx.slice(0, n), ty: hy.slice(0, n), start: performance.now(), dur: 700 };
 }
 
 function runLinks(now: number) {
@@ -18703,7 +18778,7 @@ function playPreset(name: string, p: Partial<Settings>) {
   lastPresetFamily = FAMILY_OF[name] ?? null;
   // A scene made with its own Sound (Lit by the beat) brings it and its
   // reactions along, like your own scenes do; the rest leave yours alone.
-  apply(p, !SND_KEYS.some((k) => k in p));
+  apply(p, !ownSound(p));
   lastSceneName = name;
   // The image pattern needs a picture: ask for one (this runs in the click).
   if (p.shape === 'image' && !shapeImage && !shapeMedia) {
@@ -18712,6 +18787,10 @@ function playPreset(name: string, p: Partial<Settings>) {
   } else if (p.shape === 'drawing' && !drawStrokes.length && !drawMode) toggleDraw();
   else showToast(name);
 }
+
+// A scene made with its own Sound brings it (and its music cards) along,
+// wherever it plays: the library, a timeline set or the crossfader.
+const ownSound = (p: Partial<Settings>) => SND_KEYS.some((k) => k in p);
 
 const BLANK_SCENE: Partial<Settings> = { count: 900, size: 1.6, speed: 0.6, jitter: 0.02, flow: 0, trail: 0.5, glow: false, depth: 0, palette: 'mono', shape: 'none', emitter: 'none' };
 
@@ -18948,6 +19027,18 @@ let homeGlide: { fx: Float32Array; fy: Float32Array; tx: Float32Array; ty: Float
 let forceIn: { start: number; dur: number } | null = null;
 let sndErrSeen: unknown = null;
 const MORPH_PICKS = new Set<keyof Settings>(['sndBeat']);
+// Worked out from other settings, so never glided: the particle-life Pull
+// slider shows one rule of plifeRules, and gliding it rewrote that rule.
+const MORPH_DERIVED = new Set<string>(['plifePull']);
+// Switches that change the whole picture at once (style, shape, the FX
+// surface, lens and feedback, materials, the sky, your figure…). A morph
+// crossfades the picture over them and the crossfader dips round them.
+const LOOK_SWITCHES = new Set<string>([
+  'render', 'mixStyles', 'glyphSet', 'glyphMix', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter',
+  'gfxSurface', 'gfxLens', 'gfxFeedback', 'gfxGrade', 'gfxTint', 'gfxBlur', 'gfxGlitchOn', 'partMaterial', 'skyMode', 'lightFrom', 'bokehShape',
+  'character', 'obstacles', 'obsYouStyle', 'obsYouHead', 'obsYouHeadShape', 'obsYouBodyShape', 'obsYouLayers', 'obsFigureFx', 'anim',
+  'rdPattern', 'maskMode', 'maskFx', 'mirrorWorld', 'specLayout',
+]);
 function morphTo(target: Settings, morphSec = settings.morph) {
   const dur = morphSec * 1000;
   if (dur <= 0) {
@@ -18965,6 +19056,7 @@ function morphTo(target: Settings, morphSec = settings.morph) {
   const instant = new Set<keyof Settings>();
   for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
     // Picks stored as numbers (which beat) switch, they don't glide through the ones between.
+    if (MORPH_DERIVED.has(k)) continue;
     if (typeof T[k] === 'number' && typeof S[k] === 'number' && !MORPH_PICKS.has(k)) {
       if (T[k] !== S[k]) {
         from[k] = S[k] as number;
@@ -18986,16 +19078,80 @@ function morphTo(target: Settings, morphSec = settings.morph) {
     }
     glideHomes = { ms: dur, fromFree: S.shape === 'none' };
   }
+  // An obstacle that wasn't there fades in with its pull, instead of popping up.
+  if (S.obstacles === 'none' && T.obstacles !== 'none' && typeof T.obsAlpha === 'number') {
+    from.obsAlpha = 0;
+    to.obsAlpha = T.obsAlpha as number;
+    S.obsAlpha = 0;
+  }
   // New attractor points or obstacles: their pull grows over the morph.
   if ((['wells', 'obstacles', 'obsCircles', 'obsText'] as const).some((k) => instant.has(k)) && (T.wells || T.obstacles !== 'none')) forceIn = { start: now, dur };
   // Styles and modes can't glide, so the old picture fades out over the new.
-  if ((['render', 'mixStyles', 'glyphSet', 'glyphMix', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter'] as const).some((k) => instant.has(k))) pictureFade(Math.min(2.5, Math.max(0.6, morphSec * 0.4)));
+  // Short: the overlay is a still of the old picture, so a long one reads as a freeze.
+  if ([...instant].some((k) => LOOK_SWITCHES.has(k))) pictureFade(Math.min(1, Math.max(0.6, morphSec * 0.4)));
   const palChanged = instant.has('palette') || instant.has('customColors') || instant.has('customBg') || instant.has('palBg');
   if (palChanged) palMix = { from: shadeRgb.slice(), fromBg: bgNow(), start: now, dur, tick: 0 };
   for (const k of instant) S[k] = T[k];
   morphState = Object.keys(to).length ? { from, to, start: now, dur } : null;
+  joinDone();
+  const n0 = n;
   if (instant.size) changed(instant, palChanged);
   glideHomes = null;
+  if (instant.has('count')) joinFrom(n0, dur);
+}
+
+// A shape morph to more particles: the new shape is worked out for the full
+// count at once, but the newcomers wait (dead) and join over the morph, each
+// on its own spot as that spot glides into place, so the crowd builds up.
+let joining: { from: number; at: number; to: number; start: number; dur: number } | null = null;
+function joinFrom(n0: number, dur: number) {
+  if (n <= n0 || settings.emitter !== 'none') return;
+  for (let i = n0; i < n; i++) {
+    dead[i] = 1;
+    resPut(i);
+  }
+  joining = { from: n0, at: n0, to: n, start: performance.now(), dur };
+}
+function joinTick(now: number) {
+  const r = joining;
+  if (!r) return;
+  // Gone under it (a fresh scene, fewer particles): stop.
+  if (n < r.to || settings.emitter !== 'none') return joinDone();
+  const u = Math.min(1, (now - r.start) / r.dur);
+  const e = u < 0.5 ? 2 * u * u : 1 - (-2 * u + 2) ** 2 / 2;
+  const upTo = u >= 1 ? r.to : Math.round(r.from + (r.to - r.from) * e);
+  for (let i = r.at; i < upTo; i++) {
+    dead[i] = 0;
+    const [x, y] = homeNow(i);
+    spawn(i, x + (random() - 0.5) * 4, y + (random() - 0.5) * 4);
+  }
+  r.at = Math.max(r.at, upTo);
+  if (r.at >= r.to) joining = null;
+}
+// Anyone still waiting joins now.
+function joinDone() {
+  const r = joining;
+  joining = null;
+  if (!r) return;
+  for (let i = r.at; i < Math.min(r.to, n); i++) {
+    dead[i] = 0;
+    const [x, y] = homeNow(i);
+    spawn(i, x, y);
+  }
+}
+// Where particle i's spot is this frame. A curve or solid works its spots
+// out each frame (on the GPU when it holds the particles), so hx can be stale.
+function homeNow(i: number): [number, number] {
+  const ps = paramShape;
+  if (!ps || i >= ps.u.length) return [hx[i], hy[i]];
+  const o = [0, 0, 0, 1, 1];
+  const R = (Math.min(w, h) / 2) * settings.shapeSize;
+  paramPoint(ps.kind, ps.u[i], ps.v[i], shapeTime(), R, o);
+  const g = paramGlide;
+  if (!g || i >= g.fx.length) return [o[0], o[1]];
+  const k = Math.min(1, (performance.now() - g.start) / g.dur);
+  const e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
+  return [g.fx[i] + (o[0] - g.fx[i]) * e, g.fy[i] + (o[1] - g.fy[i]) * e];
 }
 
 // --- music visuals: colour, camera, auto VJ ------------------------------------
@@ -19483,7 +19639,7 @@ const xfPalCache = new Map<string, { shades: Rgb[]; bg: Rgb }>();
 const XF_PAL = ['palette', 'customColors', 'customBg', 'palBg'] as const;
 let xfUi: (() => void)[] = [];
 let xfDip = 0; // 0..1, darkening around the middle when A and B differ in a big way
-const XF_BIG = new Set<string>(['render', 'mixStyles', 'glyphSet', 'glyphMix', 'glyphFont', 'glyphPick', 'colorBy', 'glow', 'lensMirror', 'flowType', 'emitter', 'shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapeSolid', 'shapeLive', 'shapeSeq', 'shapeFont', 'pointerMode']);
+const XF_BIG = new Set<string>([...LOOK_SWITCHES, 'shape', 'shapeText', 'shapeIcon', 'shapeGeo', 'shapeSolid', 'shapeLive', 'shapeSeq', 'shapeFont', 'pointerMode']);
 // Where each switch-only setting changes over: spread over 35-65% by name.
 const xfFlipAt = (k: string) => {
   if (XF_BIG.has(k)) return 0.5;
@@ -19503,7 +19659,7 @@ function xfScene(r: XfRef): Settings | null {
     return m ? sceneTarget(m.settings, false) : null;
   }
   const p = PRESETS.find(([n]) => n === r.name);
-  return p ? sceneTarget(p[1], true) : null;
+  return p ? sceneTarget(p[1], !ownSound(p[1])) : null;
 }
 // A side with your tweaks from the overview on top.
 function xfSide(r: XfRef): Settings | null {
@@ -19541,7 +19697,7 @@ function xfApply(pos: number) {
   const flips = new Set<keyof Settings>();
   let big = false;
   for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
-    if (k === 'xfPos' || (XF_PAL as readonly string[]).includes(k)) continue;
+    if (k === 'xfPos' || MORPH_DERIVED.has(k) || (XF_PAL as readonly string[]).includes(k)) continue;
     const va = a[k];
     const vb = b[k];
     let v: unknown;
@@ -20078,18 +20234,25 @@ const TL_SETS: [string, TlClip[]][] = [
   ['Sea and shore', [clip('Beach at dusk', 8, 'fade'), clip('Undersea', 8, 'slow'), clip('Reef', 8, 'morph'), clip('Caustic pool', 8, 'wipe'), clip('Water glass', 8, 'slow'), clip('Open ocean', 16, 'vslow')]],
   ['Print shop', [clip('Ink sketchbook', 8, 'fade'), clip('Woodblock', 8, 'wipe'), clip('Riso poster', 8, 'wipe'), clip('Cut-out heart', 4, 'gather'), clip('Clay figures', 8, 'morph'), clip('Light through words', 8, 'slow')]],
   ['City night', [clip('Hexagon city lights', 8, 'fade'), clip('Speed blur', 4, 'cut'), clip('Miniature city', 8, 'morph'), clip('Neon sign', 4, 'flash'), clip('Long exposure', 8, 'slow'), clip('Chrome at dusk', 8, 'vslow')]],
+  // Built on the newer engine: attractors, slime, reaction-diffusion, particle
+  // life, fractals and FX feedback. The first three glide slowly from scene to
+  // scene; Feedback trip is a club set and cuts on the beat.
+  ['Strange attractors', [clip('Lorenz butterfly', 8, 'slow'), clip('Aizawa apple', 8, 'slow'), clip('Thomas knot', 8, 'vslow'), clip('Halvorsen bloom', 8, 'slow'), clip('Dadras wings', 8, 'slow'), clip('Nosé–Hoover torus', 8, 'vslow')]],
+  ['First life', [clip('Ink drop', 8, 'slow'), clip('Slime network', 8, 'slow'), clip('Turing spots', 8, 'vslow'), clip('Dividing cells', 8, 'slow'), clip('Cell colonies', 8, 'slow'), clip('Primordial soup', 16, 'vslow')]],
+  ['Fractal dive', [clip('Growing snowflake', 8, 'slow'), clip('Fern dive', 8, 'slow'), clip('Fractal tree', 8, 'slow'), clip('Through the triangle', 8, 'vslow'), clip('Carpet dive', 8, 'slow'), clip('Julia bass', 8, 'slow')]],
+  ['Feedback trip', [clip('Hyperspace', 4, 'flash'), clip('Mirror dimension', 4, 'whirl'), clip('Candle melt', 4, 'morph'), clip('Silent film', 4, 'wipe'), clip('Long exposure', 8, 'freeze'), clip('Hyperspace', 4, 'implode')]],
 ];
 // The Sets tab's families. Stories tell one thing from start to end; the
 // rest are mixes to play under music.
 const TL_FAMS: [string, string][] = [['stories', 'Stories'], ['light', 'Light & material'], ['chill', 'Chill'], ['club', 'Club'], ['nature', 'Nature'], ['signs', 'Shapes & signs']];
 const TL_FAM_OF: Record<string, string> = {};
 for (const [fam, names] of [
-  ['stories', 'Seed to tree, Big bang, Day to night, Storm, Rain to ocean, Life of a star, Murmuration, Sea and shore'],
+  ['stories', 'Seed to tree, Big bang, Day to night, Storm, Rain to ocean, Life of a star, Murmuration, Sea and shore, First life'],
   ['light', 'Molten metal, Glasshouse, Smoke and light, Print shop, City night'],
   ['chill', 'Chill, Lullaby, Garden, Journey'],
-  ['club', 'Club, Hip hop, Countdown, Every transition'],
+  ['club', 'Club, Hip hop, Countdown, Every transition, Feedback trip'],
   ['nature', 'Four elements, Fire and ice, Swarms'],
-  ['signs', 'Signal, Sacred geometry, Shapeshifter, Ink and paper'],
+  ['signs', 'Signal, Sacred geometry, Shapeshifter, Ink and paper, Strange attractors, Fractal dive'],
 ]) for (const n of names.split(', ')) TL_FAM_OF[n] = fam;
 // Word story: your words one at a time, each in its own lettering, with a
 // short abstract scene between them.
@@ -20214,6 +20377,8 @@ function tlGo(i: number) {
     tlShownAt = performance.now();
     if (tl.knobs === 'reset') for (const [mk] of MACROS) (settings as unknown as Record<string, number>)[mk] = 0.5;
     const go = (morph: number) => {
+      // Quiet while the new shape forms (its whoosh comes as it settles).
+      sndQuietUntil = performance.now() + Math.max(1500, morph * 1000 + 500);
       // The timeline's steps aren't kept for Previous scene.
       histMute = true;
       setTimeout(() => (histMute = false));
@@ -20225,7 +20390,7 @@ function tlGo(i: number) {
         redrawMine();
       } else {
         lastPresetFamily = FAMILY_OF[c.name] ?? null;
-        apply(p, true, { now: true, morph });
+        apply(p, !ownSound(p), { now: true, morph });
         lastSceneName = c.name;
       }
     };
@@ -21284,6 +21449,7 @@ function renderTimeline() {
 
 let intKeys: Set<string> | null = null;
 function tickMorph(now: number, beat: boolean) {
+  joinTick(now);
   if (pendingLook && (beat || now - pendingLook.since > 2500 || !settings.beatSnap || !reacting())) {
     const t2 = pendingLook.target;
     pendingLook = null;
@@ -21326,6 +21492,8 @@ function tickMorph(now: number, beat: boolean) {
     setCount(countNow());
   }
   if (u >= 1) {
+    // Land exactly on the scene's values (the ease leaves float dust).
+    for (const k in m.to) S[k] = m.to[k];
     morphState = null;
     changed(new Set(Object.keys(m.to) as (keyof Settings)[]));
   }
@@ -28840,6 +29008,9 @@ let sndScanEl: HTMLElement | null = null;
 // The instruments, drawn faintly: a line per string (flashing as it rings) and the step column.
 let sndGuides: HTMLElement | null = null;
 let sndSceneSig = '';
+// A timeline set changes scene without the Accents (strum, whoosh, boom):
+// a set is one piece, and a sting on every change breaks it.
+let sndQuietUntil = 0;
 let sndSpeed = 0;
 let sndShapeSig = '';
 // Which notes the song plays most, for playing along in its key.
@@ -29250,6 +29421,7 @@ function soundTick(dt: number) {
   const held = thumb.held;
   // A new scene (strum) or a shape forming (whoosh).
   const sceneSig = currentMine?.name ?? lastSceneName;
+  const sndQuiet = performance.now() < sndQuietUntil;
   const scene = !!sceneSig && sceneSig !== sndSceneSig && sndSceneSig !== '';
   sndSceneSig = sceneSig || sndSceneSig;
   const shapeSig = settings.shape === 'none' ? '' : `${settings.shape}|${settings.shapeText}|${settings.shapeIcon}|${settings.shapeGeo}|${settings.shapeSolid}`;
@@ -29268,14 +29440,14 @@ function soundTick(dt: number) {
     snd.frame({
       dt: Math.min(0.1, dt), n, w, h, px, py, ox, oy, tone, dead,
       born: sndBorn,
-      scene,
-      shape: shape && !scene,
+      scene: scene && !sndQuiet,
+      shape: shape && !scene && !sndQuiet,
       speed: sndSpeed,
       spread,
       hits: sndHitQ,
       touch: { x: held ? thumb.x : pointer.x, y: held ? thumb.y : pointer.y, down: held || pointer.down },
       fingers: sndFingers(),
-      thump: sndThump,
+      thump: sndQuiet ? 0 : sndThump,
       pulse: musicOn ? L.pulse : 0,
       bpm: L.bpm,
       musicOn,
