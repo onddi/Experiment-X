@@ -254,7 +254,7 @@ export const TIPS: Record<string, string> = {
   faceChin: 'A longer or shorter chin.',
   faceNose: 'A longer or shorter nose.',
   faceNoseW: 'A wider or narrower nose.',
-  obsYouBodyShape: 'Yours is your own silhouette from the camera. The others are built from body tracking, so the character has its own build: Slim, Broad, a Cloak falling from the shoulders, a Ghost\u2019s wavering tail, or Blocky limbs. Under a head or face, your real hair and headphones are cut off at the chin either way.',
+  obsYouBodyShape: 'Yours is your own silhouette from the camera. The others are built from body tracking, so the character has its own build: Slim, Broad, a Cloak falling from the shoulders, a Ghost\u2019s wavering tail, Blocky limbs, a Stick figure, a Robe with bell sleeves, Armoured with pauldrons, a Serpent\u2019s winding tail, a Wooden puppet in pieces, an inflated Balloon, waving Tentacles, Crystal shards, or a Skeleton. Under a head or face, your real hair and headphones are cut off at the chin either way.',
   obsYouHeadKeep: 'Under a head shape or face: how much of your own head\u2019s outline from the camera stays (hair, headphones, a hood). Kept is your whole silhouette; lower fades it out above the cut line, so the head shape or face stands on its own. An open mouth is a hole either way.',
   obsYouCutAt: 'Where your own head is cut: at the chin, lower toward the shoulders, or higher so only the top of your hair goes.',
   obsYouCutSoft: 'A hard cut, or one that fades out.',
