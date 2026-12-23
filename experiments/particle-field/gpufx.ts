@@ -17,7 +17,7 @@ export type GpuFxParams = {
   blur: 'off' | 'zoom' | 'spin' | 'motion'; blurAmt: number; blurAt: [number, number]; blurAngle: number; exposure: number; contrast: number; saturation: number;
   /** The world behind the particles (sky: 0 off, 1 gradient, 2 image), horizon haze, highlight burn. */
   /** Lit particles (material 0 off, 1 matte, 2 gloss, 3 metal, 4 glass, 5 soap film), the light's spot (0–1, y up), relief; shadows, mirror floor, mask (0 off, 1 inside, 2 outside). */
-  material: number; /** A light is on (even when the particles light themselves). */ lit?: boolean; /** Depth of field, 0 off (with setCoc's grid). */ dof?: number; lightP: [number, number]; relief: number; lightC: [number, number, number]; rimC: [number, number, number]; rim: number; ao: number; shadow: number; floor: number; mask: number;
+  material: number; /** A light is on (even when the particles light themselves). */ lit?: boolean; /** Depth of field, 0 off (with setCoc's grid). */ dof?: number; lightP: [number, number]; relief: number; lightC: [number, number, number]; rimC: [number, number, number]; rim: number; ao: number; shadow: number; floor: number; mask: number; /** Particles inside the mask take its colour (0–1). */ maskTint?: number; /** The mask's shape painted in its colour behind the particles (0–1). */ maskFill?: number;
   sky: number; skyA: [number, number, number]; skyB: [number, number, number]; bgC: [number, number, number]; horizon: number; burn: number;
   displace: number; haze: number; echo: number; echoDelay: number; echoSpread: number; glitch: number; glitchBlock: number; glitchSeed: number;
 };
@@ -132,7 +132,7 @@ uniform float uPoster, uHue, uInvert, uDisp, uHaze, uEchoSpread, uGlitch, uBlock
 uniform float uKick, uKickL, uKickS, uKickF;
 uniform int uBlurMode; uniform float uBlur, uExp, uCon, uSat; uniform vec2 uBlurC, uBlurDir;
 uniform vec3 uTint, uGA, uGB, uSkyA, uSkyB, uBgC;
-uniform int uSky, uMat, uMask, uLit; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT; uniform vec3 uLightC, uRimC; uniform float uRim, uAO;
+uniform int uSky, uMat, uMask, uLit; uniform float uHorizon, uBurn, uBackAsp, uRelief, uShadow, uFloor; uniform vec2 uLightP; uniform sampler2D uBack, uMaskT; uniform vec3 uLightC, uRimC; uniform float uRim, uAO, uMaskTint, uMaskFill;
 uniform vec2 uPtr; uniform vec2 uPtrs[4]; uniform vec3 uWave;
 // Show the instruments (showinst.ts): note spots, kick rings, the bass band, the pad's tint.
 uniform int uShowN, uRingN; uniform vec4 uShowP[${SHOW_PTS}]; uniform vec3 uShowC[${SHOW_PTS}]; uniform vec4 uRing[${SHOW_RINGS}];
@@ -647,7 +647,13 @@ void main(){
     // casts a shadow; then it's laid over the sky, an image or the background.
     // Signed, so dark particles over a pale background stay dark.
     vec3 lit = c.rgb - uBgC * c.a;
-    if (uMask > 0) { float mv = texture(uMaskT, vec2(uv.x, 1. - uv.y)).a; lit *= uMask == 1 ? mv : 1. - mv; }
+    // The mask's picture carries its colour: particles inside can take it,
+    // and its shape can be painted behind them.
+    vec4 mt = uMask > 0 ? texture(uMaskT, vec2(uv.x, 1. - uv.y)) : vec4(0.);
+    if (uMask > 0) {
+      if (uMask == 1 && uMaskTint > 0.) lit = mix(lit, mt.rgb * max(max(lit.r, lit.g), lit.b), uMaskTint);
+      lit *= uMask == 1 ? mt.a : 1. - mt.a;
+    }
     if (uFloor > 0. && uv.y < .3) {
       vec2 r = vec2(uv.x + sin(uv.y * 140. + uT * 2.) * .003 * uFloor, .6 - uv.y);
       vec4 rc = px(r);
@@ -668,9 +674,11 @@ void main(){
     }
     // Shadows fall on the background (a pale one shows them best).
     back *= 1. - sh;
+    float fill = uMask > 0 ? mt.a * uMaskFill : 0.;
+    back = mix(back, mt.rgb, fill);
     vec3 col = max(back + lit, 0.);
     if (uHorizon > 0. && uSky > 0) col = mix(col, mix(uSkyA, uSkyB, .3) * .6 + .25, uHorizon * exp(-abs(uv.y - .38) * 9.) * .85);
-    c = vec4(col, uSky > 0 ? 1. : max(c.a, sh));
+    c = vec4(col, uSky > 0 ? 1. : max(max(c.a, sh), fill));
   }
   if (uLens == 6) {
     // Pixel sort: bright pixels drip down in streaks of uneven length.
@@ -1218,6 +1226,8 @@ export class GpuFx {
     gl.uniform1f(u('main.uShadow'), P.shadow);
     gl.uniform1f(u('main.uFloor'), P.floor);
     gl.uniform1i(u('main.uMask'), this.maskT ? P.mask : 0);
+    gl.uniform1f(u('main.uMaskTint'), P.maskTint ?? 0);
+    gl.uniform1f(u('main.uMaskFill'), P.maskFill ?? 0);
     // Units 3-8 hold the echoes, so the mask and the sky picture sit after them.
     gl.activeTexture(gl.TEXTURE3 + ECHO_SLOTS + 1);
     gl.bindTexture(gl.TEXTURE_2D, this.maskT ?? this.glyph);
