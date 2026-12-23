@@ -14492,6 +14492,7 @@ function gpuFrame(now: number) {
     bloom: S.gfxBloom * macro.bloom * (S.gfxBloomKick ? (music ? Math.min(1, gfxDrive[S.gfxLightBy === 'off' ? 'kick' : S.gfxLightBy] * 1.4 * S.gfxLightAmt) : 0.5 + 0.5 * Math.sin(t * 4)) : 1),
     spread: S.gfxSpread, split: S.gfxSplit, rays: S.gfxRays, raySmooth: S.gfxRaySmooth, flare: S.gfxFlare, tint: GFX_TINTS[S.gfxTint] ?? GFX_TINTS.white,
     feedback: S.gfxFeedback, zoom: S.gfxZoom, spin: S.gfxSpin, flow: S.gfxFlow, length: S.gfxLength, warp: S.gfxWarp, warpBy: S.gfxWarpBy,
+    feedAt: S.gfxFeedAt === 'finger' ? [px, py] : [0.5, 0.5], feedAngle: S.gfxFeedAngle, feedHue: S.gfxFeedHue, feedSoft: S.gfxFeedSoft, feedSeg: S.gfxFeedSeg,
     lens: S.gfxLens, lensSize: S.gfxLensSize, bend: S.gfxBend, shock: S.gfxShock, slices: S.gfxSlices, lensMix: S.gfxLensMix, count: S.gfxCount, zoomDir: S.gfxZoomDir === 'out' ? -1 : 1,
     surface: S.gfxSurface, cell: S.gfxCell * (under.width / Math.max(1, w)), surfMix: S.gfxSurfMix,
     grade: S.gfxGrade, gradeAmt: S.gfxGradeAmt, gradeA: gA, gradeB: gB, grain: S.gfxGrain, vignette: S.gfxVignette,
@@ -17414,6 +17415,14 @@ function topScenesSync() {
   TOP_SCENES.push(['', 'None'], ...mine(true), ...mine(false), ...PRESETS.map(([n]): [string, string] => [n, n]));
 }
 const topName = (v: string) => v.replace(/^mine:/, '');
+// Feedback modes, in menu order, and which use zoom and turn or the flow.
+const FEED_NAMES: Record<Settings['gfxFeedback'], string> = {
+  off: 'Off', tunnel: 'Tunnel', mirror: 'Mirror', kaleido: 'Kaleido', spiral: 'Spiral colours', prism: 'Prism', ripple: 'Ripple',
+  smear: 'Smear', melt: 'Melt', drift: 'Drift', spread: 'Spread', dissolve: 'Dissolve', mosh: 'Mosh', expose: 'Long exposure',
+};
+const FEED_ZOOMS: Settings['gfxFeedback'][] = ['tunnel', 'mirror', 'kaleido', 'spiral', 'prism', 'ripple'];
+const FEED_FLOWS: Settings['gfxFeedback'][] = ['smear', 'melt', 'drift', 'spread', 'dissolve', 'mosh', 'prism', 'ripple'];
+
 const CONTROLS: Control[] = [
   { kind: 'section', id: 'presets', label: 'Scene library', tab: 'presets', summary: () => currentMine?.name || lastSceneName || '' },
   { kind: 'presetlib' },
@@ -17705,14 +17714,19 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxFlare', label: 'Film flare', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)) },
   { kind: 'select', key: 'gfxTint', label: 'Glow colour', options: [['white', 'As it is'], ['warm', 'Warm'], ['cool', 'Cool'], ['gold', 'Gold'], ['amber', 'Amber'], ['red', 'Red'], ['rose', 'Rose'], ['pink', 'Pink'], ['violet', 'Violet'], ['blue', 'Deep blue'], ['ice', 'Ice'], ['teal', 'Teal'], ['mint', 'Mint'], ['green', 'Green'], ['lime', 'Lime']], show: () => settings.gfxBloom > 0 || settings.gfxFlare > 0 },
   { kind: 'section', id: 'gfxfeed', label: 'Feedback', tab: 'fx',
-    about: 'The last frame is drawn back into the next one. Tunnel zooms and turns it into an endless spiral; Mirror does the same, reflected left to right; Spiral colours drifts the colour on every pass; Smear pushes trails along a slow current; Melt lets them drip down; Spread lets every glow ripple outward.',
-    lock: ['gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxWarp', 'gfxWarpBy'],
+    about: 'The last frame is drawn back into the next one. Tunnel zooms and turns it into an endless spiral; Mirror does the same, reflected left to right; Kaleido folds it into a growing mandala; Prism splits it into rainbow fringes; Ripple sends rings through it; Smear, Melt, Drift and Spread push the trails along; Dissolve crumbles them to dust; Mosh slides them about in blocks like broken video.',
+    lock: ['gfxFeedback', 'gfxZoom', 'gfxSpin', 'gfxFlow', 'gfxLength', 'gfxWarp', 'gfxWarpBy', 'gfxFeedAt', 'gfxFeedAngle', 'gfxFeedHue', 'gfxFeedSoft', 'gfxFeedSeg'],
     power: { on: () => settings.gfxFeedback !== 'off', off: { gfxFeedback: 'off' }, start: { gfxFeedback: 'tunnel' } },
-    summary: () => (settings.gfxFeedback === 'off' ? 'off' : settings.gfxFeedback) },
-  { kind: 'select', key: 'gfxFeedback', label: 'Feedback', options: [['off', 'Off'], ['tunnel', 'Tunnel'], ['mirror', 'Mirror'], ['spiral', 'Spiral colours'], ['smear', 'Smear'], ['melt', 'Melt'], ['spread', 'Spread'], ['expose', 'Long exposure']] },
-  { kind: 'range', key: 'gfxZoom', label: 'Zoom', min: 0, max: 1, step: 0.05, format: pct, show: () => ['tunnel', 'mirror', 'spiral'].includes(settings.gfxFeedback) },
-  { kind: 'range', key: 'gfxSpin', label: 'Spin', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'none' : `${v > 0 ? '↻' : '↺'} ${pct(Math.abs(v))}`), show: () => ['tunnel', 'mirror', 'spiral'].includes(settings.gfxFeedback) },
-  { kind: 'range', key: 'gfxFlow', label: 'Flow', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => ['smear', 'melt', 'spread'].includes(settings.gfxFeedback) },
+    summary: () => (settings.gfxFeedback === 'off' ? 'off' : FEED_NAMES[settings.gfxFeedback].toLowerCase()) },
+  { kind: 'select', key: 'gfxFeedback', label: 'Feedback', options: Object.entries(FEED_NAMES) as [string, string][] },
+  { kind: 'range', key: 'gfxZoom', label: 'Zoom', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'none' : `${v > 0 ? 'in' : 'out'} ${pct(Math.abs(v))}`), show: () => FEED_ZOOMS.includes(settings.gfxFeedback) },
+  { kind: 'range', key: 'gfxSpin', label: 'Spin', min: -1, max: 1, step: 0.05, format: (v) => (v === 0 ? 'none' : `${v > 0 ? '↻' : '↺'} ${pct(Math.abs(v))}`), show: () => FEED_ZOOMS.includes(settings.gfxFeedback) },
+  { kind: 'range', key: 'gfxFeedSeg', label: 'Mirrors', min: 2, max: 12, step: 1, format: (v) => String(v), show: () => settings.gfxFeedback === 'kaleido' },
+  { kind: 'select', key: 'gfxFeedAt', label: 'Centre', options: [['centre', 'Middle'], ['finger', 'Your finger']], show: () => FEED_ZOOMS.includes(settings.gfxFeedback) },
+  { kind: 'range', key: 'gfxFlow', label: 'Flow', min: 0, max: 2, step: 0.05, format: (v) => pct(v / 2), show: () => FEED_FLOWS.includes(settings.gfxFeedback) },
+  { kind: 'range', key: 'gfxFeedAngle', label: 'Direction', min: 0, max: 355, step: 5, format: (v) => (v === 90 ? 'up' : v === 270 ? 'down' : v === 0 ? 'right' : v === 180 ? 'left' : `${v}°`), show: () => settings.gfxFeedback === 'drift' },
+  { kind: 'range', key: 'gfxFeedHue', label: 'Colour shift', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.gfxFeedback !== 'off' },
+  { kind: 'range', key: 'gfxFeedSoft', label: 'Soften', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.gfxFeedback !== 'off' },
   { kind: 'range', key: 'gfxWarp', label: 'Warp', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => settings.gfxFeedback !== 'off' },
   { kind: 'select', key: 'gfxWarpBy', label: 'Warped by', options: [['noise', 'Drifting noise'], ['field', 'The particles']], show: () => settings.gfxFeedback !== 'off' && settings.gfxWarp > 0 },
   { kind: 'range', key: 'gfxLength', label: 'Trail length', min: 0.5, max: 0.99, step: 0.01, format: (v) => pct((v - 0.5) / 0.49), show: () => settings.gfxFeedback !== 'off' },
@@ -17724,8 +17738,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxEcho', label: 'Copies', min: 0, max: 6, step: 1, format: (v) => (v === 0 ? 'off' : `${v}`) },
   { kind: 'range', key: 'gfxEchoDelay', label: 'Time between', min: 2, max: 20, step: 1, format: (v) => `${v} frames`, show: () => settings.gfxEcho > 0 },
   { kind: 'range', key: 'gfxEchoSpread', label: 'Spread', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxEcho > 0 },
-  { kind: 'section', id: 'gfxlens', label: 'Lenses', tab: 'fx',
-    about: 'Bend the finished picture: glass lenses, a shockwave ring on each kick, kaleidoscope slices, a liquid wobble, a fisheye bulge, pixel sort (bright pixels drip down), a whirlpool, pinch or bulge under your finger, tilt-shift (a sharp band, the rest soft, like a miniature), or clean mirrors, repeated copies, an infinite zoom, a wave, a fan of turning wedges, or shattered shards.',
+  { kind: 'section', id: 'gfxlens', label: 'Lens', tab: 'fx',
+    about: 'One lens over the finished picture, picked from the list: glass lenses, a shockwave ring on each kick, kaleidoscope slices, a liquid wobble, a fisheye bulge, pixel sort (bright pixels drip down), a whirlpool, pinch or bulge under your finger, tilt-shift (a sharp band, the rest soft, like a miniature), or clean mirrors, repeated copies, an infinite zoom, a wave, a fan of turning wedges, or shattered shards.',
     lock: ['gfxLens', 'gfxLensSize', 'gfxBend', 'gfxShock', 'gfxSlices', 'gfxLensMix', 'gfxFollow', 'gfxCount', 'gfxZoomDir'],
     power: { on: () => settings.gfxLens !== 'off', off: { gfxLens: 'off' }, start: { gfxLens: 'glass' } },
     summary: () => GFX_LENSES.find(([k]) => k === settings.gfxLens)?.[1].toLowerCase() ?? 'off' },
@@ -17742,7 +17756,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'gfxSlices', label: 'Slices', min: 3, max: 12, step: 1, format: (v) => `${v}`, show: () => settings.gfxLens === 'kaleido' },
   { kind: 'range', key: 'gfxSlices', label: 'Copies', min: 4, max: 12, step: 2, format: (v) => `${v / 2} × ${v / 2}`, show: () => settings.gfxLens === 'repeat' },
   { kind: 'range', key: 'gfxLensMix', label: 'Mix', min: 0, max: 1, step: 0.05, format: pct, show: () => settings.gfxLens === 'kaleido' },
-  { kind: 'section', id: 'lens', label: 'More lenses', tab: 'fx', about: 'Reshape the whole picture: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more.',
+  { kind: 'section', id: 'lens', label: 'Lens stack', tab: 'fx', about: 'Several reshapes at once, each its own slider, all stacked on top of each other: kaleidoscope, mirror, tiles, zoom, twirl, waves, ripples, shatter, glow and more. For a single lens, use the Lens card.',
     lock: ['audioKaleido', 'audioKaleidoDrop', 'lensMirror', 'lensTiles', 'lensZoom', 'lensZoomDir', 'lensSplit', 'lensGlitch', 'lensDots', 'lensMusic', 'lensTwirl', 'lensWave', 'lensRipple', 'lensFan', 'lensShatter', 'lensSlices', 'lensEcho', 'lensGlow', 'lensCrt'],
     power: { on: () => settings.audioKaleido > 0 || settings.audioKaleidoDrop || lensOn(),
       off: { audioKaleido: 0, audioKaleidoDrop: false, lensMirror: 'off', lensTiles: 0, lensZoom: 0, lensSplit: 0, lensGlitch: 0, lensDots: 0, lensTwirl: 0, lensWave: 0, lensRipple: 0, lensFan: 0, lensShatter: 0, lensSlices: 0, lensEcho: 0, lensGlow: 0, lensCrt: 0 }, start: { audioKaleido: 6 } },
