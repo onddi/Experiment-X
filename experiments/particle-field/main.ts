@@ -37,6 +37,7 @@ import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts
 import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
 import { renderFace, STYLE_IDS, STYLE_MOVING, STYLE_VIDEO, STYLE_FLOAT, type StyleInputs } from './facestyles.ts';
 import { buildGallery, headGallery, styleGallery, thumbStyle, type GallerySpec } from './gallery.ts';
+import { HairRig, HAIR_PIECES, type HairFrame } from './hair.ts';
 import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, HEAD_3D_SHOULDERS, type HeadPaint, type HeadPose } from './head3d.ts';
 import { avatarLoad, avatarRender, avatarRenderBody, avatarState, avatarError, avatarOnReady } from './avatar.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
@@ -1440,6 +1441,10 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
       g.drawImage(e.c, 0, 0, w, h);
       g.restore();
     });
+  traceYou(g);
+  drawHairCloth(g);
+}
+function traceYou(g: CanvasRenderingContext2D) {
   if (youAs === 'body' || youAs === 'figure') {
     // Your silhouette from the camera, where the camera shows you on screen.
     const m = cam.body;
@@ -1581,7 +1586,7 @@ function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none' && !youOn()) return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, youLayer('hands') || youLayer('body') ? cam.handsAt : 0, obFontGen, echoGen, twinGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, youLayer('hands') || youLayer('body') ? cam.handsAt : 0, obFontGen, echoGen, twinGen, hairTick].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -8447,6 +8452,88 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
         }
       }
   }
+  g.restore();
+}
+
+// --- Character: hair & cloth --------------------------------------------------------
+// Strands and cloth (hair.ts) hanging from each tracked head, stepped once a
+// frame; the obstacle redraws only while they're still swinging.
+const hairRigs = new Map<number, HairRig>();
+let hairTick = 0;
+const hairOn = () => youOn() && !!youAs && !!settings.hairCloth;
+function hairFrame(slot: number): HairFrame | null {
+  const p = headPts[slot];
+  if (!p) return null;
+  // Up the face: chin (152) to the top of the forehead (10).
+  const tx = p[20], ty = p[21], bx = p[304], by = p[305];
+  const L = Math.hypot(tx - bx, ty - by);
+  if (!(L > 4)) return null;
+  const f: HairFrame = { cx: (tx + bx) / 2, cy: (ty + by) / 2, ux: (tx - bx) / L, uy: (ty - by) / L, L: L * (youAs === 'head' ? settings.obsHead : 1) };
+  const P = cam.poses[0];
+  if (slot === 0 && youAs !== 'head' && P && P.v[11] > 0.4 && P.v[12] > 0.4) f.sh = [[toSx(P.x[11]), toSy(P.y[11])], [toSx(P.x[12]), toSy(P.y[12])]];
+  return f;
+}
+let hairBeatAt = 0;
+function hairStep(dt: number, now: number) {
+  if (!hairOn()) {
+    if (hairRigs.size) hairRigs.clear(), hairTick++;
+    return;
+  }
+  const S = settings;
+  const opts = { pieces: S.hairCloth.split(',').filter((k) => HAIR_PIECES.some(([id]) => id === k)), length: S.hairLength, stiff: S.hairStiff, gravity: S.hairGravity, wind: S.hairWind };
+  const beat = S.hairBeat > 0 && reacting() && audio.levels.beat && now - hairBeatAt > 200;
+  if (beat) hairBeatAt = now;
+  let moved = false;
+  for (const k of hairRigs.keys()) if (!headPts[k]) hairRigs.delete(k), (moved = true);
+  headPts.forEach((_, k) => {
+    const f = hairFrame(k);
+    if (!f) return;
+    let r = hairRigs.get(k);
+    if (!r) hairRigs.set(k, (r = new HairRig()));
+    if (beat) r.gustNow(S.hairBeat * (0.6 + Math.min(1, audio.levels.bass) * 0.6));
+    if (r.step(f, opts, dt, now / 1000)) moved = true;
+  });
+  if (moved) hairTick++;
+}
+// The cape goes under what's drawn (behind you); hair, ribbons, earrings and
+// the veil go over it, except on your face, which is cut out of them.
+const hairFront = document.createElement('canvas');
+function drawHairCloth(g: CanvasRenderingContext2D) {
+  if (!hairOn() || !hairRigs.size) return;
+  const frames = [...hairRigs].map(([k, r]) => [r, hairFrame(k), k] as const).filter(([, f]) => f);
+  for (const [r, f] of frames) r.draw(g, f!, 'back', obGridPass);
+  // The obstacle grid is all of it, face or not.
+  if (obGridPass) {
+    for (const [r, f] of frames) r.draw(g, f!, 'front', true);
+    return;
+  }
+  const c = hairFront;
+  if (c.width !== g.canvas.width || c.height !== g.canvas.height) (c.width = g.canvas.width), (c.height = g.canvas.height);
+  const fg = c.getContext('2d')!;
+  fg.setTransform(1, 0, 0, 1, 0, 0);
+  fg.clearRect(0, 0, c.width, c.height);
+  fg.setTransform(g.getTransform());
+  fg.fillStyle = g.fillStyle;
+  for (const [r, f] of frames) r.draw(fg, f!, 'front', false);
+  fg.globalCompositeOperation = 'destination-out';
+  fg.fillStyle = '#000';
+  const grow = youAs === 'head' ? settings.obsHead : 1;
+  for (const [, , k] of frames) {
+    const p = headPts[k];
+    const cx = (p[20] + p[304]) / 2, cy = (p[21] + p[305]) / 2;
+    fg.beginPath();
+    FACE_OVAL.forEach((q, i) => {
+      const x = cx + (p[q * 2] - cx) * grow * 0.97, y = cy + (p[q * 2 + 1] - cy) * grow * 0.97;
+      if (i) fg.lineTo(x, y);
+      else fg.moveTo(x, y);
+    });
+    fg.closePath();
+    fg.fill();
+  }
+  fg.globalCompositeOperation = 'source-over';
+  g.save();
+  g.setTransform(1, 0, 0, 1, 0, 0);
+  g.drawImage(c, 0, 0);
   g.restore();
 }
 
@@ -16279,6 +16366,7 @@ function frame(now: number) {
   if (!frozen) {
     updateGlyphs();
     cameraTick(now);
+    hairStep(rawMs / 1000, now);
     mediaTick(now);
     animTick(rawMs);
     runLinks(now);
@@ -18179,7 +18267,7 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceNoseW', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsAlpha', 'camRate'],
+  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceNoseW', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'hairCloth', 'hairLength', 'hairStiff', 'hairGravity', 'hairWind', 'hairBeat', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsAlpha', 'camRate'],
     power: { on: youOn, off: { character: false }, start: { character: true, obsColour: 'contrast' } },
     summary: () => (!youOn() ? 'off' : avatarOn() ? label(AVATAR_OPTS, settings.obsYouAvatar) : label(YOU_STYLES, settings.obsYouStyle)) },
   { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
@@ -18199,6 +18287,12 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
+  { kind: 'multi', key: 'hairCloth', label: 'Hair & cloth', options: HAIR_PIECES, none: true, show: youOn },
+  { kind: 'range', key: 'hairLength', label: 'Length', min: 0.4, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairStiff', label: 'Stiffness', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairGravity', label: 'Gravity', min: 0, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairWind', label: 'Wind', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairBeat', label: 'Gusts on the beat', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => youOn() && !!settings.hairCloth },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'range', key: 'faceWide', label: 'Face width', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
@@ -18739,6 +18833,12 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
+  { kind: 'multi', key: 'hairCloth', label: 'Hair & cloth', options: HAIR_PIECES, none: true, show: youOn },
+  { kind: 'range', key: 'hairLength', label: 'Length', min: 0.4, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairStiff', label: 'Stiffness', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairGravity', label: 'Gravity', min: 0, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairWind', label: 'Wind', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairBeat', label: 'Gusts on the beat', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => youOn() && !!settings.hairCloth },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
@@ -21628,7 +21728,7 @@ const ESSENTIALS: Record<string, (keyof Settings)[]> = {
   water: ['water', 'waterSize', 'waterThick'],
   obstacles: ['obstacles', 'obsText', 'obsShow', 'obsForce'],
   // Character: all but Face shape, which waits under Fine-tune.
-  character: ['obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouTint', 'obsAlpha', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsText', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'camRate', 'obsColour', 'obsForce'],
+  character: ['obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouTint', 'obsAlpha', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsText', 'hairCloth', 'hairLength', 'hairStiff', 'hairGravity', 'hairWind', 'hairBeat', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'camRate', 'obsColour', 'obsForce'],
   pointer: ['pointerMode', 'click', 'radius', 'playTwo', 'playPinch', 'tapTwice', 'twistTwo', 'holdTwo', 'swipeThree', 'swipeOne', 'tapThree', 'thumbWall'],
   drums: ['audioKick', 'audioPulse', 'audioSpeed'],
   mcolour: ['audioHue', 'audioHueAmt', 'audioBright'],
@@ -27361,7 +27461,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'hairCloth', 'hairLength', 'hairStiff', 'hairGravity', 'hairWind', 'hairBeat', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
