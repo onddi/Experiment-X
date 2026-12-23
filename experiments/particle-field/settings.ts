@@ -546,6 +546,12 @@ export interface Settings {
   obsFaceSkin: 'flat' | 'shaded' | 'camera' | 'demon' | 'angel' | 'skull' | 'gold' | 'lion' | 'eagle' | 'bull' | 'god' | 'oni' | 'ghibli' | 'monk' | 'light' | 'dark' | 'thermal' | 'kintsugi' | 'glass' | 'engrave' | 'wood' | 'stitch' | 'mosaic' | 'holo' | 'glitch' | 'type' | 'moire' | 'circuit' | 'mirror' | 'biolum' | 'xray' | 'ink' | 'brush' | 'tribal' | 'venetian' | 'noh' | 'plague' | 'kabuki' | 'aztec' | 'gasmask' | 'calavera' | 'doll' | 'wireskull' | 'domino' | 'masquerade' | 'butterfly' | 'opera' | 'shades' | 'monocle' | 'goggles' | 'bandana' | 'jaw' | 'chains' | 'marble' | 'porcelain' | 'chrome' | 'wax' | 'lava' | 'clay' | 'sketch' | 'popart' | 'watercolour' | 'cubist' | 'pixel' | 'blueprint' | 'chalk' | 'reptile' | 'insect' | 'treespirit' | 'android' | 'galaxy' | 'luchador' | 'warpaint' | 'jewels' | 'mummy'; // the Skin style's surface
   obsHead: number; // head obstacle size, × the face outline
   obsHeadFollow: number; // 0 … 1, how tightly it follows your head
+  hairCloth: string; // Character, Hair & cloth: pieces that swing as you move, comma-separated (hair.ts)
+  hairLength: number; // 0.4 … 2
+  hairStiff: number; // 0 … 1
+  hairGravity: number; // 0 … 2
+  hairWind: number; // 0 … 1
+  hairBeat: number; // 0 … 1, gusts on the music's beats
   obsYouTint: number; // 0 … 1, You's style pulled toward the obstacle Colour
   obsIcon: string;
   obsX: number;
@@ -553,7 +559,7 @@ export interface Settings {
   obsAngle: number;
   obsFont: FontId;
   obsStyle: 'faint' | 'solid' | 'outline' | 'glow' | 'neon' | 'glass' | 'shadow' | 'stripes' | 'dots';
-  obsColour: 'white' | 'scene' | 'palette' | 'dark' | 'gold' | 'amber' | 'red' | 'pink' | 'violet' | 'blue' | 'ice' | 'mint';
+  obsColour: 'white' | 'scene' | 'palette' | 'contrast' | 'dark' | 'gold' | 'amber' | 'red' | 'pink' | 'violet' | 'blue' | 'ice' | 'mint';
   obsPulse: number; // 0 … 1, brightens with the music
   obsAlpha: number;
   ob2Kind: 'none' | 'text' | 'wall' | 'ring' | 'circle' | 'icon'; // obstacle 2
@@ -1462,6 +1468,12 @@ export const DEFAULTS: Settings = {
   obsHead: 1.2,
   obsHeadFollow: 0.6,
   obsYouTint: 0,
+  hairCloth: '',
+  hairLength: 1,
+  hairStiff: 0.35,
+  hairGravity: 1,
+  hairWind: 0.2,
+  hairBeat: 0.5,
   obsYouShow: 'body',
   obsYouAvatar: 'olivia',
   obsYouKind: 'you',

@@ -37,6 +37,7 @@ import { faceMask, bodyMaterial, drawWings, type MaskKind } from './facemasks.ts
 import { renderBody, BODY_MODES, BODY_MOVING } from './body3d.ts';
 import { renderFace, STYLE_IDS, STYLE_MOVING, STYLE_VIDEO, STYLE_FLOAT, type StyleInputs } from './facestyles.ts';
 import { buildGallery, headGallery, styleGallery, thumbStyle, type GallerySpec } from './gallery.ts';
+import { HairRig, HAIR_PIECES, type HairFrame } from './hair.ts';
 import { renderHead3D, HEAD_3D_SHAPES, HEAD_3D_MOVING, HEAD_3D_SHOULDERS, type HeadPaint, type HeadPose } from './head3d.ts';
 import { avatarLoad, avatarRender, avatarRenderBody, avatarState, avatarError, avatarOnReady } from './avatar.ts';
 import { RECIPES, rollSong, songName, newSeed } from './recipes.ts';
@@ -1440,6 +1441,10 @@ function traceObstacles(g: CanvasRenderingContext2D, only?: 1 | ObSlot) {
       g.drawImage(e.c, 0, 0, w, h);
       g.restore();
     });
+  traceYou(g);
+  drawHairCloth(g);
+}
+function traceYou(g: CanvasRenderingContext2D) {
   if (youAs === 'body' || youAs === 'figure') {
     // Your silhouette from the camera, where the camera shows you on screen.
     const m = cam.body;
@@ -1560,11 +1565,28 @@ function paintHead(g: CanvasRenderingContext2D) {
   g.restore();
 }
 
+// Opposite of the scene: the complement of the palette's average hue, bright
+// on a dark background and deep on a light one, so the character stands out.
+function contrastColour(light: boolean): string {
+  let sx = 0, sy = 0;
+  for (const [r, g, b] of shadeRgb) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d < 1) continue;
+    let hh = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    hh *= Math.PI / 3;
+    const wgt = d / 255;
+    sx += Math.cos(hh) * wgt;
+    sy += Math.sin(hh) * wgt;
+  }
+  // A grey scene: a warm gold reads against it.
+  const hue = Math.hypot(sx, sy) < 0.05 ? 45 : ((Math.atan2(sy, sx) * 180) / Math.PI + 180 + 360) % 360;
+  return `hsl(${hue.toFixed(0)} 85% ${light ? 35 : 65}%)`;
+}
 function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none' && !youOn()) return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, youLayer('hands') || youLayer('body') ? cam.handsAt : 0, obFontGen, echoGen, twinGen, hairTick].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -1682,7 +1704,10 @@ function drawObstacles(fade: number, light: boolean) {
     } else {
       const sp = obSprite(light, id, style, colour);
       if (sp) {
-        ctx.globalAlpha = Math.min(1, (style === 'faint' ? 0.15 : 1) * alpha * Math.max(0.05, fade) * 1.6 * pulse);
+        // Obstacles build up through the trail (a little each frame); the
+        // character is drawn whole each frame, so it keeps its own strength.
+        const you = id === 1 && youOn();
+        ctx.globalAlpha = Math.min(1, (style === 'faint' ? 0.15 : 1) * alpha * (you ? 1 : Math.max(0.05, fade) * 1.6) * pulse);
         ctx.drawImage(sp, 0, 0, w, h);
       }
     }
@@ -1723,7 +1748,7 @@ function obTile(kind: 'stripes' | 'dots', g: CanvasRenderingContext2D): CanvasPa
 }
 function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], colour: Settings['obsColour']): HTMLCanvasElement | null {
   const tint = OB_TINTS[colour];
-  const col = tint ?? (colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : (colour === 'dark') !== light ? '#000' : '#fff');
+  const col = tint ?? (colour === 'contrast' ? contrastColour(light) : colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : id === 1 && youOn() ? (colour === 'dark' ? '#000' : '#fff') : (colour === 'dark') !== light ? '#000' : '#fff');
   const key = [obKey, id, style, col, w, h, id === 1 ? settings.obsYouTint : 0].join('|');
   const had = obSprites.get(id);
   if (had && had.key === key) return had.c;
@@ -1746,7 +1771,7 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
   // You (camera) keeps a style's own colours; Tint pulls it toward the
   // Colour (the scene's palette too), keeping its light and shade. A material
   // (Monk, Gold, Your camera…) under a picked Colour is tinted by default.
-  const tintAs = tint ?? (colour === 'scene' ? col : null);
+  const tintAs = tint ?? (colour === 'scene' || colour === 'contrast' ? col : null);
   const amt = id === 1 && youOn() ? (settings.obsYouTint > 0 ? settings.obsYouTint : tintAs && !STYLE_IDS[settings.obsYouStyle] && !avatarOn() ? 0.7 : 0) : 0;
   if (amt > 0) {
     const t = mk();
@@ -8442,6 +8467,56 @@ function headExtras(g: CanvasRenderingContext2D, kind: 'lion' | 'bull' | 'eagle'
       }
   }
   g.restore();
+}
+
+// --- Character: hair & cloth --------------------------------------------------------
+// Strands and cloth (hair.ts) hanging from each tracked head, stepped once a
+// frame; the obstacle redraws only while they're still swinging.
+const hairRigs = new Map<number, HairRig>();
+let hairTick = 0;
+const hairOn = () => youOn() && !!youAs && !!settings.hairCloth;
+function hairFrame(slot: number): HairFrame | null {
+  const p = headPts[slot];
+  if (!p) return null;
+  // Up the face: chin (152) to the top of the forehead (10).
+  const tx = p[20], ty = p[21], bx = p[304], by = p[305];
+  const L = Math.hypot(tx - bx, ty - by);
+  if (!(L > 4)) return null;
+  const f: HairFrame = { cx: (tx + bx) / 2, cy: (ty + by) / 2, ux: (tx - bx) / L, uy: (ty - by) / L, L: L * (youAs === 'head' ? settings.obsHead : 1) };
+  const P = cam.poses[0];
+  if (slot === 0 && youAs !== 'head' && P && P.v[11] > 0.4 && P.v[12] > 0.4) f.sh = [[toSx(P.x[11]), toSy(P.y[11])], [toSx(P.x[12]), toSy(P.y[12])]];
+  return f;
+}
+let hairBeatAt = 0;
+function hairStep(dt: number, now: number) {
+  if (!hairOn()) {
+    if (hairRigs.size) hairRigs.clear(), hairTick++;
+    return;
+  }
+  const S = settings;
+  const opts = { pieces: S.hairCloth.split(',').filter((k) => HAIR_PIECES.some(([id]) => id === k)), length: S.hairLength, stiff: S.hairStiff, gravity: S.hairGravity, wind: S.hairWind };
+  const beat = S.hairBeat > 0 && reacting() && audio.levels.beat && now - hairBeatAt > 200;
+  if (beat) hairBeatAt = now;
+  let moved = false;
+  for (const k of hairRigs.keys()) if (!headPts[k]) hairRigs.delete(k), (moved = true);
+  headPts.forEach((_, k) => {
+    const f = hairFrame(k);
+    if (!f) return;
+    let r = hairRigs.get(k);
+    if (!r) hairRigs.set(k, (r = new HairRig()));
+    if (beat) r.gustNow(S.hairBeat * (0.6 + Math.min(1, audio.levels.bass) * 0.6));
+    if (r.step(f, opts, dt, now / 1000)) moved = true;
+  });
+  if (moved) hairTick++;
+}
+function drawHairCloth(g: CanvasRenderingContext2D) {
+  if (!hairOn() || !hairRigs.size) return;
+  hairRigs.forEach((r, k) => {
+    const f = hairFrame(k);
+    if (!f) return;
+    r.draw(g, f, 'back', obGridPass);
+    r.draw(g, f, 'front', obGridPass);
+  });
 }
 
 // One face as obstacle shapes, in the colour g is set to.
@@ -16265,6 +16340,7 @@ function frame(now: number) {
   if (!frozen) {
     updateGlyphs();
     cameraTick(now);
+    hairStep(rawMs / 1000, now);
     mediaTick(now);
     animTick(rawMs);
     runLinks(now);
@@ -18162,8 +18238,8 @@ const CONTROLS: Control[] = [
   { kind: 'range', key: 'waterThick', label: 'Thickness', min: 0, max: 1, step: 0.05, format: (v) => (v < 0.15 ? 'thin' : v > 0.7 ? 'syrup' : pct(v)) },
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
-  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceNoseW', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsAlpha', 'camRate'],
-    power: { on: youOn, off: { character: false }, start: { character: true } },
+  { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceNoseW', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'hairCloth', 'hairLength', 'hairStiff', 'hairGravity', 'hairWind', 'hairBeat', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsAlpha', 'camRate'],
+    power: { on: youOn, off: { character: false }, start: { character: true, obsColour: 'contrast' } },
     summary: () => (!youOn() ? 'off' : avatarOn() ? label(AVATAR_OPTS, settings.obsYouAvatar) : label(YOU_STYLES, settings.obsYouStyle)) },
   { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
   { kind: 'multi', key: 'obsYouLayers', label: 'Layers', options: YOU_LAYERS, show: () => youOn() && !avatarOn() },
@@ -18182,6 +18258,12 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
+  { kind: 'multi', key: 'hairCloth', label: 'Hair & cloth', options: HAIR_PIECES, none: true, show: youOn },
+  { kind: 'range', key: 'hairLength', label: 'Length', min: 0.4, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairStiff', label: 'Stiffness', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairGravity', label: 'Gravity', min: 0, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairWind', label: 'Wind', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairBeat', label: 'Gusts on the beat', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => youOn() && !!settings.hairCloth },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'range', key: 'faceWide', label: 'Face width', min: -1, max: 1, step: 0.05, format: faceFmt, show: FACE_SHAPE_ON },
@@ -18722,6 +18804,12 @@ const CONTROLS: Control[] = [
   { kind: 'select', key: 'obsYouHeadShape', label: 'Head shape', options: HEAD_SHAPES, gallery: () => headGallery(HEAD_SHAPES), show: () => youLayer('head') },
   { kind: 'select', key: 'obsYouHead', label: 'Head fill', options: HEAD_STYLES, show: () => youLayer('head') },
   { kind: 'text', key: 'obsText', label: 'Word', placeholder: 'Type a word', show: () => youLayer('head') && headShape() === 'word' },
+  { kind: 'multi', key: 'hairCloth', label: 'Hair & cloth', options: HAIR_PIECES, none: true, show: youOn },
+  { kind: 'range', key: 'hairLength', label: 'Length', min: 0.4, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairStiff', label: 'Stiffness', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairGravity', label: 'Gravity', min: 0, max: 2, step: 0.05, format: (v) => `${v.toFixed(2)}×`, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairWind', label: 'Wind', min: 0, max: 1, step: 0.05, format: pct, show: () => youOn() && !!settings.hairCloth },
+  { kind: 'range', key: 'hairBeat', label: 'Gusts on the beat', min: 0, max: 1, step: 0.05, format: (v) => (v === 0 ? 'off' : pct(v)), show: () => youOn() && !!settings.hairCloth },
   { kind: 'select', key: 'obsFigureFx', label: 'Effect', options: FIGURE_FX, show: youOn },
   { kind: 'note', text: () => FX_ABOUT[settings.obsFigureFx], tag: 'obsFigureFxAbout', show: youOn },
   { kind: 'toggle', key: 'mirrorWorld', label: 'Mirror world: the left half reflected in other colours' },
