@@ -21713,7 +21713,7 @@ const ESSENTIALS: Record<string, (keyof Settings)[]> = {
   water: ['water', 'waterSize', 'waterThick'],
   obstacles: ['obstacles', 'obsText', 'obsShow', 'obsForce'],
   // Character: all but Face shape, which waits under Fine-tune.
-  character: ['obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouTint', 'obsAlpha', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsText', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'camRate', 'obsColour', 'obsForce'],
+  character: ['obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouTint', 'obsAlpha', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsText', 'hairCloth', 'hairLength', 'hairStiff', 'hairGravity', 'hairWind', 'hairBeat', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'camRate', 'obsColour', 'obsForce'],
   pointer: ['pointerMode', 'click', 'radius', 'playTwo', 'playPinch', 'tapTwice', 'twistTwo', 'holdTwo', 'swipeThree', 'swipeOne', 'tapThree', 'thumbWall'],
   drums: ['audioKick', 'audioPulse', 'audioSpeed'],
   mcolour: ['audioHue', 'audioHueAmt', 'audioBright'],
@@ -27446,7 +27446,7 @@ function renderObFolds(sec: HTMLElement): HTMLElement {
     chev.addEventListener('click', toggle);
     row.append(dot, name, chev);
     const det = mk('div', 'sndp-det');
-    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
+    for (const k of ['obstacles', 'obsIcon', 'obsPlace', 'obsRadius', 'camRate', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'hairCloth', 'hairLength', 'hairStiff', 'hairGravity', 'hairWind', 'hairBeat', 'obsFigureFx', 'obsFigureFxAbout', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsText', 'obsFont', 'obsSize', 'obsAngle', 'obsX', 'obsY', 'obsSpin', 'obsDrift', 'obsStyle', 'obsColour', 'obsAlpha']) {
       const e = take(k);
       if (e) det.append(e);
     }
