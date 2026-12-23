@@ -2106,7 +2106,7 @@ if (import.meta.env.DEV)
       simSync();
       const out: number[] = [];
       for (let i = 0; i < n; i += k) out.push(px[i], py[i], hx[i], hy[i], dead[i]);
-      return { n, builds: shapeBuilds, out, who: shapeWho.slice(-6) };
+      return { n, builds: shapeBuilds, out };
     },
     busy: () => ({ morph: !!morphState, fx: tlFx?.how ?? '', pal: !!palMix, dip: xfDip, pending: !!pendingLook }),
     audit: () => {
@@ -10539,10 +10539,8 @@ function inkSync() {
 }
 
 let shapeBuilds = 0;
-const shapeWho: string[] = [];
 function buildShape() {
   shapeBuilds++;
-  if (import.meta.env.DEV) shapeWho.push(Math.round(performance.now()) + ' ' + (new Error().stack ?? '').split('\n').slice(2, 5).map((l) => l.trim().split(' ')[1]).join('<'));
   const S = settings;
   // An animated size plays as a scale on the built shape (see placeFrame), so
   // the shape is built once at the knob's own size, not every frame.
