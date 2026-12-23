@@ -2685,6 +2685,9 @@ function step(dt: number) {
   pitchUpdate();
   const pitchK = S.pitch > 0 && reacting() ? S.pitch : 0;
   const pitchMove = PITCH_MOVES[S.pitchMove] ?? 0;
+  // Jump with a floor (see cpuMove): what pulls a jumping particle back down,
+  // twelve times the field's gravity so it lands in time for the next note.
+  const pitchJump = pitchK > 0 && pitchMove === 0 && hitW !== 'none' ? 12 * Math.max(0.005, gravNow * 0.05) : 0;
   const swarmWant = swFl > 0 || S.space > 0 || hunters > 0 || !!pairR;
   let swarm = false;
   const depthOn = settings.depth > 0;
@@ -2741,7 +2744,7 @@ function step(dt: number) {
       exp: expF,
       restHold: sticky && blastK === 0 ? restHold : 0,
       swarm: !!swarm,
-      pitch: pitchK > 0 ? { k: pitchK, map: PITCH_MAPS[S.pitchMap] ?? 0, move: pitchMove, hit: pitchHit } : null,
+      pitch: pitchK > 0 ? { k: pitchK, map: PITCH_MAPS[S.pitchMap] ?? 0, move: pitchMove, hit: pitchHit, jump: pitchJump } : null,
       aux,
       fluid: fl && { W: fl.W, H: fl.H, cell: fl.cell, wrap: S.edges === 'wrap', u: fl.u, v: fl.v, gen: fl.gen, gl: 'gl' in fl && fl.gl },
     };
@@ -3108,7 +3111,18 @@ function step(dt: number) {
       if (pitchK > 0) {
         // Pitches: moved when its own pitch comes in.
         const e = pitchAt(pitchPos(i, px[i], py[i])) * pitchK;
-        if (e > 0.003) {
+        if (pitchJump > 0) {
+          // On a floor, Jump launches it from the ground as high as its pitch
+          // is loud and pulls it back down fast, so each pitch's column rises
+          // and falls with it. Pushing it in mid-air instead outweighs gravity
+          // on any held note, and everything drifts up to the ceiling.
+          const top = floorY - (bowlD > 0 ? bowlD * ((px[i] / w) * 2 - 1) ** 2 : 0);
+          if (py[i] < top - 6) ay += pitchJump * (11 / 12);
+          else if (e > 0.02 && vy[i] > -0.5) {
+            const up = Math.sqrt((2 * pitchJump * Math.min(1.2, e) * (0.3 + 0.55 * rnd[i]) * top) / Math.max(0.05, speedNow));
+            if (vy[i] > -up) ay += (-up - vy[i]) / dt;
+          }
+        } else if (e > 0.003) {
           if (pitchMove === 0) ay -= e * 0.4;
           else if (pitchMove === 1) {
             const dx = px[i] - cxW;
