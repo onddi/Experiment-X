@@ -1559,11 +1559,28 @@ function paintHead(g: CanvasRenderingContext2D) {
   g.restore();
 }
 
+// Opposite of the scene: the complement of the palette's average hue, bright
+// on a dark background and deep on a light one, so the character stands out.
+function contrastColour(light: boolean): string {
+  let sx = 0, sy = 0;
+  for (const [r, g, b] of shadeRgb) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    if (d < 1) continue;
+    let hh = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    hh *= Math.PI / 3;
+    const wgt = d / 255;
+    sx += Math.cos(hh) * wgt;
+    sy += Math.sin(hh) * wgt;
+  }
+  // A grey scene: a warm gold reads against it.
+  const hue = Math.hypot(sx, sy) < 0.05 ? 45 : ((Math.atan2(sy, sx) * 180) / Math.PI + 180 + 360) % 360;
+  return `hsl(${hue.toFixed(0)} 85% ${light ? 35 : 65}%)`;
+}
 function obstacleField(): ObField | null {
   const S = settings;
   if (S.obstacles === 'none' && !youOn()) return null;
   obT = obMoving() ? Math.floor(performance.now() / 50) / 20 : 0;
-  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, obFontGen, echoGen, twinGen].join('|');
+  const key = [S.obstacles, youAs, S.obsIcon, S.obsFractal, S.obsCircles, S.obsRadius, S.obsText, S.obsSize, S.obsX, S.obsY, S.obsAngle, S.obsFont, OB_SLOT_KEYS.map((k) => S[k]).join(','), S.obsInside, obT, w, h, youAs === 'figure' ? `${bodyFrame}:${headFrame}:${S.obsFigure}:${styleTick()}:${BODY_MOVING.includes(S.obsFigure) ? Math.floor(performance.now() / 50) : 0}` : youAs === 'body' ? `${bodyFrame}:${styleTick()}:${bodyFaceOn() ? `${headFrame}:${S.obsFaceStyle}:${S.obsFaceSkin}` : -1}` : youAs === 'head' ? `${headFrame}:${avatarOn() ? `av${avatarState()}${Math.floor(performance.now() / 33)}` : ''}:${styleTick()}:${S.obsHeadParts}:${headGrow()}:${headShape()}:${headTick3d()}:${S.obsFaceStyle}:${S.obsFaceSkin}` : 0, youLayer('hands') || youLayer('body') ? cam.handsAt : 0, obFontGen, echoGen, twinGen].join('|');
   if (key === obKey) return obField;
   obKey = key;
   const W = Math.max(1, Math.ceil(w / OB_CELL));
@@ -1681,7 +1698,10 @@ function drawObstacles(fade: number, light: boolean) {
     } else {
       const sp = obSprite(light, id, style, colour);
       if (sp) {
-        ctx.globalAlpha = Math.min(1, (style === 'faint' ? 0.15 : 1) * alpha * Math.max(0.05, fade) * 1.6 * pulse);
+        // Obstacles build up through the trail (a little each frame); the
+        // character is drawn whole each frame, so it keeps its own strength.
+        const you = id === 1 && youOn();
+        ctx.globalAlpha = Math.min(1, (style === 'faint' ? 0.15 : 1) * alpha * (you ? 1 : Math.max(0.05, fade) * 1.6) * pulse);
         ctx.drawImage(sp, 0, 0, w, h);
       }
     }
@@ -1722,7 +1742,7 @@ function obTile(kind: 'stripes' | 'dots', g: CanvasRenderingContext2D): CanvasPa
 }
 function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], colour: Settings['obsColour']): HTMLCanvasElement | null {
   const tint = OB_TINTS[colour];
-  const col = tint ?? (colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : (colour === 'dark') !== light ? '#000' : '#fff');
+  const col = tint ?? (colour === 'contrast' ? contrastColour(light) : colour === 'scene' ? shades[Math.floor(shades.length * 0.7)] ?? '#fff' : colour === 'palette' ? `pal:${shades.join(',')}` : id === 1 && youOn() ? (colour === 'dark' ? '#000' : '#fff') : (colour === 'dark') !== light ? '#000' : '#fff');
   const key = [obKey, id, style, col, w, h, id === 1 ? settings.obsYouTint : 0].join('|');
   const had = obSprites.get(id);
   if (had && had.key === key) return had.c;
@@ -1745,7 +1765,7 @@ function obSprite(light: boolean, id: 1 | ObSlot, style: Settings['obsStyle'], c
   // You (camera) keeps a style's own colours; Tint pulls it toward the
   // Colour (the scene's palette too), keeping its light and shade. A material
   // (Monk, Gold, Your camera…) under a picked Colour is tinted by default.
-  const tintAs = tint ?? (colour === 'scene' ? col : null);
+  const tintAs = tint ?? (colour === 'scene' || colour === 'contrast' ? col : null);
   const amt = id === 1 && youOn() ? (settings.obsYouTint > 0 ? settings.obsYouTint : tintAs && !STYLE_IDS[settings.obsYouStyle] && !avatarOn() ? 0.7 : 0) : 0;
   if (amt > 0) {
     const t = mk();
@@ -18074,7 +18094,7 @@ const CONTROLS: Control[] = [
   { kind: 'note', text: 'Pours best with Gravity and a floor or box under Collisions. Try the Liquid style to see it as a surface.' },
 
   { kind: 'section', about: 'You on the field, from the camera: your body, head and face, or an avatar in your place, in a style of your choice. The particles flow round you.', id: 'character', label: 'Character', tab: 'character', lock: ['character', 'faceWide', 'faceJaw', 'faceChin', 'faceNose', 'faceNoseW', 'faceEyes', 'faceMouth', 'faceExag', 'obsYouShow', 'obsYouKind', 'obsYouLayers', 'obsYouAvatar', 'obsYouStyle', 'obsYouFaceStyle', 'obsYouBodyStyle', 'obsYouBodyShape', 'obsYouBodyAlpha', 'obsYouHeadKeep', 'obsYouCutAt', 'obsYouCutSoft', 'obsYouHeadShape', 'obsYouHead', 'obsYouOpen', 'obsFigureFx', 'obsHead', 'obsHeadFollow', 'obsYouTint', 'obsAlpha', 'camRate'],
-    power: { on: youOn, off: { character: false }, start: { character: true } },
+    power: { on: youOn, off: { character: false }, start: { character: true, obsColour: 'contrast' } },
     summary: () => (!youOn() ? 'off' : avatarOn() ? label(AVATAR_OPTS, settings.obsYouAvatar) : label(YOU_STYLES, settings.obsYouStyle)) },
   { kind: 'select', key: 'obsYouKind', label: 'Show', options: YOU_KINDS, show: youOn },
   { kind: 'multi', key: 'obsYouLayers', label: 'Layers', options: YOU_LAYERS, show: () => youOn() && !avatarOn() },
