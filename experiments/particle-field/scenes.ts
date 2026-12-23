@@ -517,6 +517,53 @@ export const CROWDS: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...CROWDS);
 
+// --- Generative: the engine's own systems growing a picture ---------------------
+// Strange attractors (attractors.ts), slime mould, reaction-diffusion and Lenia,
+// ink and heat in the fluid, and shadows inside the crowd.
+const ATTR: Partial<Settings> = { ...CLEAN, shape: 'solid', shapeSize: 0.75, homeStrength: 0.7, entrance: 'formed', flow: 0, jitter: 0, friction: 0.08, pointerMode: 'repel', radius: 120, force: 0.5 };
+const GROW: Partial<Settings> = { ...CLEAN, flow: 0, jitter: 0, friction: 0.04, trail: 0, pointerMode: 'attract', radius: 160, force: 0.4, click: 'none' };
+const FLUID: Partial<Settings> = { ...CLEAN, flow: 1, flowType: 'fluid', flowScale: 0.003, flowSpeed: 0.15, jitter: 0, friction: 0.04, trail: 0.6, pointerMode: 'none', click: 'none', fluidPush: 0.3 };
+export const GENERATIVE: [string, Partial<Settings>][] = [
+  ['Lorenz butterfly', { ...ATTR, shapeSolid: 'lorenz', shapeSize: 0.95, count: 40000, size: 0.8, render: 'dots', attrFlow: 0.4, shapeSpin: 0.12, trail: 0.7, palette: 'aurora', colorBy: 'depth' }],
+  ['Aizawa apple', { ...ATTR, shapeSolid: 'aizawa', count: 30000, size: 1.4, render: 'dots', attrFlow: 0.3, shapeSpin: 0.1, trail: 0, palette: 'ember', colorBy: 'depth', shadow3d: 0.8, shadowSoft: 0.5, lightFrom: 'topleft' }],
+  ['Thomas knot', { ...ATTR, shapeSolid: 'thomas', count: 50000, size: 0.9, render: 'streaks', attrFlow: 0.6, shapeSpin: 0.08, trail: 0.5, palette: 'cyber', colorBy: 'direction' }],
+  ['Halvorsen bloom', { ...ATTR, shapeSolid: 'halvorsen', count: 40000, size: 1, render: 'dots', attrFlow: 0.35, shapeSpin: 0.1, trail: 0.4, palette: 'ocean', colorBy: 'depth', shadow3d: 0.6, shadowSoft: 0.6 }],
+  ['Rössler band', { ...ATTR, shapeSolid: 'rossler', count: 30000, size: 0.9, render: 'dots', attrFlow: 0.5, shapeSpin: 0.15, shapeTilt: 30, trail: 0.75, palette: 'synthwave', colorBy: 'depth' }],
+  ['Dadras wings', { ...ATTR, shapeSolid: 'dadras', count: 40000, size: 0.8, render: 'dots', attrFlow: 0.45, shapeSpin: 0.1, trail: 0.6, palette: 'gold', colorBy: 'depth' }],
+  ['Nosé–Hoover torus', { ...ATTR, shapeSolid: 'nose', count: 40000, size: 1, render: 'dots', attrFlow: 0.4, shapeSpin: 0.12, trail: 0.5, palette: 'twilight', colorBy: 'speed', shadow3d: 0.7 }],
+  ['Sprott loop', { ...ATTR, shapeSolid: 'sprott', count: 30000, size: 1.2, render: 'glow', attrFlow: 0.5, shapeSpin: 0.1, trail: 0.7, palette: 'laser', colorBy: 'depth' }],
+  ['Slime network', { ...GROW, count: 60000, size: 1, render: 'slime', slimeAngle: 25, slimeReach: 20, slimeTurn: 0.3, speed: 0.9, palette: 'toxic', colorBy: 'palette' }],
+  ['Slime lace', { ...GROW, count: 80000, size: 0.8, render: 'slime', slimeAngle: 60, slimeReach: 6, slimeTurn: 0.6, speed: 0.8, palette: 'ice', colorBy: 'palette' }],
+  ['Rival moulds', { ...GROW, count: 60000, size: 1, render: 'rivals', slimeAngle: 35, slimeReach: 14, slimeTurn: 0.4, speed: 0.9, palette: 'redcyan', colorBy: 'palette' }],
+  ['Turing spots', { ...GROW, count: 2400, size: 2.2, render: 'turing', rdPattern: 'spots', rdSpeed: 1.5, flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, palette: 'peach', colorBy: 'palette' }],
+  ['Turing maze', { ...GROW, count: 2400, size: 2.2, render: 'turing', rdPattern: 'maze', rdSpeed: 2, flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, palette: 'blueprint', colorBy: 'palette' }],
+  ['Dividing cells', { ...GROW, count: 2000, size: 2.2, render: 'turing', rdPattern: 'mitosis', rdSpeed: 2, rdRenew: 0.5, flow: 0.2, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, palette: 'jungle', colorBy: 'palette' }],
+  ['Ink drop', { ...FLUID, count: 3000, size: 0.8, render: 'dots', emitter: 'point', emitMode: 'steady', emitRate: 0.5, emitX: 0.5, emitY: 0.35, emitOut: true, launchSpeed: 2, launchSpread: 360, lifespan: 6, lifeFade: 'out', fluidInk: 0.9, fluidInkFade: 0.75, palette: 'paper', colorBy: 'age' }],
+  ['Candle flame', { ...FLUID, count: 6000, size: 0.9, render: 'glow', emitter: 'point', emitMode: 'steady', emitRate: 0.8, emitX: 0.5, emitY: 0.8, emitOut: false, launchSpeed: 1.5, launchDir: 270, launchSpread: 30, lifespan: 2.5, lifeFade: 'out', fluidInk: 0.7, fluidInkFade: 0.2, fluidRise: 0.8, gravity: -0.4, palette: 'ember', colorBy: 'age' }],
+  ['Smoke column', { ...FLUID, count: 5000, size: 0.8, render: 'dots', emitter: 'line', emitMode: 'steady', emitRate: 0.6, emitX: 0.5, emitY: 0.95, emitSize: 80, emitOut: false, launchSpeed: 1.5, launchDir: 270, launchSpread: 15, lifespan: 6, lifeFade: 'out', fluidInk: 0.6, fluidInkFade: 0.6, fluidRise: 0.5, palette: 'mono', colorBy: 'age' }],
+  ['Shaded ring', { ...CLEAN, count: 50000, size: 1.5, render: 'dots', flow: 0.25, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, jitter: 0, friction: 0.06, trail: 0, shape: 'solid', shapeSolid: 'torus', shapeSize: 0.7, homeStrength: 0.5, shapeSpin: 0.12, shapeTilt: 20, palette: 'sunset', colorBy: 'palette', shadow3d: 1, shadowSoft: 0.5, lightFrom: 'circle' }],
+];
+PRESETS.push(...GENERATIVE);
+
+// --- Ink & smoke: the fluid carries a dye of the palette's colours ----------------
+// Each one shows another way to build with it: what pours the dye in (a
+// point, a line, a ring, bursts), what moves the fluid (the particles' push,
+// wells, wind, gravity, rising heat) and how long the dye lasts.
+export const INKS: [string, Partial<Settings>][] = [
+  ['Incense', { ...FLUID, count: 1500, size: 0.6, render: 'dots', emitter: 'point', emitMode: 'steady', emitRate: 0.25, emitX: 0.5, emitY: 0.85, emitOut: false, launchSpeed: 0.6, launchDir: 270, launchSpread: 10, lifespan: 9, lifeFade: 'out', fluidInk: 0.5, fluidInkFade: 0.95, fluidRise: 0.35, fluidPush: 0.2, trail: 0.3, palette: 'mono', colorBy: 'age' }],
+  ['Whirlpool dye', { ...FLUID, count: 6000, size: 0.8, render: 'dots', emitter: 'ring', emitMode: 'steady', emitRate: 0.6, emitX: 0.5, emitY: 0.5, emitSize: 320, emitOut: false, launchSpeed: 0.8, launchSpread: 20, lifespan: 8, lifeFade: 'out', wells: '0.5,0.5,vortex', wellForce: 1.2, wellRange: 420, showWells: false, fluidInk: 0.85, fluidInkFade: 0.85, fluidPush: 0.9, palette: 'deepsea', colorBy: 'radial' }],
+  ['Ink curtain', { ...FLUID, count: 3000, size: 0.8, render: 'dots', emitter: 'line', emitMode: 'steady', emitRate: 0.2, emitX: 0.5, emitY: 0.03, emitSize: 900, emitOut: false, launchSpeed: 2, launchDir: 90, launchSpread: 6, lifespan: 6, lifeFade: 'out', gravity: 0.5, edges: 'bounce', fluidInk: 0.6, fluidInkFade: 0.85, fluidPush: 0.6, palette: 'sepia', colorBy: 'age' }],
+  ['Eruption', { ...FLUID, count: 6000, size: 1, render: 'embers', emitter: 'point', emitMode: 'burst', burstEvery: 2.2, burstSize: 0.3, emitX: 0.5, emitY: 0.9, emitOut: false, launchSpeed: 5, launchDir: 270, launchSpread: 40, lifespan: 4, lifeFade: 'out', gravity: 0.45, fluidInk: 0.8, fluidInkFade: 0.55, fluidRise: 0.7, fluidPush: 0.6, palette: 'magma', colorBy: 'age' }],
+  ['Crosswind chimney', { ...FLUID, count: 4000, size: 0.7, render: 'dots', emitter: 'line', emitMode: 'steady', emitRate: 0.5, emitX: 0.22, emitY: 0.92, emitSize: 40, emitOut: false, launchSpeed: 1.4, launchDir: 270, launchSpread: 12, lifespan: 7, lifeFade: 'out', wind: 0.45, windDir: 0, fluidInk: 0.6, fluidInkFade: 0.7, fluidRise: 0.45, fluidPush: 0.6, palette: 'noir', colorBy: 'age' }],
+  ['Nebula nursery', { ...FLUID, count: 5000, size: 1.1, render: 'glow', emitter: 'circle', emitMode: 'steady', emitRate: 0.4, emitX: 0.5, emitY: 0.5, emitSize: 160, emitOut: true, launchSpeed: 0.7, launchSpread: 360, lifespan: 9, lifeFade: 'swell', wells: '0.5,0.5,vortex;0.3,0.35,attract;0.7,0.65,attract', wellForce: 0.6, wellRange: 320, showWells: false, fluidInk: 0.7, fluidInkFade: 0.9, fluidPush: 0.8, palette: 'cosmic', colorBy: 'age' }],
+  ['Pulse bloom', { ...FLUID, count: 5000, size: 0.8, render: 'sparkles', emitter: 'point', emitMode: 'burst', burstEvery: 1.4, burstSize: 0.25, emitX: 0.5, emitY: 0.5, emitOut: true, launchSpeed: 4, launchSpread: 360, lifespan: 3, lifeFade: 'out', fluidInk: 0.9, fluidInkFade: 0.6, fluidPush: 0.8, palette: 'neon', colorBy: 'age' }],
+  ['Implosion', { ...FLUID, count: 6000, size: 0.8, render: 'dots', emitter: 'ring', emitMode: 'burst', burstEvery: 3, burstSize: 0.35, emitX: 0.5, emitY: 0.5, emitSize: 380, emitOut: false, launchSpeed: 3.5, launchSpread: 0, lifespan: 4, lifeFade: 'out', fluidInk: 0.85, fluidInkFade: 0.7, fluidRise: 0.2, fluidPush: 0.9, palette: 'sunset', colorBy: 'age' }],
+  // Stir: your pointer stirs the water (Motion › Flow › Stir and Stir size).
+  ['Coffee swirl', { ...FLUID, count: 3000, size: 0.7, render: 'dots', emitter: 'point', emitMode: 'steady', emitRate: 0.15, emitX: 0.5, emitY: 0.5, emitOut: true, launchSpeed: 0.8, launchSpread: 360, lifespan: 7, lifeFade: 'out', flowSpeed: 0.05, fluidInk: 0.5, fluidInkFade: 0.75, fluidPush: 0.2, fluidStir: 2.5, fluidStirSize: 140, palette: 'desert', colorBy: 'age' }],
+  ['Smoke brush', { ...FLUID, count: 5000, size: 0.8, render: 'glow', emitter: 'pointer', emitMode: 'steady', emitRate: 0.25, emitOut: true, launchSpeed: 0.6, launchSpread: 360, lifespan: 4, lifeFade: 'out', flowSpeed: 0.05, fluidInk: 0.5, fluidInkFade: 0.5, fluidRise: 0.3, fluidPush: 0.3, fluidStir: 2, fluidStirSize: 60, palette: 'neon', colorBy: 'age' }],
+];
+PRESETS.push(...INKS);
+
 // Characters: you, styled, in a world made of particles. Each pairs a
 // character look with an environment that suits it.
 const ch = (style: Settings['obsYouStyle'], head: Settings['obsYouHeadShape'], fx: Settings['obsFigureFx'], more: Partial<Settings> = {}): Partial<Settings> => ({
@@ -617,10 +664,10 @@ export const CHARACTERS: [string, Partial<Settings>][] = [
 PRESETS.push(...CHARACTERS);
 
 // Preset families: each built around one engine feature (see the proposal doc).
-export type Family = 'all' | 'characters' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds';
+export type Family = 'all' | 'characters' | 'generative' | 'inks' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds';
 export const FAMILIES: [Family, string][] = [
   ['all', 'All'], ['characters', 'Characters'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
-  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['crowds', 'Big crowds'], ['growth', 'Growth'], ['stories', 'Stories'],
+  ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['crowds', 'Big crowds'], ['generative', 'Generative'], ['inks', 'Ink & smoke'], ['growth', 'Growth'], ['stories', 'Stories'],
 ];
 export const FAMILY_OF: Record<string, Family> = {};
 for (const [fam, names] of [
@@ -645,6 +692,8 @@ for (const [fam, names] of [
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],
   ['fractals', FRACTALS.map(([n]) => n).join(', ')],
   ['crowds', CROWDS.map(([n]) => n).join(', ')],
+  ['generative', GENERATIVE.filter(([, p]) => !p.fluidInk).map(([n]) => n).join(', ')],
+  ['inks', [...GENERATIVE.filter(([, p]) => p.fluidInk), ...INKS].map(([n]) => n).join(', ')],
   ['characters', CHARACTERS.map(([n]) => n).join(', ')],
 ] as [Family, string][]) for (const n of names.split(', ')) FAMILY_OF[n] = fam;
 
@@ -1020,3 +1069,5 @@ Object.assign(ADDED, Object.fromEntries(CROWDS.map(([n]) => [n, '2026-12-08T03:0
 Object.assign(ADDED, Object.fromEntries(MATERIAL_SURFACES.map(([n]) => [n, '2026-12-03T01:00'])));
 Object.assign(ADDED, Object.fromEntries(GPU_FIELDS.map(([n]) => [n, '2026-12-03T02:00'])));
 Object.assign(ADDED, Object.fromEntries(FRACTALS.map(([n]) => [n, '2026-12-06T02:30'])));
+Object.assign(ADDED, Object.fromEntries(GENERATIVE.map(([n]) => [n, '2026-12-19T20:00'])));
+Object.assign(ADDED, Object.fromEntries(INKS.map(([n]) => [n, '2026-12-21T01:45'])));

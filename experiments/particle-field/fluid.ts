@@ -5,6 +5,8 @@
 // Its cost is the grid's, not the particles': the CPU runs it, and the GPU
 // paths sample a copy of the grid.
 
+import { random } from './rng.ts';
+
 export type FluidIn = {
   w: number;
   h: number;
@@ -43,6 +45,11 @@ export class Fluid {
   /** The last sample (flow units: about 1 is a steady current). */
   fx = 0;
   fy = 0;
+
+  /** Still water again (a replayed take). */
+  reset() {
+    for (const k of ['u', 'v', 'u0', 'v0', 'p', 'div', 'curl', 'cnt'] as const) this[k].fill(0);
+  }
 
   private size(w: number, h: number) {
     // About 12k cells, whatever the screen.
@@ -134,8 +141,8 @@ export class Fluid {
     // A beat: a pair of swirls, turning opposite ways, somewhere new.
     if (P.kick > 0) {
       for (let q = 0; q < 2; q++) {
-        const cx = Math.random() * W;
-        const cy = Math.random() * H;
+        const cx = random() * W;
+        const cy = random() * H;
         const r = Math.max(3, Math.min(W, H) * 0.12);
         const turn = (q ? -1 : 1) * P.kick * 2.5;
         for (let j = Math.floor(cy - r * 2); j <= Math.ceil(cy + r * 2); j++)
