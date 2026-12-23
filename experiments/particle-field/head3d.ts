@@ -701,18 +701,42 @@ float braids(vec3 p){
   return d;
 }
 // ---- Lower face and neck ----
-// Beard: full round the jaw, a moustache, the mouth left open; it drops as your jaw does.
+// Beard: a full beard that follows the jaw, from the sideburns down to a
+// tapered point, combed into strands, with a curled moustache and the mouth
+// left open; it drops with your jaw and sways a little.
+float beardMass(vec3 p){
+  float ax = abs(p.x);
+  // The jaw's shell: hugging the lower face, a little in front of it.
+  float b = sdEll(p - vec3(0.0, -0.42, -0.16), vec3(0.47, 0.46, 0.4));
+  // The point: a cone hanging from the chin.
+  float sw = sin(uTime * 1.3) * 0.02;
+  b = smin(b, sdRCone(p, vec3(0.0, -0.62, 0.02), vec3(sw, -1.02, 0.1), 0.27, 0.05), 0.12);
+  // Its top edge: low under the cheeks, rising at the sides into sideburns.
+  float top = -0.2 + 0.26 * smoothstep(0.2, 0.42, ax) - 0.05 * smoothstep(0.12, 0.0, ax);
+  b = max(b, (p.y - top) * 0.7);
+  // Hollow behind the face, so it's a shell and not a ball.
+  b = max(b, -(sdEll(p - vec3(0.0, -0.3, -0.3), vec3(0.4, 0.48, 0.38))));
+  return b;
+}
 float beard(vec3 p){
   vec3 q = p;
-  q.y += uVoice * 0.12 * smoothstep(-0.32, -0.55, p.y);
-  float b = sdEll(q - vec3(0.0, -0.5, -0.14), vec3(0.42, 0.33, 0.37));
-  b = max(b, q.y + 0.18 - 0.5 * q.x * q.x - 0.2 * smoothstep(0.25, 0.4, abs(q.x)));
-  vec2 m = (p.xy - vec2(0.0, -0.3 - uVoice * 0.05)) / vec2(0.15, 0.05 + 0.1 * uVoice);
-  b = max(b, -(length(m) - 1.0) * 0.05);
-  vec3 mo = vec3(abs(p.x), p.yz) - vec3(0.08, -0.23, 0.13);
-  mo.xy = rot(mo.xy, -0.3);
-  float must = sdEll(mo, vec3(0.1, 0.03, 0.04));
-  return min(b, must) + 0.006 * sin(p.x * 80.0 + p.y * 30.0) * sin(p.y * 90.0);
+  q.y += uVoice * 0.12 * smoothstep(-0.32, -0.6, p.y);
+  float b = beardMass(q);
+  // The mouth, open as you talk.
+  vec2 m = (p.xy - vec2(0.0, -0.3 - uVoice * 0.05)) / vec2(0.13, 0.04 + 0.1 * uVoice);
+  b = max(b, -(length(m) - 1.0) * 0.06);
+  // Combed strands running down, wavy.
+  float strands = sin(q.x * 70.0 + sin(q.y * 9.0) * 2.0) * 0.5 + 0.5;
+  b += 0.006 * strands * smoothstep(-0.2, -0.5, q.y);
+  // The moustache: two tapered sweeps from under the nose, curling up at the ends.
+  vec3 mo = vec3(abs(p.x), p.yz);
+  float must = 1e9;
+  for (int i = 0; i < 6; i++) {
+    float f = float(i) / 5.0;
+    vec3 c = vec3(0.03 + f * 0.2, -0.22 - 0.05 * sin(f * 3.0) + 0.06 * f * f * f, 0.16 - f * 0.05);
+    must = smin(must, length(mo - c) - mix(0.05, 0.015, f), 0.04);
+  }
+  return min(b, must);
 }
 // High collar: a stiff stand-up collar round the back of your neck, open at the front.
 float collar(vec3 p){
@@ -1508,6 +1532,10 @@ void main(){
   if (uFill == 0 && uShape == S_PETALS) col = mix(uCol, vec3(1.0), 0.2) * (0.6 + 0.55 * diff) + vec3(spec * 0.3);
   // Third set: natural colours, lights and glass.
   if (uFill == 0) {
+    if (uShape == S_BEARD) {
+      float st = 0.82 + 0.18 * sin(p.x * 220.0 + sin(p.y * 13.0) * 3.0 + sin(p.x * 37.0) * 2.0);
+      col = mix(vec3(0.33, 0.2, 0.11), uCol, 0.2) * (0.3 + 0.8 * diff) * ao * st + vec3(spec * 0.15);
+    }
     if (uShape == S_PUMPKIN) col = mix(col, mix(vec3(1.0, 0.45, 0.08), uCol, 0.25) * (0.3 + 0.85 * diff) * ao + vec3(spec * 0.3), p.y > 0.66 ? 0.0 : 0.85);
     if (uShape == S_PUMPKIN && p.y > 0.66) col = vec3(0.25, 0.45, 0.15) * (0.4 + 0.7 * diff);
     if (uShape == S_MUSHROOM) {
