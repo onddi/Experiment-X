@@ -1010,6 +1010,10 @@ const BUILD_OF: Record<string, string> = {
   gabber: 'hard',
   synthwave: 'synth', darksynth: 'synth', darkwave: 'synth', witch: 'synth',
   lofi: 'soft', jazz: 'soft', folktronica: 'soft',
+  deephouse: 'house', lofihouse: 'house', acidhouse: 'house', proghouse: 'house', frenchhouse: 'house', afrohouse: 'house', ukfunky: 'house', nudisco: 'house', italo: 'house',
+  melodictechno: 'techno', detroittechno: 'techno', melodicdub: 'dubstep', jungle: 'dnb', bigbeat: 'dnb', atmosdnb: 'liquid', futuregarage: 'liquid',
+  goa: 'psy', progpsy: 'psy', suomi: 'psy', glitchhop: 'rap', wave: 'rap', moombahton: 'edm', futurebass: 'edm',
+  synthpop: 'synth', dreamwave: 'synth', motorik: 'synth', dreampop: 'soft',
 };
 // Each build varies a little too, so two in a row don't sound the same.
 function buildStyleFor(genre: string, drums: boolean): BuildStyle {
