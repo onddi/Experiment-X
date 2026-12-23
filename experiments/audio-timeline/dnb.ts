@@ -4,7 +4,7 @@
 // bar (reverb, delay, the last notes) is folded back onto the start, so
 // playing it on repeat has no click or gap.
 
-import { normalise, renderBars } from './instruments.ts';
+import { keepScore, normalise, renderBars } from './instruments.ts';
 
 const BPM = 174;
 const BEAT = 60 / BPM;
@@ -57,5 +57,6 @@ export async function renderDnb(): Promise<AudioBuffer> {
     for (let i = 0; i < loopLen; i++) dst[i] = src[i] + (i + loopLen < src.length ? src[i + loopLen] : 0);
   }
   normalise(out);
+  keepScore(full, out);
   return out;
 }
