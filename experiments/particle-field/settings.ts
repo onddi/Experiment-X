@@ -828,6 +828,10 @@ export interface Settings {
   maskY: number;
   maskAngle: number;
   maskSoft: number;
+  /** The mask's colour: particles inside can take it (Tint) and its shape can be painted (Fill). */
+  maskColour: 'own' | 'white' | 'gold' | 'amber' | 'red' | 'pink' | 'violet' | 'blue' | 'ice' | 'mint';
+  maskTint: number;
+  maskFill: number;
   /** Music moves the light: the kick burns the highlights, the melody moves the light, the bass raises the shine. */
   audioBurn: number;
   audioLight: number;
@@ -1702,6 +1706,9 @@ export const DEFAULTS: Settings = {
   maskY: 0,
   maskAngle: 0,
   maskSoft: 0.2,
+  maskColour: 'own',
+  maskTint: 0.8,
+  maskFill: 0,
   audioBurn: 0,
   audioLight: 0,
   audioShine: 0,
