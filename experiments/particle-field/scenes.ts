@@ -521,7 +521,7 @@ PRESETS.push(...CROWDS);
 // character look with an environment that suits it.
 const ch = (style: Settings['obsYouStyle'], head: Settings['obsYouHeadShape'], fx: Settings['obsFigureFx'], more: Partial<Settings> = {}): Partial<Settings> => ({
   character: true, obstacles: 'none', obsYouKind: 'you', obsYouLayers: head === 'face' ? 'body,face' : 'body,head,face', obsYouStyle: style, obsYouFaceStyle: 'same', obsYouBodyStyle: 'same',
-  obsYouHeadShape: head, obsYouHead: 'match', obsFigureFx: fx, obsYouTint: 0, obsShow: true, obsForce: 1.4, camRate: 10, pointerMode: 'none', click: 'none', ...more,
+  obsYouHeadShape: head, obsYouHead: 'match', obsFigureFx: fx, obsYouTint: 0, obsColour: 'contrast', obsShow: true, obsForce: 1.4, camRate: 10, pointerMode: 'none', click: 'none', ...more,
 });
 // Each Character scene plays its own sound: a Sound preset, with a touch on top.
 const snd = (name: string, more: Partial<Settings> = {}): Partial<Settings> => ({ sndVol: 0.6, ...(SOUND_PRESETS.find(([n]) => n === name)?.[1] ?? {}), ...more });
