@@ -2708,7 +2708,9 @@ function step(dt: number) {
   const hunters = huntersNow();
   const pairR = pairRules();
   pitchUpdate();
-  const pitchK = S.pitch > 0 && reacting() ? S.pitch : 0;
+  // Pitches hear whatever is playing: a source, or the Sound on its own
+  // (even when its drums aren't set to move the field).
+  const pitchK = S.pitch > 0 && (reacting() || (audio.source === 'off' && !!snd && sndOn)) && !bypass.has('music') ? S.pitch : 0;
   const pitchMove = PITCH_MOVES[S.pitchMove] ?? 0;
   // Jump with a floor (see cpuMove): what pulls a jumping particle back down,
   // twelve times the field's gravity so it lands in time for the next note.
@@ -18867,6 +18869,7 @@ function playPreset(name: string, p: Partial<Settings>) {
     imageInput.click();
     showToast('Pick an image, video or GIF for the particles to draw');
   } else if (p.shape === 'drawing' && !drawStrokes.length && !drawMode) toggleDraw();
+  else if (p.pitch && audio.source === 'off' && !(snd && sndOn)) showToast(`${name}: it moves with music. Turn on the Sound or a music source`);
   else showToast(name);
 }
 
