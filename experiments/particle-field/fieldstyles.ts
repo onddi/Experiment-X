@@ -5,6 +5,7 @@
 // nearest each particle. The grid is drawn scaled up with smoothing, so
 // edges stay soft at a fraction of the cost of full resolution.
 
+import { random } from './rng.ts';
 import type { FieldSim } from './fieldsim.ts';
 import type { FieldGL, FieldGLExtra, FieldGLParams, FieldInto, GpuFieldStyle } from './fieldgl.ts';
 type Crystal = { x: number; y: number; a: number; L: number; r: number; col: number[]; seed: number };
@@ -26,6 +27,13 @@ const CELLS: Partial<Record<FieldStyle, number>> = { liquid: 130000, contours: 1
 // Glowing looks add light on a dark background.
 const ADDS = new Set<FieldStyle>(['aurora', 'slime', 'flames', 'rivals', 'mycelium', 'ants']);
 /** Styles whose particles steer by what the field holds (FieldRender.steer). */
+/** Reaction-diffusion's patterns: feed and kill (Gray-Scott), from Pearson's map of the space. */
+export const RD_PATTERNS: Record<string, [number, number]> = {
+  coral: [0.0545, 0.062], spots: [0.035, 0.065], stripes: [0.037, 0.06], maze: [0.029, 0.057],
+  worms: [0.078, 0.061], bubbles: [0.039, 0.058], mitosis: [0.0367, 0.0649], waves: [0.014, 0.045],
+};
+// smoothstep(0, 1, x)
+const smooth01 = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 export const STEER_STYLES = new Set<string>(['slime', 'rivals', 'mycelium', 'ants', 'termites']);
 // A cheap smooth noise, -1..1.
 const wob = (x: number, y: number, t: number) => (Math.sin(x * 0.21 + t * 1.3 + Math.sin(y * 0.13 - t * 0.7) * 2) + Math.sin(y * 0.17 - t * 1.1 + Math.sin(x * 0.09 + t * 0.5) * 2)) * 0.5;
@@ -329,7 +337,7 @@ export class FieldRender {
         const v = d[q];
         if (v <= 0) continue;
         any = true;
-        if (Math.random() >= v * this.dropP) continue;
+        if (random() >= v * this.dropP) continue;
         const iv = 255 / v;
         this.drop(o % this.gw, (o / this.gw) | 0, [d[q + 1] * iv, d[q + 2] * iv, d[q + 3] * iv], 1);
       }
@@ -418,7 +426,7 @@ export class FieldRender {
       // A few particles a frame fall as drops: a dent in the surface, in their colour.
       const col = this.rgb[k] ?? [255, 255, 255];
       for (const i of list) {
-        if (Math.random() > this.dropP) continue;
+        if (random() > this.dropP) continue;
         this.drop(Math.round(px[i] / this.c - 0.5), Math.round(py[i] / this.c - 0.5), col, a);
       }
       return;
@@ -479,6 +487,11 @@ export class FieldRender {
    * right, and turns toward the strongest, so they gather into veins. Keeps
    * them moving, too (a mould never stops).
    */
+  /** Slime mould and rival slimes: how far to each side they smell (rad), how far ahead (px), how hard they turn. */
+  slimeLook = { sa: 0.6, sd: 11, turn: 0.35 };
+  /** Reaction-diffusion: feed and kill (RD_PATTERNS), and how many steps a frame against the usual. */
+  rdLook = { f: 0.0545, k: 0.062, speed: 1, renew: 0, at: 0 };
+
   steer(px: Float32Array, py: Float32Array, vx: Float32Array, vy: Float32Array, n: number, dt: number) {
     if (this.mem.length < n) {
       const m = new Uint8Array(n + 256);
@@ -494,23 +507,22 @@ export class FieldRender {
     if (!T || !T.length) return;
     const { c, gw, gh } = this;
     const at = (x: number, y: number) => sample(T, gw, gh, x / c - 0.5, y / c - 0.5);
-    const SA = 0.6;
-    const SD = 11;
-    const turn = Math.min(1, dt * 60) * 0.35;
+    const { sa: SA, sd: SD } = this.slimeLook;
+    const turn = Math.min(1, dt * 60) * this.slimeLook.turn;
     for (let i = 0; i < n; i++) {
       let u = vx[i];
       let v = vy[i];
       let sp = Math.hypot(u, v);
-      let a = sp > 1e-4 ? Math.atan2(v, u) : Math.random() * Math.PI * 2;
+      let a = sp > 1e-4 ? Math.atan2(v, u) : random() * Math.PI * 2;
       const x = px[i];
       const y = py[i];
       const f = at(x + Math.cos(a) * SD, y + Math.sin(a) * SD);
       const l = at(x + Math.cos(a - SA) * SD, y + Math.sin(a - SA) * SD);
       const r = at(x + Math.cos(a + SA) * SD, y + Math.sin(a + SA) * SD);
-      if (f >= l && f >= r) a += (Math.random() - 0.5) * 0.1;
+      if (f >= l && f >= r) a += (random() - 0.5) * 0.1;
       else if (l > r) a -= turn;
       else if (r > l) a += turn;
-      else a += (Math.random() - 0.5) * turn * 2;
+      else a += (random() - 0.5) * turn * 2;
       sp = Math.max(sp, 0.9);
       vx[i] = Math.cos(a) * sp;
       vy[i] = Math.sin(a) * sp;
@@ -520,7 +532,7 @@ export class FieldRender {
   // A heading and speed from a velocity (a random heading when still).
   private static head(u: number, v: number) {
     const sp = Math.hypot(u, v);
-    return [sp > 1e-4 ? Math.atan2(v, u) : Math.random() * Math.PI * 2, sp];
+    return [sp > 1e-4 ? Math.atan2(v, u) : random() * Math.PI * 2, sp];
   }
 
   /** Rival slimes: like the mould, but each species follows its own trail and shies from the others'. */
@@ -528,9 +540,8 @@ export class FieldRender {
     const [A, B, C] = this.rd;
     if (!A || !A.length) return;
     const { c, gw, gh } = this;
-    const SA = 0.6;
-    const SD = 11;
-    const turn = Math.min(1, dt * 60) * 0.35;
+    const { sa: SA, sd: SD } = this.slimeLook;
+    const turn = Math.min(1, dt * 60) * this.slimeLook.turn;
     const L = [A, B, C];
     for (let i = 0; i < n; i++) {
       const own = L[i % 3];
@@ -547,10 +558,10 @@ export class FieldRender {
       const f = smell(x + Math.cos(a) * SD, y + Math.sin(a) * SD);
       const l = smell(x + Math.cos(a - SA) * SD, y + Math.sin(a - SA) * SD);
       const r = smell(x + Math.cos(a + SA) * SD, y + Math.sin(a + SA) * SD);
-      if (f >= l && f >= r) a += (Math.random() - 0.5) * 0.1;
+      if (f >= l && f >= r) a += (random() - 0.5) * 0.1;
       else if (l > r) a -= turn;
       else if (r > l) a += turn;
-      else a += (Math.random() - 0.5) * turn * 2;
+      else a += (random() - 0.5) * turn * 2;
       sp = Math.max(sp, 0.9);
       vx[i] = Math.cos(a) * sp;
       vy[i] = Math.sin(a) * sp;
@@ -573,19 +584,19 @@ export class FieldRender {
       const x = px[i];
       const y = py[i];
       const f = at(x + Math.cos(a) * SD, y + Math.sin(a) * SD);
-      if (f > 0.4 && Math.random() < 0.5) {
+      if (f > 0.4 && random() < 0.5) {
         // Ran into a vein: this tip stops, and grows on as a branch of another tip.
-        const j = ((Math.random() * (n / every)) | 0) * every;
+        const j = ((random() * (n / every)) | 0) * every;
         px[i] = px[j];
         py[i] = py[j];
-        a = Math.atan2(vy[j], vx[j]) + (Math.random() < 0.5 ? -1 : 1) * (0.5 + Math.random() * 0.5);
-      } else if (Math.random() < 0.004) {
+        a = Math.atan2(vy[j], vx[j]) + (random() < 0.5 ? -1 : 1) * (0.5 + random() * 0.5);
+      } else if (random() < 0.004) {
         // Now and then a tip forks: another tip jumps here and grows off at an angle.
-        const j = ((Math.random() * (n / every)) | 0) * every;
+        const j = ((random() * (n / every)) | 0) * every;
         if (j !== i) {
           px[j] = x;
           py[j] = y;
-          const b = a + (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.4);
+          const b = a + (random() < 0.5 ? -1 : 1) * (0.6 + random() * 0.4);
           const sj = Math.max(0.8, Math.hypot(vx[j], vy[j]));
           vx[j] = Math.cos(b) * sj;
           vy[j] = Math.sin(b) * sj;
@@ -594,7 +605,7 @@ export class FieldRender {
         // Wander, and lean away from the denser side, so the threads spread out.
         const l = at(x + Math.cos(a - 0.7) * SD, y + Math.sin(a - 0.7) * SD);
         const r = at(x + Math.cos(a + 0.7) * SD, y + Math.sin(a + 0.7) * SD);
-        a += (Math.random() - 0.5) * 0.12 + (l > r ? turn : r > l ? -turn : 0);
+        a += (random() - 0.5) * 0.12 + (l > r ? turn : r > l ? -turn : 0);
       }
       // The thread: a line of cells along this step, in this tip's colour.
       const col = this.pick(((i / every) % 7) / 6);
@@ -688,10 +699,10 @@ export class FieldRender {
       const f = at(x + Math.cos(a) * SD, y + Math.sin(a) * SD);
       const l = at(x + Math.cos(a - SA) * SD, y + Math.sin(a - SA) * SD);
       const r = at(x + Math.cos(a + SA) * SD, y + Math.sin(a + SA) * SD);
-      if (f >= l && f >= r && f > 0.02) a += (Math.random() - 0.5) * 0.12;
+      if (f >= l && f >= r && f > 0.02) a += (random() - 0.5) * 0.12;
       else if (l > r + 0.01) a -= turn;
       else if (r > l + 0.01) a += turn;
-      else a += (Math.random() - 0.5) * 0.5;
+      else a += (random() - 0.5) * 0.5;
       // A faint sense of direction toward the goal, so the first trails form.
       let gx = nx;
       let gy = ny;
@@ -733,7 +744,7 @@ export class FieldRender {
     const { c, gw, gh, mem } = this;
     for (let i = 0; i < n; i++) {
       let [a, sp] = FieldRender.head(vx[i], vy[i]);
-      a += (Math.random() - 0.5) * 0.9;
+      a += (random() - 0.5) * 0.9;
       const ix = (px[i] / c) | 0;
       const iy = (py[i] / c) | 0;
       let m = mem[i];
@@ -748,7 +759,7 @@ export class FieldRender {
           wait = 12;
         } else if (carry && G[o] > 0.5) {
           // Drop it in an empty spot beside this grain.
-          const k0 = (Math.random() * 8) | 0;
+          const k0 = (random() * 8) | 0;
           for (let k = 0; k < 8; k++) {
             const q = (k0 + k) % 8;
             const dx = [1, 1, 0, -1, -1, -1, 0, 1][q];
@@ -851,7 +862,7 @@ export class FieldRender {
             }
           }
         }
-      if (best < 0 && (lost < 0 || Math.random() < 0.02)) lost = a;
+      if (best < 0 && (lost < 0 || random() < 0.02)) lost = a;
       if (best < 0 || bd < kill * kill) continue;
       const d = Math.sqrt(bd);
       gx[best] += (x - tx[best]) / d;
@@ -867,8 +878,8 @@ export class FieldRender {
         const L = Math.hypot(gx[j], gy[j]);
         if (L < 0.2) continue;
         const k = this.tn++;
-        tx[k] = tx[j] + (gx[j] / L) * step + (Math.random() - 0.5) * step * 0.2;
-        ty[k] = ty[j] + (gy[j] / L) * step + (Math.random() - 0.5) * step * 0.2;
+        tx[k] = tx[j] + (gx[j] / L) * step + (random() - 0.5) * step * 0.2;
+        ty[k] = ty[j] + (gy[j] / L) * step + (random() - 0.5) * step * 0.2;
         tp[k] = j;
         tg[k] = Math.min(65535, tg[j] + 1);
         grew++;
@@ -975,10 +986,10 @@ export class FieldRender {
     // crowd is densest.
     let mass = 0;
     for (let i = 0; i < N; i++) mass += A[i];
-    if (mass < N * 0.03 && Math.random() < 0.1) {
-      let best = (Math.random() * N) | 0;
+    if (mass < N * 0.03 && random() < 0.1) {
+      let best = (random() * N) | 0;
       for (let k = 0; k < 60; k++) {
-        const j = (Math.random() * N) | 0;
+        const j = (random() * N) | 0;
         if (Hb[j] > Hb[best]) best = j;
       }
       const cx = best % gw;
@@ -988,7 +999,7 @@ export class FieldRender {
           const X = cx + x;
           const Y = cy + y;
           if (X < 0 || Y < 0 || X >= gw || Y >= gh) continue;
-          A[Y * gw + X] = Math.random();
+          A[Y * gw + X] = random();
         }
     }
     const { o, dx, dy, w } = this.lk;
@@ -1204,7 +1215,7 @@ export class FieldRender {
     const N = this.gw * this.gh;
     // Several grains for every termite, so most lie about rather than being carried.
     const fill = Math.min(0.35, Math.max(0.08, (3 * this.total) / N));
-    for (let i = 0; i < N; i++) G[i] = Math.random() < fill ? 1 : 0;
+    for (let i = 0; i < N; i++) G[i] = random() < fill ? 1 : 0;
     this.grainReady = true;
     this.carried = 0;
     this.termDirty = true;
@@ -1482,7 +1493,7 @@ export class FieldRender {
         pack = asIs(S.tex('maS').t);
         this.dye(0, 1.6, 1);
       } else if (st === 'rain') {
-        S.rainDrops(D, this.dropP, Math.random() * 1000);
+        S.rainDrops(D, this.dropP, random() * 1000);
         const steps = dt > 0.024 ? 2 : 1;
         for (let k = 0; k < steps; k++) S.rainWave();
         gTex = S.rainFade(Math.pow(0.985, f)).t;
@@ -1532,14 +1543,14 @@ export class FieldRender {
       } else if (st === 'turing') {
         if (once('tu')) S.fill('tuRD', [1, 0, 0, 0]);
         const b = blurred(Math.max(4, s * 3), 1);
-        S.turing(b.t, { f: { uKeep: Math.pow(0.992, f), uNorm: b.n, uF: f, uSeed: Math.random() * 1000 } }, Math.round(6 * Math.min(1.5, f)));
+        S.turing(b.t, { f: { uKeep: Math.pow(0.992, f), uNorm: b.n, uF: f, uSeed: random() * 1000 } }, Math.max(1, Math.round(6 * Math.min(1.5, f) * this.rdLook.speed)), [this.rdLook.f, this.rdLook.k], [this.rdLook.renew, this.rdLook.at]);
         pack = S.turingPack(this.mid01()).t;
         this.dye(4, 7, 1, 0.12, 0.05, 0, 0, light ? 0.75 : 0.65);
       } else if (st === 'lenia') {
         const Hb = S.blur(D, '_leHb', 3, 2);
         const hmax = S.reduce(Hb.t, 0, 0, 'leMax');
         const mass = S.reduce(S.tex('leA').t, 0, 1, 'leMass');
-        S.lenia(Hb.t, hmax, mass, Math.random() * 1000, 0.1 * Math.min(2, dt * 60));
+        S.lenia(Hb.t, hmax, mass, random() * 1000, 0.1 * Math.min(2, dt * 60));
         pack = S.pack(S.tex('leA').t, [1, 0, 0, 0]).t;
         this.dye(2, 4, light ? 230 / 255 : 1, 0.03, 0.03);
       } else if (st === 'contours') {
@@ -2389,12 +2400,13 @@ export class FieldRender {
       G[i] = G[i] * keep + cg[i] * norm * 0.05 * f;
       B[i] = B[i] * keep + cb[i] * norm * 0.05 * f;
       // A few fresh seeds where the crowd is.
-      if (D > 0.4 && V[i] < 0.2 && Math.random() < 0.004 * f) V[i] = 0.6;
+      if (D > 0.4 && V[i] < 0.2 && random() < 0.004 * f) V[i] = 0.6;
     }
     // Coral: feed 0.055, kill 0.062. Kill rises where nothing lives, so the
     // pattern dies back there.
-    const F = 0.0545;
-    const steps = Math.round(6 * Math.min(1.5, f));
+    const F = this.rdLook.f;
+    const { renew, at } = this.rdLook;
+    const steps = Math.max(1, Math.round(6 * Math.min(1.5, f) * this.rdLook.speed));
     for (let k = 0; k < steps; k++) {
       for (let y = 1; y < gh - 1; y++) {
         for (let x = 1; x < gw - 1; x++) {
@@ -2404,7 +2416,11 @@ export class FieldRender {
           const lu = (U[i - 1] + U[i + 1] + U[i - gw] + U[i + gw]) * 0.2 + (U[i - gw - 1] + U[i - gw + 1] + U[i + gw - 1] + U[i + gw + 1]) * 0.05 - u;
           const lv = (V[i - 1] + V[i + 1] + V[i - gw] + V[i + gw]) * 0.2 + (V[i - gw - 1] + V[i - gw + 1] + V[i + gw - 1] + V[i + gw + 1]) * 0.05 - v;
           const life = L[i];
-          const K = 0.062 + 0.012 * clamp01(1 - life * 3);
+          let K = this.rdLook.k + 0.012 * clamp01(1 - life * 3);
+          if (renew > 0) {
+            const sw = (((0.75 * x) / gw + (0.25 * y) / gh - at) % 1 + 1) % 1;
+            K += renew * 0.05 * (1 - smooth01(sw / 0.07));
+          }
           const uvv = u * v * v;
           U2[i] = u + (lu - uvv + F * (1 - u));
           V2[i] = v + (0.5 * lv + uvv - (K + F) * v);
@@ -2543,9 +2559,9 @@ export class FieldRender {
     const at = new Map<Crystal, [number, number, number, number]>();
     const fresh = (x: number, y: number, D: number, col: number[]) => {
       if (D < 0.5) return;
-      const L = big * (0.035 + 0.05 * Math.random()) + s * 4;
+      const L = big * (0.035 + 0.05 * random()) + s * 4;
       if (fr.some((q) => (q.x - x) ** 2 + (q.y - y) ** 2 < ((q.L + L) * 0.75) ** 2)) return;
-      fr.push({ x, y, a: Math.random() * Math.PI, L, r: 0, col, seed: Math.random() * 1000 });
+      fr.push({ x, y, a: random() * Math.PI, L, r: 0, col, seed: random() * 1000 });
     };
     if (this.simOk('frost')) {
       // The damp and the motion stay on the GPU; only the crystals' spots come back, a frame late.
@@ -2559,7 +2575,7 @@ export class FieldRender {
             if (k >= got.n) return;
             const a = got.a, b = got.b;
             if (q.C) at.set(q.C, [a[k * 4], a[k * 4 + 1], a[k * 4 + 2], a[k * 4 + 3]]);
-            else if (fr.length < maxN && Math.random() <= 0.35 * f) fresh(this.frostSpot[k * 2], this.frostSpot[k * 2 + 1], b[k * 4], [b[k * 4 + 1], b[k * 4 + 2], b[k * 4 + 3]]);
+            else if (fr.length < maxN && random() <= 0.35 * f) fresh(this.frostSpot[k * 2], this.frostSpot[k * 2 + 1], b[k * 4], [b[k * 4 + 1], b[k * 4 + 2], b[k * 4 + 3]]);
           });
         }
         const r = this.blurR(Math.max(6, s * 4));
@@ -2573,7 +2589,7 @@ export class FieldRender {
         const pts: number[] = [];
         for (const q of this.frostAsk) pts.push(q.C!.x, q.C!.y);
         for (let k = 0; k < 4; k++) {
-          const i = (Math.random() * N) | 0;
+          const i = (random() * N) | 0;
           pts.push(((i % gw) + 0.5) * c, (((i / gw) | 0) + 0.5) * c);
           this.frostAsk.push({ C: null });
         }
@@ -2595,8 +2611,8 @@ export class FieldRender {
       boxBlur(vw, tmp, gw, gh, vr);
       // New crystals: a few tries a frame at random spots in the crowd.
       for (let k = 0; k < 4 && fr.length < maxN; k++) {
-        if (Math.random() > 0.35 * f) continue;
-        const i = (Math.random() * N) | 0;
+        if (random() > 0.35 * f) continue;
+        const i = (random() * N) | 0;
         const inv = 1 / Math.max(1e-6, dens[i]);
         fresh(((i % gw) + 0.5) * c, (((i / gw) | 0) + 0.5) * c, dens[i] * norm, [cr[i] * inv, cg[i] * inv, cb[i] * inv]);
       }

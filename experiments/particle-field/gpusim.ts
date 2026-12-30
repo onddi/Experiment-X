@@ -6,8 +6,9 @@
 // cheap per-particle bookkeeping (lifespans, births) and what happens after
 // the move (edges, floors, obstacles), so nothing else has to change.
 
+import { random } from './rng.ts';
 import { SCOPE_PTS } from './showinst.ts';
-import { FluidGL } from './fluidgl.ts';
+import { FluidGL, type FluidInk } from './fluidgl.ts';
 import type { FluidIn } from './fluid.ts';
 import type { ModelGpu } from './media.ts';
 
@@ -202,6 +203,8 @@ export type ResParam = {
   model?: boolean;
   /** A fractal curve zooming into itself (fractals.ts fractalZoomSpec), or the Julia set (mode 4, c). */
   frac?: { mode: number; p: [number, number]; k: number; turn: number; L: number; zoom: number; c: [number, number] } | null;
+  /** A strange attractor (attractors.ts): how far along its loop (pathSet) everyone has travelled; P is (u, width off the line). */
+  path?: number;
 };
 /**
  * Colours worked out here from data the CPU sends only when it changes
@@ -217,7 +220,7 @@ export type ResColour = {
   spec?: { n: number; ring: boolean; centre: boolean; lv: Float32Array } | null;
   face?: { grp: Int8Array; ver: number; faces: number; groups: number } | null;
 };
-export type ResSteer = { mode: number; trail: Float32Array | null; tex?: WebGLTexture | null; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
+export type ResSteer = { /** Slime and rivals: look-ahead angle (rad), reach (px) and turn (per frame, rad). */ look?: [number, number, number]; mode: number; trail: Float32Array | null; tex?: WebGLTexture | null; gw: number; gh: number; c: number; dt: number; food: number[]; nest: [number, number]; reach: number; every: number };
 /** What a write sends: everything, or only gone (G.y), gl (G.x), tone (C.z), or place and speed (S). */
 export type SimWrite = '' | 'gone' | 'gl' | 'tone' | 'move';
 /** Something that happened to a particle (see ResStep.evOn). */
@@ -995,6 +998,7 @@ uniform sampler2D uS, uC, uG, uM, uT;
 uniform int uSide, uN, uMode, uFF, uEvery, uFoodN, uBeat;
 uniform uint uFrame;
 uniform float uTc, uTurn, uDtS, uPull, uToward, uReach;
+uniform vec3 uLook;
 uniform ivec2 uTn;
 uniform vec2 uNest;
 uniform vec2 uFood[8];
@@ -1036,14 +1040,14 @@ void main(){
   float a = sp > 1e-4 ? atan(v.y, v.x) : rnd(st) * 6.28318531;
   if (uMode <= 2) {
     // Slime (and rivals, by species): turn toward the strongest smell ahead.
-    const float SA = .6, SD = 11.;
+    float SA = uLook.x, SD = uLook.y;
     float f = smell(i, p + vec2(cos(a), sin(a)) * SD);
     float l = smell(i, p + vec2(cos(a - SA), sin(a - SA)) * SD);
     float r = smell(i, p + vec2(cos(a + SA), sin(a + SA)) * SD);
     if (f >= l && f >= r) a += (rnd(st) - .5) * .1;
-    else if (l > r) a -= uTurn * .35;
-    else if (r > l) a += uTurn * .35;
-    else a += (rnd(st) - .5) * uTurn * .7;
+    else if (l > r) a -= uTurn * uLook.z;
+    else if (r > l) a += uTurn * uLook.z;
+    else a += (rnd(st) - .5) * uTurn * uLook.z * 2.;
     sp = max(sp, .9);
   } else if (uMode == 3) {
     // Mycelium: only every uEvery-th grows (a tip).
@@ -1163,6 +1167,10 @@ uniform int uFrac;
 uniform vec4 uFz;
 uniform float uFL, uZoom;
 uniform sampler2D uJ;
+// A strange attractor's loop (uPathN points, x y z), travelled uPathT of the way.
+uniform sampler2D uPath;
+uniform int uPathN;
+uniform float uPathT;
 const float TAU = 6.28318531;
 bool inFrac(vec2 p){
   if (uFrac == 2) return abs(p.x) <= .9201 && abs(p.y) <= .9201;
@@ -1219,6 +1227,13 @@ vec3 home(int i, vec4 P, vec4 Q, out vec2 lit){
     if (uSpin != 0.) { float c = cos(uSpin), s = sin(uSpin); q = vec2(q.x * c - q.y * s, q.x * s + q.y * c); }
     q *= uR;
   } else if (uKind == 2) {
+    if (uPathN > 0) {
+      vec3 jt = P.yzw;
+      float f = fract(P.x + uPathT) * float(uPathN);
+      int a = int(f) % uPathN, b = (a + 1) % uPathN;
+      P.xyz = mix(texelFetch(uPath, ivec2(a, 0), 0).xyz, texelFetch(uPath, ivec2(b, 0), 0).xyz, fract(f)) + jt;
+      Q = vec4(0.);
+    }
     float cy = cos(uYaw), sy = sin(uYaw), cp = cos(uPitch), sp = sin(uPitch);
     float x1 = P.x * cy + P.z * sy, z1 = -P.x * sy + P.z * cy;
     float y2 = P.y * cp - z1 * sp, z2 = P.y * sp + z1 * cp;
@@ -2854,7 +2869,7 @@ export class GpuSim {
     const s = this.side;
     // Random blink phases to start, nothing carried.
     const init = new Float32Array(s * s * 4);
-    for (let k = 0; k < s * s; k++) init[k * 4] = Math.random() * Math.PI * 2;
+    for (let k = 0; k < s * s; k++) init[k * 4] = random() * Math.PI * 2;
     this.mT = [this.mkTex(s), this.mkTex(s)];
     this.upload(this.mT[0], init, 0, s, s);
     this.upload(this.mT[1], init, 0, s, s);
@@ -2921,6 +2936,8 @@ export class GpuSim {
       gl.uniform1f(U('uTc'), W.c);
       gl.uniform2i(U('uTn'), W.gw, W.gh);
       gl.uniform1f(U('uTurn'), Math.min(1, W.dt * 60));
+      const lk = W.look ?? [0.6, 11, 0.35];
+      gl.uniform3f(U('uLook'), lk[0], lk[1], lk[2]);
       gl.uniform1i(U('uEvery'), Math.max(1, W.every));
       gl.uniform2f(U('uNest'), W.nest[0], W.nest[1]);
       const fn = Math.min(8, W.food.length >> 1);
@@ -2951,6 +2968,22 @@ export class GpuSim {
     if (ff) this.ffSum(n);
   }
   private frameNo = 0;
+  /** Start the GPU's own random counters again (a replayed take: rng.ts reseed). */
+  /** The fluid's ink to draw (null: none this step), its grid's cell and size. */
+  fluidInk() {
+    const f = this.fgl;
+    const t = f?.inkTex;
+    return f && t ? { tex: t, cell: f.cell, W: f.W, H: f.H } : null;
+  }
+  restartCounters() {
+    this.frame = 0;
+    this.frameNo = 0;
+    if (this.fgl && this.gl) {
+      const done = this.state();
+      this.fgl.reset();
+      done();
+    }
+  }
   // The fireflies' phases added up (sine, cosine, count), read back later.
   private ffT: { f: WebGLFramebuffer; ts: WebGLTexture[]; w: number; h: number } | null = null;
   private ffSum(n: number) {
@@ -3054,6 +3087,14 @@ export class GpuSim {
     gl.uniform1i(U('uP'), 1);
     gl.uniform1i(U('uQ'), 2);
     gl.uniform1i(U('uF'), 3);
+    const path = H.kind === 2 && H.path !== undefined && H.path >= 0 && this.pathT ? this.pathT : null;
+    gl.uniform1i(U('uPathN'), path ? this.pathN : 0);
+    if (path) {
+      gl.activeTexture(gl.TEXTURE8);
+      gl.bindTexture(gl.TEXTURE_2D, path);
+      gl.uniform1i(U('uPath'), 8);
+      gl.uniform1f(U('uPathT'), H.path!);
+    }
     const md = H.model && this.mdl ? this.mdl : null;
     gl.uniform1i(U('uModel'), md ? 1 : 0);
     if (md) {
@@ -3114,6 +3155,29 @@ export class GpuSim {
     this.litOn = H.kind === 2 && (H.light > 0 || H.facing);
   }
   private hASide = 0;
+  // A strange attractor's loop (pathSet), one row of points.
+  private pathT: WebGLTexture | null = null;
+  private pathN = 0;
+  private pathFor: Float32Array | null = null;
+  /** The loop the homes travel along (x, y, z, 0 per point), sent when it changes. */
+  pathSet(P: Float32Array, N: number) {
+    if (!this.gl || this.pathFor === P) return;
+    const gl = this.gl;
+    const done = this.state();
+    if (!this.pathT || this.pathN !== N) {
+      if (this.pathT) gl.deleteTexture(this.pathT);
+      this.pathT = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, this.pathT);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, N, 1);
+      this.pathN = N;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, this.pathT);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, N, 1, gl.RGBA, gl.FLOAT, P);
+    this.pathFor = P;
+    done();
+  }
   // The Julia set's points, ping-ponged (juliaSet, juliaStep).
   private jT: WebGLTexture[] | null = null;
   private jF: WebGLFramebuffer[] = [];
@@ -3416,13 +3480,13 @@ export class GpuSim {
     return this.fgl && this.fgl.tex ? { W: this.fgl.W, H: this.fgl.H, cell: this.fgl.cell, gen: this.fgl.gen } : null;
   }
   /** Step the Fluid flow on the GPU; the particles (resident, or last sent) push it by `push` (0..1). False: it can't run here. */
-  fluidStep(P: FluidIn, push: number, n: number) {
+  fluidStep(P: FluidIn, push: number, n: number, ink: FluidInk | null = null) {
     if (!this.init()) return false;
     const gl = this.gl!;
     if (!this.fgl) this.fgl = new FluidGL(gl);
     const done = this.state();
-    const parts = n <= 0 ? null : this.resident ? { S: this.rS[this.rCur]!, G: this.rG[this.rCur]!, n, side: this.side } : this.texS && this.side * this.side >= n ? { S: this.texS, G: null, n, side: this.side } : null;
-    const ok = this.fgl.step(P, parts, push);
+    const parts = n <= 0 ? null : this.resident ? { S: this.rS[this.rCur]!, G: this.rG[this.rCur]!, C: this.rC[this.rCur] ?? null, n, side: this.side } : this.texS && this.side * this.side >= n ? { S: this.texS, G: null, n, side: this.side } : null;
+    const ok = this.fgl.step(P, parts, push, ink);
     done();
     return ok;
   }

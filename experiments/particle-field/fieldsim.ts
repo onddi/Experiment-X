@@ -205,6 +205,8 @@ void main(){
 // The edge is bare (no food, no life), as the CPU's spare buffer leaves it every other step.
 const TURING_STEP = HEAD + `
 uniform sampler2D uRD, uL;
+uniform float uFeed, uKill;
+uniform vec2 uRenew; // a band that sweeps across and clears cells: strength, where it is (0..1)
 void main(){
   ivec2 p = cell();
   vec4 R = texelFetch(uRD, p, 0);
@@ -212,8 +214,12 @@ void main(){
   vec2 n4 = texelFetch(uRD, p + ivec2(1, 0), 0).xy + texelFetch(uRD, p - ivec2(1, 0), 0).xy + texelFetch(uRD, p + ivec2(0, 1), 0).xy + texelFetch(uRD, p - ivec2(0, 1), 0).xy;
   vec2 n8 = texelFetch(uRD, p + ivec2(1, 1), 0).xy + texelFetch(uRD, p + ivec2(-1, 1), 0).xy + texelFetch(uRD, p + ivec2(1, -1), 0).xy + texelFetch(uRD, p + ivec2(-1, -1), 0).xy;
   vec2 lap = n4 * .2 + n8 * .05 - R.xy;
-  float u = R.x, v = R.y, F = .0545;
-  float K = .062 + .012 * clamp(1. - texelFetch(uL, p, 0).x * 3., 0., 1.);
+  float u = R.x, v = R.y, F = uFeed;
+  float K = uKill + .012 * clamp(1. - texelFetch(uL, p, 0).x * 3., 0., 1.);
+  if (uRenew.x > 0.) {
+    float s = fract(.75 * float(p.x) / float(uGN.x) + .25 * float(p.y) / float(uGN.y) - uRenew.y);
+    K += uRenew.x * .05 * (1. - smoothstep(0., .07, s));
+  }
   float uvv = u * v * v;
   o = vec4(u + (lap.x - uvv + F * (1. - u)), v + (.5 * lap.y + uvv - (K + F) * v), 0., 0.);
 }`;
@@ -678,13 +684,14 @@ export class FieldSim {
     this.run(RAIN_WAVE, this.tex('rainH2'), { uH: this.tex('rainH').t });
     this.swap('rainH', 'rainH2');
   }
-  turing(D: WebGLTexture, U: SimU, steps: number) {
+  /** fk: the pattern's feed and kill (fieldstyles.ts RD_PATTERNS). */
+  turing(D: WebGLTexture, U: SimU, steps: number, fk: [number, number] = [0.0545, 0.062], renew: [number, number] = [0, 0]) {
     this.run(TURING_FEED, this.tex('tuL2'), { uL: this.tex('tuL').t, uD: D, uRD: this.tex('tuRD').t }, { ...U, i: { uOut: 0 } });
     this.run(TURING_FEED, this.tex('tuRD2'), { uL: this.tex('tuL').t, uD: D, uRD: this.tex('tuRD').t }, { ...U, i: { uOut: 1 } });
     this.swap('tuL', 'tuL2');
     this.swap('tuRD', 'tuRD2');
     for (let k = 0; k < steps; k++) {
-      this.run(TURING_STEP, this.tex('tuRD2'), { uRD: this.tex('tuRD').t, uL: this.tex('tuL').t });
+      this.run(TURING_STEP, this.tex('tuRD2'), { uRD: this.tex('tuRD').t, uL: this.tex('tuL').t }, { f: { uFeed: fk[0], uKill: fk[1], uRenew: renew } });
       this.swap('tuRD', 'tuRD2');
     }
   }
