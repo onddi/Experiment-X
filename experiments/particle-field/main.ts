@@ -31424,7 +31424,10 @@ function uPlace() {
 }
 ubar.querySelector('.u-seg')!.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-v]');
-  if (b) uGo(b.dataset.v as UView);
+  if (!b) return;
+  // Tapping the Deck or Studio you're already in closes it: back to the Stage.
+  const v = b.dataset.v as UView;
+  uGo(v !== 'stage' && v === uView() ? 'stage' : v);
 });
 // Phones, inside a Studio folder: the bar becomes the navigator.
 // [Stage] ‹ [folder · tab] › [tab n/N]. ‹ › step folders, a sideways swipe on
