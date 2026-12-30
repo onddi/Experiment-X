@@ -29822,7 +29822,7 @@ const REMIX_TABS: string[] = ['shape', 'motion', 'look', 'fx'];
 // Input modes and display helpers, not part of a look.
 const REMIX_SKIP = new Set([...SND_KEYS, 'modelClip', 'modelSpeed', 'modelBeat', 'spriteCols', 'spriteRows', 'spriteRow', 'spriteKey', 'imageRate', 'placeWell', 'showWells', 'obsPlace', 'obsShow', 'camRate', 'imageMode', 'drawOutline', 'audioKaleidoDrop', 'lensMusic', 'audioKaleido', 'gfxKick', 'gfxLightBy', 'gfxFeedBy', 'gfxLensBy', 'gfxSurfBy', 'gfxBloomKick', 'gfxInvertDrop', 'gfxLightAmt', 'gfxFeedAmt', 'gfxLensAmt', 'gfxSurfAmt', 'tiltLook', 'shapeDrag']);
 // How often a switchable card is on in a remix.
-const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, forces: 0.3, swarm: 0.3, obstacles: 0.15, lens: 0.3, depth: 0.35, pointer: 0.85, gfxlight: 0.35, gfxfeed: 0.15, gfxlens: 0.2, gfxsurface: 0.12, gfxgrade: 0.25, gfxecho: 0.1, gfxdisplace: 0.12, gfxglitch: 0.08, gfxblur: 0.1, spawning: 0.15, collide: 0.15, light: 0.15, vismask: 0.03 };
+const REMIX_ON: Record<string, number> = { shape: 0.6, life: 0.35, flow: 0.65, forces: 0.3, swarm: 0.3, obstacles: 0.15, lens: 0.3, depth: 0.35, pointer: 0.85, gfxlight: 0.35, gfxfeed: 0.15, gfxlens: 0.2, gfxsurface: 0.12, gfxgrade: 0.25, gfxecho: 0.1, gfxdisplace: 0.12, gfxglitch: 0.05, gfxblur: 0.1, spawning: 0.15, collide: 0.15, light: 0.15, vismask: 0.03 };
 const REMIX_KEY = 'particle-field:remix';
 let remixCardList: RemixCard[] | null = null;
 // Scenes usable as donors: not ones that need your camera, a drawing or an image.
@@ -29902,7 +29902,10 @@ function rollRemix(): { patch: Record<string, unknown>; used: string[] } {
     const onOdds = REMIX_ON[card.id] ?? 1;
     const offSeen = seen.get(`${card.id}:off`) ?? 0;
     const onSeen = seen.get(`${card.id}:on`) ?? 0;
-    const odds = Math.min(0.9, Math.max(0.1, onOdds + (offSeen - onSeen) * 0.01));
+    // Recent shuffles nudge it back towards its own rate (not towards half
+    // the time, which made rare cards like Glitch show up three times as often).
+    const drift = (onOdds * (onSeen + offSeen) - onSeen) * 0.01;
+    const odds = Math.min(0.9, Math.max(onOdds / 2, onOdds + drift));
     if (card.power && (!card.donors.length || random() > odds)) {
       for (const k of all) patch[k] = D[k];
       Object.assign(patch, card.power.off);
