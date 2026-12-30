@@ -1,5 +1,6 @@
 // Scenes and vibes: the ready-made recipes. Pure data.
 import { DEFAULTS, type Settings } from './settings.ts';
+import { SOUND_PRESETS } from './soundpresets.ts';
 
 const anim = (m: Record<string, unknown>) => JSON.stringify(m);
 export const PRESETS: [string, Partial<Settings>][] = [
@@ -116,7 +117,7 @@ export const PRESETS: [string, Partial<Settings>][] = [
   ['Eye contact', { count: 3000, size: 1.2, render: 'comets', gaze: 'drift', flow: 0.3, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, trail: 0.88, friction: 0.03, jitter: 0.01, palette: 'cosmic', colorBy: 'speed', glow: true, pointerMode: 'none', click: 'none' }],
   ['Dancer', { count: 4000, size: 1.5, render: 'glow', shape: 'camera', camMode: 'pose', camSnap: 0.7, homeStrength: 2, poseOn: true, poseSweep: 1, flow: 0.05, flowType: 'curl', trail: 0.7, friction: 0.08, jitter: 0.01, palette: 'neon', colorBy: 'speed', glow: true, pointerMode: 'none', click: 'none', links: 'jump>explode' }],
   ['Arm sweep', { count: 4000, size: 1.1, render: 'streaks', poseOn: true, poseSweep: 1.6, flow: 0.3, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, trail: 0.88, friction: 0.03, jitter: 0.01, palette: 'ocean', colorBy: 'speed', glow: true, pointerMode: 'none', click: 'none', links: 'jump>shockwave' }],
-  ['Rain on me', { count: 3500, size: 1.2, render: 'streaks', obstacles: 'body', obsShow: true, obsForce: 1.6, camRate: 10, emitter: 'line', emitMode: 'steady', emitRate: 0.5, emitX: 0.5, emitY: 0.02, emitSize: 2400, emitAngle: 0, emitOut: false, launchSpeed: 1.5, launchDir: 90, launchSpread: 10, lifespan: 4, lifeFade: 'out', gravity: 1, flow: 0, trail: 0.8, friction: 0.01, jitter: 0.02, palette: 'ocean', colorBy: 'age', glow: true, pointerMode: 'none', click: 'none' }],
+  ['Rain on me', { count: 3500, size: 1.2, render: 'streaks', obstacles: 'you', obsYouShow: 'body', obsYouStyle: 'plain', obsYouOpen: false, obsShow: true, obsForce: 1.6, camRate: 10, emitter: 'line', emitMode: 'steady', emitRate: 0.5, emitX: 0.5, emitY: 0.02, emitSize: 2400, emitAngle: 0, emitOut: false, launchSpeed: 1.5, launchDir: 90, launchSpread: 10, lifespan: 4, lifeFade: 'out', gravity: 1, flow: 0, trail: 0.8, friction: 0.01, jitter: 0.02, palette: 'ocean', colorBy: 'age', glow: true, pointerMode: 'none', click: 'none' }],
   ['Twins', { count: 4000, size: 1.4, render: 'glow', shape: 'camera', camMode: 'features', camCentre: true, shapeSize: 0.75, homeStrength: 2, flow: 0, friction: 0.08, jitter: 0, colorBy: 'palette', glow: true, pointerMode: 'none', click: 'none', mirrorWorld: true, trail: 0.6, palette: 'cyber', links: 'mouth>explode;blink>colours;smile>warm;brows>ripple;pucker>gather;wink>look;tilt>roll@1' }],
   ['Hand play', { count: 3500, size: 1.4, render: 'glow', shape: 'text', shapeText: 'HANDS', camHands: 'repel', camHandReach: 170, camHandForce: 1.4, flow: 0, trail: 0.6, friction: 0.08, jitter: 0.01, palette: 'cyber', colorBy: 'speed', glow: true, pointerMode: 'repel', radius: 120, force: 1, click: 'shockwave' }],
   ['Hand swirl', { count: 3000, size: 1.1, render: 'streaks', camHands: 'vortex', camHandReach: 220, camHandForce: 1.2, flow: 0.4, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.15, trail: 0.9, friction: 0.04, jitter: 0.01, palette: 'cosmic', colorBy: 'speed', glow: true, pointerMode: 'vortex', radius: 160, force: 0.6, click: 'ripple' }],
@@ -516,10 +517,109 @@ export const CROWDS: [string, Partial<Settings>][] = [
 ];
 PRESETS.push(...CROWDS);
 
+// Characters: you, styled, in a world made of particles. Each pairs a
+// character look with an environment that suits it.
+const ch = (style: Settings['obsYouStyle'], head: Settings['obsYouHeadShape'], fx: Settings['obsFigureFx'], more: Partial<Settings> = {}): Partial<Settings> => ({
+  character: true, obstacles: 'none', obsYouKind: 'you', obsYouLayers: head === 'face' ? 'body,face' : 'body,head,face', obsYouStyle: style, obsYouFaceStyle: 'same', obsYouBodyStyle: 'same',
+  obsYouHeadShape: head, obsYouHead: 'match', obsFigureFx: fx, obsYouTint: 0, obsColour: 'contrast', obsShow: true, obsForce: 1.4, camRate: 10, pointerMode: 'none', click: 'none', ...more,
+});
+// Each Character scene plays its own sound: a Sound preset, with a touch on top.
+const snd = (name: string, more: Partial<Settings> = {}): Partial<Settings> => ({ sndVol: 0.6, ...(SOUND_PRESETS.find(([n]) => n === name)?.[1] ?? {}), ...more });
+export const CHARACTERS: [string, Partial<Settings>][] = [
+  // A gold-seamed king rising out of a lava lake, ash and sparks drifting up.
+  ['Molten crown', { ...ch('kintsugi', 'crown', 'emit', { obsYouBodyShape: 'broad' }), count: 2600, size: 2.6, render: 'lava', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.07, speed: 0.45, gravity: -0.1, trail: 0, friction: 0.05, jitter: 0.01, palette: 'magma', colorBy: 'palette', glow: false,
+    gfxBloom: 0.45, gfxSpread: 0.6, gfxRays: 0.35, gfxTint: 'amber', gfxHaze: 0.3, gfxGrain: 0.15, gfxVignette: 0.55, ...snd('Half-time dub', { sndTimbre: 'darkpiano' }) }],
+  // A thundergod under a storm cloud: slanting rain, lightning across the screen.
+  ['Storm bringer', { ...ch('god', 'storm', 'lightning', { obsYouBodyShape: 'broad' }), count: 9000, size: 1.1, render: 'rain', gravity: 1.2, wind: 0.5, windDir: 0, flow: 0.3, flowType: 'curl', flowScale: 0.004, flowSpeed: 0.5, speed: 2, trail: 0.6, friction: 0.02, jitter: 0.02, palette: 'ice', colorBy: 'speed', glow: true,
+    gfxFlare: 0.5, gfxSplit: 0.25, gfxKick: 0.9, gfxGrade: 'ocean', gfxGradeAmt: 0.4, gfxVignette: 0.6, ...snd('Drum and bass') }],
+  // Deep sea: you glow like a jellyfish over shifting caustic light on the sea floor.
+  ['Abyss', { ...ch('biolum', 'jelly', 'breath', { obsYouBodyShape: 'ghost' }), count: 1800, size: 2.4, render: 'caustics', flow: 0.4, flowType: 'curl', flowScale: 0.0018, flowSpeed: 0.08, speed: 0.5, trail: 0, friction: 0.05, jitter: 0.01, palette: 'deepsea', colorBy: 'palette', glow: false,
+    gfxLens: 'liquid', gfxShock: 0.6, gfxGrade: 'ocean', gfxGradeAmt: 0.5, gfxHaze: 0.4, gfxVignette: 0.7, ...snd('Fog machine', { sndTimbre: 'bubble' }) }],
+  // Neon tunnel: neon light spiralling away behind a horned oni, on an old CRT.
+  ['Neon oni', { ...ch('oni', 'horns', 'echoes', { obsYouBodyShape: 'broad' }), count: 3000, size: 1.5, render: 'neon', flow: 0.9, flowType: 'spiral', flowScale: 0.003, flowSpeed: 0.3, speed: 1.4, trail: 0.7, friction: 0.03, jitter: 0.02, palette: 'synthwave', colorBy: 'radial', glow: true,
+    gfxSurface: 'crt', gfxCell: 6, gfxSurfMix: 0.5, gfxBloom: 0.7, gfxSplit: 0.4, ...snd('Phonk') }],
+  // A TV head lost between channels: glyph rain, VHS tracking and glitches.
+  ['Ghost signal', { ...ch('holo', 'tv', 'echoes', { obsYouBodyShape: 'blocky' }), count: 1600, size: 2.4, render: 'glyphs', glyphSet: 'katakana', glyphPick: 'random', glyphChange: 'flicker', glyphRate: 0.02, glyphFont: 'mono', glyphScale: 1, glyphRotate: 'none', gravity: 1, flow: 0, trail: 0.88, friction: 0.03, jitter: 0, speed: 1, palette: 'toxic', colorBy: 'speed', glow: true,
+    gfxSurface: 'vhs', gfxGlitch: 0.45, gfxGlitchOn: 'random', gfxBloom: 0.5, gfxGrain: 0.35, ...snd('Chiptune', { sndLofi: 0.5, sndLofiMode: 'radio' }) }],
+  // A sumi-e spirit: marbled ink pooling round you on rough paper.
+  ['Ink spirit', { ...ch('ink', 'smoke', 'ink', { obsYouBodyShape: 'ghost' }), count: 2400, size: 2.4, render: 'marbling', flow: 0.5, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'sepia', colorBy: 'palette', glow: false,
+    gfxSurface: 'paper', gfxCell: 8, gfxSurfMix: 0.7, gfxVignette: 0.5, gfxGrain: 0.25, ...snd('Koto temple') }],
+  // A glass saint in a cathedral: stained light, god rays through the window.
+  ['Glass saint', { ...ch('glass', 'halo', 'moons', { obsYouBodyShape: 'cloak' }), count: 260, size: 2, render: 'stained', flow: 0.15, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.04, speed: 0.25, trail: 0, friction: 0.05, jitter: 0.01, palette: 'rainbow', colorBy: 'palette', glow: false,
+    gfxRays: 0.8, gfxBloom: 0.6, gfxSpread: 0.6, gfxTint: 'gold', gfxVignette: 0.6, ...snd('Cathedral') }],
+  // Day of the dead: a kaleidoscope of marigold petals blooming round you.
+  ['Marigold night', { ...ch('calavera', 'flowers', 'heart'), count: 2200, size: 2, render: 'petals', flow: 0.25, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, gravity: 0.1, trail: 0.5, friction: 0.04, jitter: 0.03, palette: 'sunset', colorBy: 'radial', glow: true,
+    gfxLens: 'kaleido', gfxSlices: 8, gfxLensMix: 0.6, gfxBloom: 0.5, gfxVignette: 0.5, ...snd('Marimba party', { sndTimbre: 'guitar' }) }],
+  // A masked ball in a hall of mirrors: heart-shaped bokeh, reflected and spinning.
+  ['Masked ball', { ...ch('masquerade', 'face', 'twin'), obsYouLayers: 'face', count: 400, size: 3.4, sizeVar: 0.6, render: 'bokeh', bokehShape: 'heart', depth: 1, depthParallax: 0.5, depthSoft: 0.7, depthFocus: 0.5, flow: 0.2, flowScale: 0.002, flowSpeed: 0.08, trail: 0, friction: 0.04, jitter: 0.02, palette: 'club', colorBy: 'depth', glow: true,
+    gfxBloom: 0.6, gfxRays: 0.3, gfxVignette: 0.6, ...snd('Jazz club') }],
+  // An ice queen: frost spreading across the screen, crowned in ice spikes.
+  ['Ice sovereign', { ...ch('xray', 'icespikes', 'breath', { obsYouBodyShape: 'cloak' }), count: 2400, size: 2.2, render: 'frost', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.4, trail: 0, friction: 0.05, jitter: 0.01, palette: 'glacier', colorBy: 'palette', glow: false,
+    gfxBloom: 0.25, gfxTint: 'ice', gfxGrade: 'ocean', gfxGradeAmt: 0.3, gfxVignette: 0.5, ...snd('Northern lights') }],
+  // A predator's view: a swarm hunting you, seen through a heat camera.
+  ['Heat seeker', { ...ch('thermal', 'antennae', 'swarm', { obsYouBodyShape: 'slim' }), count: 1800, size: 2, render: 'arrows', flock: 1, flockAlign: 1.2, flockCohesion: 1, flockSep: 0.8, flockRange: 45, flow: 0.15, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, trail: 0.55, friction: 0.01, jitter: 0.06, palette: 'infra', colorBy: 'direction', glow: true,
+    gfxSurface: 'thermal', gfxSurfMix: 0.6, gfxBlur: 'zoom', gfxBlurAmt: 0.3, gfxGrain: 0.25, ...snd('Acid techno') }],
+  // A ghost in the machine: a wire-caged skull in a field of magnetic lines, on an LED wall.
+  ['Wireframe ghost', { ...ch('mesh', 'cage', 'magnet', { obsYouBodyShape: 'slim' }), obsYouFaceStyle: 'wireskull', count: 2400, size: 2.4, render: 'fieldlines', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.5, trail: 0, friction: 0.05, jitter: 0.01, palette: 'blueprint', colorBy: 'palette', glow: false,
+    gfxSurface: 'led', gfxCell: 7, gfxSurfMix: 0.45, gfxBloom: 0.6, ...snd('Minimal') }],
+  // A desert nomad walking through a sandstorm of a hundred thousand grains.
+  ['Desert nomad', { ...ch('wood', 'scarf', 'sand', { obsYouBodyShape: 'cloak' }), count: 100000, size: 0.7, render: 'ink', flow: 1, flowType: 'fluid', fluidPush: 0.5, flowScale: 0.003, flowSpeed: 0.12, wind: 0.6, windDir: 0, gravity: 0.1, jitter: 0, friction: 0.05, trail: 0.9, palette: 'desert', colorBy: 'horizontal', glow: true,
+    gfxHaze: 0.5, gfxGrade: 'sunset', gfxGradeAmt: 0.5, gfxGrain: 0.3, gfxVignette: 0.5, ...snd('Flute forest', { sndTimbre: 'duduk', sndScale: 'minor', sndKit: 'hand', sndDrums: 0.35 }) }],
+  // A monk at the edge of an eclipse, a galaxy of dust spiralling into it.
+  ['Cosmic monk', { ...ch('monk', 'eclipse', 'portal', { obsYouBodyShape: 'cloak' }), count: 120000, size: 0.6, render: 'sparkles', flow: 0.9, flowType: 'vortex', flowScale: 0.003, flowSpeed: 0.1, jitter: 0, friction: 0.03, trail: 0.8, palette: 'cosmic', colorBy: 'radial', glow: true,
+    gfxFeedback: 'spiral', gfxLength: 0.8, gfxBloom: 0.8, gfxSpread: 0.7, gfxVignette: 0.6, ...snd('Deep space') }],
+  // A marble statue waking in a museum hall: dust hanging in shafts of light.
+  ['Living statue', { ...ch('marble', 'laurel', 'wake'), count: 1400, size: 1.4, render: 'sparkles', flow: 0.12, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.03, speed: 0.2, trail: 0, friction: 0.06, jitter: 0.01, palette: 'gold', colorBy: 'palette', glow: true,
+    gfxRays: 0.4, gfxBloom: 0.12, gfxHaze: 0.15, gfxGrain: 0.2, gfxVignette: 0.65, gfxExposure: -0.25, ...snd('Cinematic') }],
+  // A chrome prophet over a pool of mercury, a halo turning above.
+  ['Chrome prophet', { ...ch('chrome', 'halo', 'gravity', { obsYouBodyShape: 'slim' }), obsYouLayers: 'head,face', count: 1800, size: 3, render: 'marbles', flow: 0.3, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, speed: 0.6, trail: 0, friction: 0.05, jitter: 0.01, palette: 'mono', colorBy: 'palette', glow: false,
+    gfxBloom: 0.5, gfxSpread: 0.6, gfxFlare: 0.4, gfxVignette: 0.6, ...snd('Synthwave') }],
+  // The last candle: a wax face melting in the dark, embers rising off the flames.
+  ['Last candle', { ...ch('wax', 'candles', 'breath', { obsYouBodyShape: 'cloak' }), count: 900, size: 2, render: 'embers', gravity: -0.4, flow: 0.25, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.15, speed: 0.5, trail: 0.4, friction: 0.04, jitter: 0.04, palette: 'ember', colorBy: 'palette', glow: true,
+    gfxBloom: 0.6, gfxTint: 'amber', gfxGrain: 0.2, gfxVignette: 0.85, ...snd('Music box night') }],
+  // A volcano's heart: cracked lava skin, crowned in fire, flames all round.
+  ['Volcano heart', { ...ch('lava', 'flame', 'quake', { obsYouBodyShape: 'broad' }), count: 2600, size: 2.4, render: 'flames', gravity: -0.6, flow: 0.4, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, speed: 0.9, trail: 0.3, friction: 0.03, jitter: 0.03, palette: 'magma', colorBy: 'speed', glow: true,
+    gfxBloom: 0.55, gfxHaze: 0.5, gfxKick: 0.7, gfxVignette: 0.6, ...snd('Trap haze') }],
+  // A comic book hero: Ben-Day dots, bold lines, a splash page that pops on each clap.
+  ['Comic hero', { ...ch('popart', 'crest', 'clap', { obsYouBodyShape: 'broad' }), count: 700, size: 4, render: 'halftone', flow: 0.5, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.2, speed: 1, trail: 0, friction: 0.04, jitter: 0.02, palette: 'risograph', colorBy: 'radial', glow: false,
+    gfxSurface: 'riso', gfxSurfMix: 0.5, gfxVignette: 0.3, ...snd('Electro') }],
+  // A page from a sketchbook: you in pencil, hatched lines drifting off the paper.
+  ['Sketchbook', { ...ch('sketch', 'face', 'paint'), obsYouLayers: 'face', count: 2200, size: 1.6, render: 'sketch', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0.6, friction: 0.05, jitter: 0.01, palette: 'paper', colorBy: 'palette', glow: false,
+    gfxSurface: 'paper', gfxCell: 8, gfxSurfMix: 0.6, gfxGrain: 0.2, gfxFeedback: 'smear', gfxLength: 0.4, ...snd('Lo-fi study') }],
+  // A forest guardian: bark and moss under antlers, fireflies gathering at dusk.
+  ['Forest guardian', { ...ch('treespirit', 'antlers', 'whisper', { obsYouBodyShape: 'cloak' }), count: 700, size: 2.2, render: 'fireflies', flow: 0.25, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.05, speed: 0.35, trail: 0.3, friction: 0.05, jitter: 0.04, palette: 'forest', colorBy: 'palette', glow: true,
+    gfxBloom: 0.6, gfxRays: 0.35, gfxTint: 'green', gfxHaze: 0.3, gfxVignette: 0.7, ...snd('Kalimba campfire') }],
+  // The hive mind: compound eyes, a colony tunnelling round you.
+  ['Hive mind', { ...ch('insect', 'antennae', 'twin', { obsYouBodyShape: 'slim' }), count: 3000, size: 1.6, render: 'termites', flow: 0.2, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.8, trail: 0.5, friction: 0.04, jitter: 0.05, palette: 'toxic', colorBy: 'palette', glow: true,
+    gfxSplit: 0.2, gfxGrade: 'acid', gfxGradeAmt: 0.3, gfxVignette: 0.7, gfxLens: 'fractal', gfxLensSize: 0.6, ...snd('Footwork') }],
+  // An android dreaming: a visor and an LED band, data lines threading the dark.
+  ['Android dream', { ...ch('android', 'visor', 'contour', { obsYouBodyShape: 'blocky' }), count: 1600, size: 1.6, render: 'links', flow: 0.4, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.08, speed: 0.6, trail: 0, friction: 0.04, jitter: 0.02, palette: 'cyber', colorBy: 'palette', glow: true,
+    gfxBloom: 0.5, gfxSurface: 'led', gfxCell: 6, gfxSurfMix: 0.3, gfxVignette: 0.6, ...snd('Night drive') }],
+  // A star child: a galaxy for skin, planets orbiting, a portal opening in your hands.
+  ['Star child', { ...ch('galaxy', 'planets', 'blink', { obsYouBodyShape: 'ghost' }), obsYouLayers: 'head,face', count: 6000, size: 1, render: 'stars', flow: 0.6, flowType: 'vortex', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0.6, friction: 0.03, jitter: 0, palette: 'cosmic', colorBy: 'radial', glow: true,
+    gfxBloom: 0.7, gfxSpread: 0.7, gfxVignette: 0.6, gfxLens: 'fisheye', gfxBend: 0.6, ...snd('Chillwave') }],
+  // The tomb awakens: bandaged, eyes glowing, a sandstorm pouring out of the dark.
+  ['Tomb awakens', { ...ch('mummy', 'collar', 'dissolve', { obsYouBodyShape: 'slim' }), count: 60000, size: 0.8, render: 'sand', gravity: 0.3, wind: 0.5, windDir: 180, flow: 0.5, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.8, trail: 0.4, friction: 0.04, jitter: 0.01, palette: 'desert', colorBy: 'horizontal', glow: false,
+    gfxHaze: 0.4, gfxGrade: 'sunset', gfxGradeAmt: 0.4, gfxGrain: 0.3, gfxVignette: 0.75, ...snd('Cinematic', { sndTimbre: 'duduk', sndScale: 'minor' }) }],
+  // Fight night: a wrestling mask under the lights, confetti bursting on each clap.
+  ['Fight night', { ...ch('luchador', 'face', 'slowmo', { obsYouBodyShape: 'broad' }), count: 1200, size: 2.6, render: 'shards', gravity: 0.6, flow: 0.3, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.2, speed: 1.2, trail: 0, friction: 0.03, jitter: 0.04, palette: 'club', colorBy: 'palette', glow: true,
+    gfxFlare: 0.5, gfxBloom: 0.5, gfxRays: 0.4, gfxVignette: 0.5, gfxLens: 'shock', gfxShock: 0.8, ...snd('Cumbia') }],
+  // A pixel hero in a game world: blocky, chunky pixels raining as coins.
+  ['Pixel hero', { ...ch('pixel', 'voxel', 'beat', { obsYouBodyShape: 'blocky' }), count: 900, size: 4, render: 'bigpixels', gravity: 0.5, flow: 0.2, flowType: 'curl', flowScale: 0.003, flowSpeed: 0.1, speed: 0.8, trail: 0, friction: 0.04, jitter: 0.02, palette: 'synthwave', colorBy: 'palette', glow: false,
+    gfxSurface: 'crt', gfxCell: 5, gfxSurfMix: 0.3, gfxBloom: 0.3, gfxLens: 'repeat', gfxCount: 3, ...snd('Arcade') }],
+  // A cubist portrait in a gallery at night: angular planes all round.
+  ['Gallery night', { ...ch('cubist', 'face', 'mood'), obsYouLayers: 'face', count: 220, size: 2, render: 'lowpoly', flow: 0.2, flowType: 'curl', flowScale: 0.0015, flowSpeed: 0.04, speed: 0.3, trail: 0, friction: 0.05, jitter: 0.01, palette: 'terracotta', colorBy: 'palette', glow: false,
+    gfxGrain: 0.25, gfxVignette: 0.5, gfxLens: 'shatter', ...snd('Bossa nova') }],
+  // A garden after rain, painted in watercolour: petals washing past.
+  ['Watercolour garden', { ...ch('watercolour', 'flowers', 'rain', { obsYouBodyShape: 'slim' }), count: 1600, size: 2.6, render: 'brush', flow: 0.35, flowType: 'curl', flowScale: 0.002, flowSpeed: 0.06, speed: 0.4, trail: 0.4, friction: 0.05, jitter: 0.02, palette: 'pastel', colorBy: 'palette', glow: false,
+    gfxSurface: 'paper', gfxCell: 8, gfxSurfMix: 0.5, ...snd('Harp garden') }],
+];
+PRESETS.push(...CHARACTERS);
+
 // Preset families: each built around one engine feature (see the proposal doc).
-export type Family = 'all' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds';
+export type Family = 'all' | 'characters' | 'fx' | 'lenses' | 'animated' | 'physics' | 'media' | 'shapes' | 'growth' | 'stories' | 'camera' | 'words' | 'patterns' | 'currents' | 'weather' | 'swarms' | 'fountains' | 'forces' | 'space' | 'symbols' | 'world' | 'fractals' | 'crowds';
 export const FAMILIES: [Family, string][] = [
-  ['all', 'All'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
+  ['all', 'All'], ['characters', 'Characters'], ['animated', 'Animated'], ['physics', 'Physics'], ['media', 'Media'], ['camera', 'Camera'], ['words', 'Words'], ['patterns', 'Patterns'], ['currents', 'Currents'], ['weather', 'Weather'],
   ['swarms', 'Swarms'], ['fountains', 'Fountains'], ['forces', 'Forces'], ['space', 'Space'], ['symbols', 'Symbols'], ['fx', 'FX'], ['world', 'Light & world'], ['lenses', 'Lenses'], ['shapes', 'Shapes'], ['fractals', 'Fractals'], ['crowds', 'Big crowds'], ['growth', 'Growth'], ['stories', 'Stories'],
 ];
 export const FAMILY_OF: Record<string, Family> = {};
@@ -545,6 +645,7 @@ for (const [fam, names] of [
   ['stories', 'Singularity, Big bang, Primordial gas, First stars, Galaxies, Event horizon, Dawn, Morning, Midday, Golden hour, Dusk embers, Firefly night, Starry night, Still pond, Wind rises, Rain, Lightning, Full storm, Clearing, Raindrop, Ripples, Streams, River, Falls, Open ocean, Star cloud, Collapse, Young star, Red giant, Supernova, Remnant, A few birds, Flock, Murmuration, The split, Sky shapes, Scatter'],
   ['fractals', FRACTALS.map(([n]) => n).join(', ')],
   ['crowds', CROWDS.map(([n]) => n).join(', ')],
+  ['characters', CHARACTERS.map(([n]) => n).join(', ')],
 ] as [Family, string][]) for (const n of names.split(', ')) FAMILY_OF[n] = fam;
 
 // Vibes: how the music moves the particles. They only set the reaction
