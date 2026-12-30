@@ -765,13 +765,19 @@ export interface Settings {
   gfxFlare: number;
   gfxTint: 'white' | 'warm' | 'cool' | 'pink' | 'green' | 'gold' | 'amber' | 'red' | 'rose' | 'violet' | 'blue' | 'ice' | 'teal' | 'mint' | 'lime';
   gfxBloomKick: boolean;
-  gfxFeedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose';
+  gfxFeedback: 'off' | 'tunnel' | 'smear' | 'mirror' | 'melt' | 'spiral' | 'spread' | 'expose' | 'kaleido' | 'prism' | 'drift' | 'ripple' | 'dissolve' | 'mosh';
   gfxZoom: number;
   gfxSpin: number;
   gfxFlow: number;
   gfxLength: number;
   gfxWarp: number;
   gfxWarpBy: 'noise' | 'field';
+  /** Feedback: where zoom, turn and kaleido centre; drift direction (degrees, 90 up); colour shift per pass (0–1); softening (0–1); kaleido mirrors. */
+  gfxFeedAt: 'centre' | 'finger';
+  gfxFeedAngle: number;
+  gfxFeedHue: number;
+  gfxFeedSoft: number;
+  gfxFeedSeg: number;
   gfxLens: 'off' | 'glass' | 'shock' | 'kaleido' | 'liquid' | 'fisheye' | 'sort' | 'twirl' | 'pinch' | 'bulge' | 'tilt' | 'mirrorx' | 'mirrory' | 'quad' | 'repeat' | 'wave' | 'fan' | 'shatter' | 'zoom' | 'fractal';
   gfxLensSize: number;
   gfxBend: number;
@@ -1642,6 +1648,11 @@ export const DEFAULTS: Settings = {
   gfxFlow: 1,
   gfxWarp: 0,
   gfxWarpBy: 'noise',
+  gfxFeedAt: 'centre',
+  gfxFeedAngle: 90,
+  gfxFeedHue: 0,
+  gfxFeedSoft: 0,
+  gfxFeedSeg: 6,
   gfxLength: 0.94,
   gfxLens: 'off',
   gfxLensSize: 0.8,
