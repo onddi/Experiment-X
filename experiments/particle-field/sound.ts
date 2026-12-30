@@ -1522,12 +1522,17 @@ export class ParticleSound {
   private grainN = 0;
   private chimeStep = -1;
   private drumEv(kind: 'kick' | 'snare' | 'hat' | 'crash', k: number, when: number) {
-    if (!this.audible('drums') || this.drumQ.length > 64) return;
+    if (!this.audible('drums') || this.drumQ.length > 128) return;
     this.drumQ.push({ kind, k, at: this.ctx.currentTime + when, col: this.stepNow, x: (this.stepNow + 0.5) / 16, y: this.colY });
   }
-  /** The sounds heard by now (drums, bass, notes): kind, strength and the column (0..15) that played. */
-  takeDrumHits(): SoundEvent[] {
-    const now = this.ctx.currentTime;
+  /**
+   * The sounds heard by now (drums, bass, notes): kind, strength and the column (0..15) that played.
+   * A hit is due once it has reached the speakers: its scheduled time plus the
+   * output latency the browser reports, plus `delay` seconds more (Delay reactions).
+   */
+  takeDrumHits(delay = 0): SoundEvent[] {
+    const c = this.ctx;
+    const now = c.currentTime - (c.outputLatency ?? 0) - (c.baseLatency ?? 0) - delay;
     const due = this.drumQ.filter((e) => e.at <= now);
     if (due.length) this.drumQ = this.drumQ.filter((e) => e.at > now);
     return due;
@@ -2707,7 +2712,7 @@ export class ParticleSound {
     const fl = this.freq(deg) * 2 ** ((Vd.octave ?? 0) + so);
     this.log(this.cur, vel, Math.log2(fl / 55) / 6, Vd.decay * P.length * this.lenK * (this.bpmNow / 60), when);
     if (!this.audible(this.cur)) return;
-    if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'note', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len: Vd.decay * P.length * this.lenK, pc: ((Math.round(69 + 12 * Math.log2(fl / 440)) % 12) + 12) % 12, p: Math.min(1, Math.max(0, Math.log2(fl / 110) / 4)), x: o?.x, y: o?.y, layer: this.cur });
+    if (this.drumQ.length <= 128) this.drumQ.push({ kind: 'note', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len: Vd.decay * P.length * this.lenK, pc: ((Math.round(69 + 12 * Math.log2(fl / 440)) % 12) + 12) % 12, p: Math.min(1, Math.max(0, Math.log2(fl / 110) / 4)), x: o?.x, y: o?.y, layer: this.cur });
     const V = VOICES[voice];
     const ctx = this.ctx;
     const t = ctx.currentTime + when;
@@ -3743,7 +3748,7 @@ export class ParticleSound {
     }
     if (!this.audible('bass')) return;
     // The bass note too, for the field's bass reactions (Bass moves the field).
-    if (this.drumQ.length <= 64) this.drumQ.push({ kind: 'bass', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len, p: bp });
+    if (this.drumQ.length <= 128) this.drumQ.push({ kind: 'bass', k: vel, at: this.ctx.currentTime + when, col: this.stepNow, len, p: bp });
     const B0 = shapeBass(BASSES[this.p.bassSound] ?? BASSES.synth, this.p.bassShape);
     // Chip: the console's triangle is the bass, played clean. Its 4-bit steps
     // through a bass patch's drive and fuzz broke up into a harsh buzz; the

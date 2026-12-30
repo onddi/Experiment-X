@@ -21,6 +21,29 @@ export type SpectrumFrame = {
   fastFftSize?: number;
   at?: number;
   outputLatency?: number;
+  // The playhead (s) at `at`, the playback rate and the track's length: with
+  // a score, hits fire as the playhead passes them.
+  time?: number;
+  rate?: number;
+  duration?: number;
+};
+
+/**
+ * The X-Frame `audio.score` topic: the drum part of the song playing, hit by
+ * hit, from a player that knows it (the audio timeline's demo songs). Kinds:
+ * 0 kick, 1 snare / clap / rim, 2 hat, 3 cymbal, 4 bass note, 5 lead note,
+ * 6 pad chord. Notes have a MIDI pitch and a length (s).
+ */
+export type DrumScore = {
+  track: number;
+  bpm: number;
+  bar: number; // seconds per bar
+  length: number;
+  times: Float32Array;
+  kinds: Uint8Array;
+  amps: Float32Array;
+  pitches?: Uint8Array;
+  lens?: Float32Array;
 };
 
 /** How vocals are picked out: sung tones, rap / spoken syllables, or by genre. */
@@ -231,6 +254,19 @@ export class AudioInput {
   private feedFrame: SpectrumFrame | null = null;
   private unsubscribe: (() => void) | null = null;
   private tapDest: MediaStreamAudioDestinationNode | null = null;
+  // The song's own drum part ('feed' source, when the player sends one), and
+  // where the player's playhead is: a local clock, eased onto its reports.
+  // `time` counts on through loops (wraps × duration), so hits stay ordered.
+  private score: DrumScore | null = null;
+  private scoreMax = [1, 1, 1, 1];
+  // The score's notes, held for as long as they ring (ms, local clock).
+  private tone = { sub: 0, subTill: 0, note: false, noteEnv: 0, pc: 0, ringTill: 0, melody: 0, pad: 0, padTill: 0, at: 0 };
+  private unsubScore: (() => void) | null = null;
+  private clock = { at: 0, time: 0, rate: 1, dur: 0, wraps: 0, playing: false, heard: NaN };
+  /** True while reactions come from the song's drum score instead of listening for hits. */
+  get scored() {
+    return this.source === 'feed' && !!this.score && this.clock.playing;
+  }
 
   /** A copy of the sound as a track (for recording), or null without a source. */
   tap(): MediaStreamTrack | null {
@@ -300,13 +336,19 @@ export class AudioInput {
     this.lastBeatIdx = Math.floor((performance.now() - this.beatAnchor) / (60000 / bpm) + 0.02) - 1;
   }
 
-  /** Listen to spectrum frames from elsewhere (no AudioContext, nothing plays here). */
-  startFeed(subscribe: (onFrame: (f: SpectrumFrame) => void) => () => void) {
+  /**
+   * Listen to spectrum frames from elsewhere (no AudioContext, nothing plays here).
+   * With `subscribeScore`, a player that knows the song's drums sends them, and
+   * kicks, snares and hats fire from that instead of from the sound.
+   */
+  startFeed(subscribe: (onFrame: (f: SpectrumFrame) => void) => () => void, subscribeScore?: (onScore: (s: DrumScore | null) => void) => () => void) {
     this.stop();
     this.source = 'feed';
+    this.unsubScore = subscribeScore?.((sc) => this.setScore(sc)) ?? null;
     this.unsubscribe = subscribe((f) => {
       this.feedFrame = f;
       this.feedLatency = f.outputLatency ?? 0;
+      this.follow(f);
       // Every short-window frame is queued with the time it was measured, so
       // hits keep their timing even when our frames are slower or late.
       if (f.fast?.length && f.fastFftSize) {
@@ -315,6 +357,142 @@ export class AudioInput {
       }
     });
     this.onChange('Listening to the player in X-Frame');
+  }
+
+  private setScore(sc: DrumScore | null) {
+    this.score = sc?.times?.length ? sc : null;
+    this.scoreMax = [0, 1, 2, 3, 4, 5, 6].map((k) => {
+      let m = 0;
+      if (sc) for (let i = 0; i < sc.kinds.length; i++) if (sc.kinds[i] === k) m = Math.max(m, sc.amps[i]);
+      return m || 1;
+    });
+    this.clock.heard = NaN;
+  }
+
+  // Follow the player's playhead. Small differences are eased away so the
+  // clock runs smoothly between reports; a jump (a seek, a new track) resets it.
+  private follow(f: SpectrumFrame) {
+    const C = this.clock;
+    if (typeof f.time !== 'number' || !f.at) {
+      C.playing = false; // the silent frame sent on pause
+      return;
+    }
+    const at = f.at - performance.timeOrigin;
+    const rate = f.rate || 1;
+    const dur = f.duration || 0;
+    const ahead = C.time + ((at - C.at) / 1000) * C.rate;
+    let time = f.time + C.wraps * C.dur;
+    // Looping: the playhead went back to the start just as the track ended.
+    if (C.playing && dur && dur === C.dur && time < ahead - dur / 2) {
+      time += dur;
+      C.wraps++;
+    }
+    if (!C.playing || dur !== C.dur || rate !== C.rate || Math.abs(time - ahead) > 0.08) {
+      if (dur !== C.dur) {
+        C.wraps = 0;
+        time = f.time;
+      }
+      C.heard = NaN; // no burst of hits across a jump
+      C.time = time;
+    } else C.time = ahead + (time - ahead) * 0.1;
+    Object.assign(C, { at, rate, dur, playing: true });
+  }
+
+  // Hits from the score that were heard since last frame. The playhead is
+  // what is being sent to the speakers; it reaches the ear outputLatency later.
+  private scoreHits(now: number) {
+    const L = this.cur;
+    const C = this.clock;
+    const S = this.score!;
+    const heard = C.time + ((now - C.at) / 1000) * C.rate - this.feedLatency * C.rate;
+    const from = C.heard;
+    C.heard = heard;
+    let full = false;
+    let snare = false;
+    L.bpm = this.pin.bpm || S.bpm;
+    if (this.genre === 'general') this.autoFeel = S.bpm >= 158 ? 'dnb' : S.bpm >= 118 ? 'techno' : S.bpm >= 96 ? 'afro' : 'hiphop';
+    if (!(heard > from) || heard - from > 0.25) return { full, snare };
+    const len = C.dur || S.length;
+    // Bars: the bar the playhead is in, counted within each pass of a loop.
+    const barOf = (x: number) => {
+      const pass = Math.floor(x / len);
+      return pass * 1e4 + Math.floor((x - pass * len) / S.bar);
+    };
+    if (barOf(heard) !== barOf(from) && !this.pin.bpm) {
+      L.bar = true;
+      L.bars++;
+    }
+    for (let pass = Math.floor(from / len); pass <= Math.floor(heard / len); pass++) {
+      const lo = from - pass * len;
+      const hi = heard - pass * len;
+      // First hit after lo (times are sorted).
+      let a = 0;
+      let b = S.times.length;
+      while (a < b) {
+        const m = (a + b) >> 1;
+        if (S.times[m] <= lo) a = m + 1;
+        else b = m;
+      }
+      for (let i = a; i < S.times.length && S.times[i] <= hi; i++) {
+        const kind = S.kinds[i];
+        const rel = S.amps[i] / this.scoreMax[kind];
+        const k = 0.5 + 0.5 * rel;
+        if (kind === 0) {
+          L.beat = true;
+          L.pulse = Math.max(L.pulse, k);
+          this.kickLog.push(now);
+          full ||= rel >= 0.6;
+        } else if (kind === 1) {
+          L.snare = true;
+          L.snareEnv = Math.max(L.snareEnv, k);
+          snare = true;
+        } else if (kind <= 3) {
+          L.hat = true;
+          if (kind === 3) L.crash = true;
+        } else {
+          // Notes: held until they stop ringing (in heard time, so / rate).
+          const till = now + ((S.lens?.[i] ?? 0.2) * 1000) / C.rate;
+          const T = this.tone;
+          if (kind === 4) {
+            T.sub = Math.max(T.sub, 0.45 + 0.55 * rel);
+            T.subTill = Math.max(T.subTill, till);
+          } else if (kind === 5) {
+            T.note = true;
+            T.noteEnv = Math.max(T.noteEnv, 0.4 + 0.6 * rel);
+            T.pc = (S.pitches?.[i] ?? 0) % 12;
+            T.ringTill = Math.max(T.ringTill, till);
+          } else {
+            T.pad = Math.max(T.pad, 0.4 + 0.4 * rel);
+            T.padTill = Math.max(T.padTill, till);
+          }
+        }
+      }
+    }
+    while (this.kickLog.length && now - this.kickLog[0] > 15000) this.kickLog.shift();
+    return { full, snare };
+  }
+
+  // The score's bass, lead and pad notes take over from what was heard in
+  // the sound: the sub swells on each bass note and holds while it rings,
+  // a lead note sets the note colour and the melody glow, a pad is the voice
+  // glow (as with the Sound tab's own notes).
+  private scoreTones(now: number) {
+    const L = this.cur;
+    const T = this.tone;
+    const dt = T.at ? Math.min(0.1, (now - T.at) / 1000) : 0;
+    T.at = now;
+    if (now > T.subTill) T.sub *= Math.exp(-dt * 5);
+    if (now > T.padTill) T.pad *= Math.exp(-dt * 2);
+    T.melody = now < T.ringTill ? 1 : T.melody * Math.exp(-dt * 5);
+    L.sub = T.sub;
+    L.bass = Math.max(L.bass, T.sub * 0.85);
+    L.note = T.note;
+    L.noteEnv = T.noteEnv;
+    L.notePc = T.pc;
+    L.melody = T.melody;
+    L.voice = L.vocal = T.pad;
+    T.note = false;
+    T.noteEnv *= Math.exp(-dt * 4);
   }
 
   async start(source: Exclude<AudioSource, 'off' | 'feed'>, file?: File, video?: HTMLMediaElement) {
@@ -424,6 +602,11 @@ export class AudioInput {
     if (!video) void this.ctx?.close();
     this.unsubscribe?.();
     this.unsubscribe = null;
+    this.unsubScore?.();
+    this.unsubScore = null;
+    this.score = null;
+    this.tone = { sub: 0, subTill: 0, note: false, noteEnv: 0, pc: 0, ringTill: 0, melody: 0, pad: 0, padTill: 0, at: 0 };
+    this.clock = { at: 0, time: 0, rate: 1, dur: 0, wraps: 0, playing: false, heard: NaN };
     this.feedFrame = null;
     this.tapDest = null;
     this.feedQueue = [];
@@ -495,10 +678,16 @@ export class AudioInput {
     let fullKick = false;
     let snareHit = false;
     L.syllEnv *= 0.85;
+    // With the song's drum score, hits come from it (exact, never missed);
+    // otherwise they're listened for in the sound.
+    const scored = this.scored;
+    if (scored) ({ full: fullKick, snare: snareHit } = this.scoreHits(now));
     for (const d of drums) {
-      const r = this.drums(d);
-      fullKick ||= r.full;
-      snareHit ||= r.snare;
+      if (!scored) {
+        const r = this.drums(d);
+        fullKick ||= r.full;
+        snareHit ||= r.snare;
+      }
       this.voiceGate(d);
     }
     this.voiceShape(now, hzPerBin);
@@ -534,7 +723,8 @@ export class AudioInput {
       L[key] = L[key] * 0.85 + lift * 0.15;
     }
 
-    this.structure(now, fullKick, snareHit);
+    if (scored && this.score!.pitches) this.scoreTones(now);
+    this.structure(now, fullKick, snareHit, scored);
     this.output(now);
   }
 
@@ -879,7 +1069,7 @@ export class AudioInput {
   }
 
   // Build-ups, drops and bars.
-  private structure(now: number, kick: boolean, snare: boolean) {
+  private structure(now: number, kick: boolean, snare: boolean, scored = false) {
     const L = this.cur;
     const dt = this.lastFrame ? Math.min(0.1, (now - this.lastFrame) / 1000) : 0;
     this.lastFrame = now;
@@ -913,6 +1103,7 @@ export class AudioInput {
     // Bars: count beats on a grid anchored to kicks, re-anchoring when a
     // kick lands off the grid. Without a tempo, every 4th kick.
     const pinned = this.pin.bpm > 0;
+    if (scored && !pinned) return; // the score counts its own bars
     if (pinned) {
       L.bpm = this.pin.bpm;
       if (!this.beatAnchor) this.pinTempo(this.pin.bpm, this.pin.at);

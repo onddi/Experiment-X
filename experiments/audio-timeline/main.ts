@@ -2,6 +2,7 @@ import './style.css';
 import { analyse, type TrackAnalysis } from './analysis.ts';
 import { AudioFeed, BandMeter } from './feed.ts';
 import { DEMOS, type Demo } from './demos.ts';
+import { scoreOf } from './instruments.ts';
 import { toWav } from './wav.ts';
 import { xframe } from './xframe.ts';
 import { createSkins, SKINS, type Skin } from './skins.ts';
@@ -383,6 +384,14 @@ xframe.subscribe('pointer', (p: { type?: string; x?: number; y?: number }) => {
   skins.remotePointer(p.type === 'down' ? 'down' : 'move', p.x, p.y);
 });
 
+// The drum score ('audio.score'): every kick, snare and hat of a demo song,
+// written down while it was rendered, so a listener can react on the exact
+// hit. A loaded file has none (null), and listeners go back to listening.
+function publishScore(buf?: AudioBuffer) {
+  const s = buf && scoreOf(buf);
+  xframe.publish('audio.score', s ? { track: tracksLoaded, ...s } : null);
+}
+
 let busWasPlaying = false;
 let lastTransport = 0;
 function publishBus(now: number, playing: boolean) {
@@ -402,6 +411,11 @@ function publishBus(now: number, playing: boolean) {
       fastFftSize: fastAnalyser?.fftSize ?? 0,
       at: performance.timeOrigin + performance.now(),
       outputLatency: (actx?.outputLatency ?? 0) + (actx?.baseLatency ?? 0),
+      // Where the song is (seconds) at `at`, for listeners that follow the
+      // drum score ('audio.score') instead of listening for hits.
+      time: audio.currentTime,
+      rate: audio.playbackRate,
+      duration: track?.duration ?? 0,
     });
     xframe.publish('audio.levels', { level: meter.level, bass: meter.bass, mid: meter.mid, treble: meter.treble });
     if (now - lastTransport > 250) {
@@ -460,6 +474,7 @@ async function load(blob: Blob, name: string, decoded?: AudioBuffer, picked = tr
     refreshPanel();
     publishTransport();
     feed.publishTrack({ name, duration: result.duration, peakRate: result.peakRate, peaks: result.rms, analysis: result });
+    publishScore(decoded);
     busy(null);
     alignHidden();
   } catch (err) {

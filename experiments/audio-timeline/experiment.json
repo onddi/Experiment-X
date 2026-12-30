@@ -10,6 +10,7 @@
   ],
   "provides": [
     "audio.spectrum",
+    "audio.score",
     "audio.levels",
     "transport"
   ],
