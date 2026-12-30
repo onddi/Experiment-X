@@ -1676,7 +1676,9 @@ function drawObstacles(fade: number, light: boolean) {
   const pulse = S.obsPulse > 0 ? 1 - S.obsPulse * 0.75 + S.obsPulse * Math.min(1.6, (reacting() ? audio.levels.level : 0.3 + 0.3 * Math.sin(performance.now() / 400)) * 2.2) : 1;
   // Each obstacle in its own look, colour and strength.
   const R = S as unknown as Record<string, unknown>;
-  const looks: [1 | ObSlot, Settings['obsStyle'], Settings['obsColour'], number][] = [[1, lookOf(S.obsStyle), S.obsColour, S.obsAlpha]];
+  // Faint is a hint of an obstacle; on the Character it washed every colour
+  // out, so the Character draws solid (Opacity still dims it).
+  const looks: [1 | ObSlot, Settings['obsStyle'], Settings['obsColour'], number][] = [[1, youOn() && S.obsStyle === 'faint' ? 'solid' : lookOf(S.obsStyle), S.obsColour, S.obsAlpha]];
   for (const n of OB_SLOTS) if (obSlot(n)) looks.push([n, R[obK(n, 'Style')] as Settings['obsStyle'], R[obK(n, 'Colour')] as Settings['obsColour'], Number(R[obK(n, 'Alpha')])]);
   for (const [id, style, colour, alpha] of looks) {
     // Revealed by flow and Dissolve: only the particles show you.
