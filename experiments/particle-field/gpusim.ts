@@ -93,8 +93,8 @@ export type SimForces = {
   coast?: boolean;
   /** Flocking pushes are in B.xy. */
   swarm: boolean;
-  /** Pitches: strength, map (0 mixed, 1 across, 2 rings), move (0 jump, 1 burst, 2 shiver), and how hard each of the PITCH_N pitches is coming in. */
-  pitch?: { k: number; map: number; move: number; hit: Float32Array } | null;
+  /** Pitches: strength, map (0 mixed, 1 across, 2 rings), move (0 jump, 1 burst, 2 shiver), how hard each of the PITCH_N pitches is coming in, and for a jump off the floor the pull back down (0: no floor, push instead). */
+  pitch?: { k: number; map: number; move: number; hit: Float32Array; jump: number } | null;
   /** B was filled this frame (flocking pushes, or a launched particle's own friction in B.z). */
   aux: boolean;
 };
@@ -281,7 +281,9 @@ uniform vec2 uScope[${SCOPE_PTS}]; uniform float uScopeK; uniform vec4 uCh;
 // Show the instruments' experimental ones (see SimForces.exp).
 uniform vec4 uPk[${EXP_MAX}], uSp[${EXP_MAX}], uPath, uExp; uniform int uPkN, uSpN; uniform float uEq[${EXP_MAX}];
 // Pitches (see SimForces.pitch).
-uniform float uPit[${PITCH_N}]; uniform float uPitK; uniform int uPitMap, uPitMove;
+uniform float uPit[${PITCH_N}]; uniform float uPitK, uPitJ; uniform int uPitMap, uPitMove;
+uniform int uHitW, uHitDo; // walls: 0 none, 1 floor, 2 box, 3 bowl; 0 bounce, 1 slide, 2 stick
+uniform float uFloorY, uBowlD, uHitFric, uHitBounce;
 float pitchPos(int i, vec2 p){
   if (uPitMap == 1) return clamp(p.x / uView.x, 0., 1.);
   if (uPitMap == 2) return min(1., length(p - uView * .5) / (length(uView) * .5));
@@ -387,7 +389,15 @@ bool simMove(int i, inout vec2 p, inout vec2 v, vec4 A, vec4 B, inout uint st, i
   vec2 c = uView * .5;
   if (uPitK > 0.) {
     float e = pitchAt(pitchPos(i, p)) * uPitK;
-    if (e > .003) {
+    if (uPitJ > 0.) {
+      // A launch off the floor as high as its pitch is loud (see cpuMove).
+      float u = p.x / uView.x * 2. - 1., top = uFloorY - uBowlD * u * u;
+      if (p.y < top - 6.) a.y += uPitJ * (11. / 12.);
+      else if (e > .02 && v.y > -.5) {
+        float up = sqrt(2. * uPitJ * min(1.2, e) * (.3 + .55 * C.w) * top / max(.05, uSpeed));
+        if (v.y > -up) a.y += (-up - v.y) / uDt;
+      }
+    } else if (e > .003) {
       if (uPitMove == 0) a.y -= e * .4;
       else if (uPitMove == 1) { vec2 d = p - c; a += d / (length(d) + 1.) * e * .4; }
       else a += (vec2(rnd(st), rnd(st)) - .5) * e * 1.5;
@@ -624,8 +634,6 @@ uniform vec2 uEmitP; // chance of being born: waiting, or (more births than wait
 uniform vec2 uEmitXY;
 uniform vec3 uLaunch; // speed, direction, spread (radians)
 uniform vec3 uPtrAt; // x, y, on (for the pointer emitter)
-uniform int uHitW, uHitDo; // walls: 0 none, 1 floor, 2 box, 3 bowl; 0 bounce, 1 slide, 2 stick
-uniform float uFloorY, uBowlD, uHitFric, uHitBounce;
 float pileTop(int c){
   c = clamp(c, 0, uPileN - 1);
   float u = ((float(c) + .5) * uPileCell) / uView.x * 2. - 1.;
@@ -2086,6 +2094,7 @@ export class GpuSim {
       gl.uniform1fv(U('uPit[0]'), Pt.hit);
       gl.uniform1i(U('uPitMap'), Pt.map);
       gl.uniform1i(U('uPitMove'), Pt.move);
+      gl.uniform1f(U('uPitJ'), Pt.jump);
     }
     gl.uniform1f(U('uRestHold'), F.restHold);
     gl.uniform1i(U('uAux'), F.aux ? 1 : 0);
