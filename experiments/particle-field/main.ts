@@ -23909,6 +23909,7 @@ const FOLDER_TABS: Record<string, FTab[]> = {
   motion: [
     { id: 'particles', label: 'Particles', secs: ['particles'] },
     { id: 'forces', label: 'Flow & forces', secs: ['flow', 'forces', 'swarm'] },
+    { id: 'life', label: 'Life & water', secs: ['plife', 'water'] },
     { id: 'obstacles', label: 'Obstacles', secs: ['obstacles', 'collide'] },
   ],
   play: [
